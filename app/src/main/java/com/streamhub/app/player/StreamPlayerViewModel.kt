@@ -1,6 +1,7 @@
 package com.streamhub.app.player
 
 import android.content.Context
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -11,6 +12,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.streamhub.app.data.WatchHistoryManager
+import com.streamhub.app.data.TelegramLinkResolver
 import com.streamhub.app.data.models.Episode
 import com.streamhub.app.data.models.MediaItem
 import kotlinx.coroutines.Job
@@ -186,16 +188,36 @@ class StreamPlayerViewModel : ViewModel() {
         val episode = episodesList[index]
         _uiState.value = _uiState.value.copy(currentEpisodeIndex = index)
 
-        val streamUrl = episode.streamUrl.ifEmpty { episode.mirrorStreamUrl }
-        val mediaItem = ExoMediaItem.fromUri(streamUrl)
+        // Resolve the stream URL — Telegram links are resolved via TDLib
+        val rawUrl = episode.streamUrl.ifEmpty { episode.mirrorStreamUrl }
+        viewModelScope.launch {
+            val resolvedUrl = resolveStreamUrl(rawUrl)
+            val mediaItem = ExoMediaItem.fromUri(resolvedUrl)
 
-        exoPlayer?.apply {
-            setMediaItem(mediaItem)
-            prepare()
-            if (startPositionMs > 0L) {
-                seekTo(startPositionMs)
+            exoPlayer?.apply {
+                setMediaItem(mediaItem)
+                prepare()
+                if (startPositionMs > 0L) {
+                    seekTo(startPositionMs)
+                }
+                playWhenReady = true
             }
-            playWhenReady = true
+        }
+    }
+
+    /**
+     * Resolve a stream URL before playback.
+     *
+     * - Telegram links (t.me/...) are resolved via TdLibMediaProvider to local file paths
+     * - HTTP URLs are passed through directly
+     * - Local file paths are passed through directly
+     */
+    private suspend fun resolveStreamUrl(url: String): String {
+        return try {
+            TelegramLinkResolver.resolveAsync(url)
+        } catch (e: Exception) {
+            Log.w("StreamPlayerViewModel", "Failed to resolve URL: $url", e)
+            url // Fallback to original URL
         }
     }
 

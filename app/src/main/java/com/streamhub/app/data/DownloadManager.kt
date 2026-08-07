@@ -294,7 +294,7 @@ object DownloadManager {
 
     fun startDownload(context: Context, mediaItem: MediaItem, episodeIndex: Int) {
         val episode = mediaItem.episodes.getOrNull(episodeIndex) ?: return
-        val streamUrl = episode.streamUrl.ifEmpty { episode.telegramFileId }
+        val streamUrl = episode.streamUrl.ifEmpty { episode.mirrorStreamUrl.ifEmpty { episode.telegramFileId } }
         if (streamUrl.isBlank()) {
             Log.w(TAG, "Cannot download: streamUrl is blank")
             return

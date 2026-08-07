@@ -173,5 +173,8 @@ dependencies {
     implementation(libs.bcrypt)
     implementation("com.google.zxing:core:3.5.3")
 
+    // TDLib — Telegram Database Library (native MTProto client)
+    implementation(libs.tdlib.java)
+
     debugImplementation(libs.androidx.ui.tooling)
 }

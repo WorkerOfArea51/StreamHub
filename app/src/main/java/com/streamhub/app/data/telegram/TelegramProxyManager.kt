@@ -4,12 +4,15 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
 import android.util.Log
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Authenticator
 import okhttp3.Credentials
@@ -57,12 +60,14 @@ data class PublicProxyItem(
  * - Multi-threaded parallel ping tester with bounded concurrency
  *
  * WARNING: MTProto proxies CANNOT work via java.net.Proxy — they require
- * Telegram's custom MTProto transport (TDLib). Any MTProto proxy set here
- * is stored for future TDLib use but will NOT be used by OkHttpClient.
+ * Telegram's custom MTProto transport (TDLib). MTProto proxy configuration
+ * is applied to the TDLib client via TdLibManager.setProxy() for full
+ * MTProto transport support. OkHttpClient only handles SOCKS5/HTTP proxies.
  */
 object TelegramProxyManager {
 
     private const val TAG = "TelegramProxyManager"
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private const val PREFS_NAME = "streamhub_proxy_prefs"
     private const val KEY_SERVER = "proxy_server"
     private const val KEY_PORT = "proxy_port"
@@ -170,11 +175,50 @@ object TelegramProxyManager {
         )
 
         Log.i(TAG, "Saved Proxy Config: Server=$cleanServer, Port=$port, Type=$type, AuthUser=$cleanUser, Enabled=$isEnabled")
+
+        // Apply proxy to TDLib client for MTProto/SOCKS5 support
+        applyProxyToTdLib(cleanServer, port, type, cleanSecret, cleanUser, cleanPass, isEnabled)
     }
 
     fun setEnabled(enabled: Boolean) {
         val current = _proxyConfig.value
         saveConfig(current.server, current.port, current.secret, current.username, current.password, current.type, enabled)
+    }
+
+    /**
+     * Apply the current proxy configuration to the TDLib client.
+     *
+     * MTProto proxies are TDLib's native proxy type and work directly.
+     * SOCKS5 proxies are also supported by TDLib.
+     * HTTP proxies are handled by OkHttpClient only (not TDLib).
+     */
+    private fun applyProxyToTdLib(
+        server: String, port: Int, type: ProxyType,
+        secret: String, username: String, password: String, isEnabled: Boolean
+    ) {
+        scope.launch {
+            if (!isEnabled || server.isBlank()) {
+                // Remove proxy from TDLib (direct connection)
+                try {
+                    TdLibManager.removeProxy()
+                    Log.i(TAG, "Removed proxy from TDLib")
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to remove TDLib proxy", e)
+                }
+                return@launch
+            }
+
+            try {
+                val result = TdLibManager.setProxy(server, port, type, secret, username, password)
+                if (result.isSuccess) {
+                    Log.i(TAG, "Applied $type proxy to TDLib: $server:$port")
+                } else {
+                    Log.w(TAG, "Failed to apply $type proxy to TDLib: ${result.exceptionOrNull()?.message}")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Error applying proxy to TDLib", e)
+            }
+        }
     }
 
     /**

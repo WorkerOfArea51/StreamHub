@@ -11,6 +11,7 @@ import com.streamhub.app.data.SubtitleSettingsManager
 import com.streamhub.app.data.UserStatsManager
 import com.streamhub.app.data.WatchHistoryManager
 import com.streamhub.app.data.telegram.TelegramAuthManager
+import com.streamhub.app.data.telegram.TdLibManager
 import com.streamhub.app.data.telegram.TelegramProxyManager
 import com.streamhub.app.ui.theme.ThemeManager
 import kotlinx.coroutines.CoroutineScope
@@ -68,13 +69,6 @@ class StreamHubApplication : Application() {
      * (e.g. corrupted JSON in prefs) and emitting an empty StateFlow as fallback.
      */
     private fun initializeManagers() {
-        // Manual Firebase init — only if google-services.json exists / not initialized
-        runCatching {
-            if (com.google.firebase.FirebaseApp.getApps(applicationContext).isEmpty()) {
-                com.google.firebase.FirebaseApp.initializeApp(applicationContext)
-            }
-        }.onFailure { Log.w(TAG, "Firebase init failed — running without Firestore", it) }
-
         // Layer 1 — Core preferences (no cross-dependencies)
         runCatching { PlayerSettingsManager.init(applicationContext) }
             .onFailure { Log.e(TAG, "PlayerSettingsManager.init failed", it) }
@@ -106,12 +100,22 @@ class StreamHubApplication : Application() {
         runCatching { NotificationAlertManager.init(applicationContext) }
             .onFailure { Log.e(TAG, "NotificationAlertManager.init failed", it) }
 
-        // Layer 3 — Network managers
-        runCatching { TelegramAuthManager.init(applicationContext) }
-            .onFailure { Log.e(TAG, "TelegramAuthManager.init failed", it) }
+        // Layer 3 — Network managers (TDLib + Telegram)
+        initScope.launch {
+            // Initialize TDLib on background thread (JNI work)
+            val tdLibOk = runCatching { TdLibManager.initialize(applicationContext) }
+                .getOrDefault(false)
+            if (!tdLibOk) {
+                Log.w(TAG, "TDLib initialization failed — Telegram features will be unavailable")
+            }
 
-        runCatching { TelegramProxyManager.init(applicationContext) }
-            .onFailure { Log.e(TAG, "TelegramProxyManager.init failed", it) }
+            // TelegramAuthManager observes TdLibManager, so init after TDLib
+            runCatching { TelegramAuthManager.init(applicationContext) }
+                .onFailure { Log.e(TAG, "TelegramAuthManager.init failed", it) }
+
+            runCatching { TelegramProxyManager.init(applicationContext) }
+                .onFailure { Log.e(TAG, "TelegramProxyManager.init failed", it) }
+        }
     }
 
     /**
