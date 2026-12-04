@@ -86,7 +86,7 @@ streamhub.tmdb_api_key=YOUR_TMDB_API_KEY
 *(Anime metadata uses AniList GraphQL and requires zero API keys. Owner & VIP passcodes live strictly in Cloudflare Worker Secrets.)*
 
 ### 3. Automated CI/CD Releases via GitHub Actions
-[`.github/workflows/release.yml`](.github/workflows/release.yml) builds both **Android APKs** and **`StreamHub-Windows-x64.zip`** on pushes to `main` or `v*` tags when these repository secrets are configured:
+[`.github/workflows/release.yml`](.github/workflows/release.yml) builds both **Android APKs** and **`StreamHub-Setup-x64.exe`** on pushes to `main` or `v*` tags when these repository secrets are configured:
 - `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`
 - `STREAMHUB_TMDB_API_KEY`
 

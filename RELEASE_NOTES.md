@@ -6,7 +6,7 @@ Welcome to the official release notes for **StreamHub** — the high-performance
 
 ### What's New in StreamHub v4.8.458 (Android + Windows PC) 🚀
 
-- 🖥️ **Official StreamHub Windows PC App (`StreamHub-Windows-x64.zip`)**:
+- 🖥️ **Official StreamHub Windows PC Installer (`StreamHub-Setup-x64.exe`)**:
   - **Native WinUI 3 + Direct3D11 `libmpv` Engine**: Hardware-accelerated 120fps desktop playback (`vo=gpu-next`, `hwdec=auto-safe`), native `libass` anime subtitle styling, 200% audio boost, instant audio/subtitle switching, and borderless fullscreen with PotPlayer-style bottom bar auto-hide.
   - **Desktop Immersion**: Windows SMTC hardware media keys, Xbox/DualSense gamepad navigation, keyboard shortcuts (`Space`, `F`, `Esc`, arrow seek, frame-step), detachable Mini-Player window, and DPAPI-encrypted local credential vault.
   - **Dual-Slot Phone + PC VIP Vouchers**: One 30-day VIP access code now unlocks both 1 Android phone and 1 Windows PC simultaneously with synced Watch History & My List.

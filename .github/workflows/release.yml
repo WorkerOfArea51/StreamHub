@@ -3,7 +3,7 @@
 # Runs on pushes to main, v* tags, or manual workflow_dispatch.
 # Builds both:
 #   1. Signed Android Release APKs (arm64 + arm32)
-#   2. Native Windows x64 Release Package (StreamHub-Windows-x64.zip with libmpv-2.dll)
+#   2. Native Windows x64 Installer (StreamHub-Setup-x64.exe with libmpv-2.dll)
 # and publishes them together on GitHub Releases.
 name: Build & Publish Dual-Platform Release (Android + Windows)
 
@@ -205,25 +205,44 @@ jobs:
           dotnet restore windows/app/StreamHub.Windows.csproj -r win-x64 -p:Platform=x64
           dotnet build windows/app/StreamHub.Windows.csproj -c Release -r win-x64 -p:Platform=x64 --no-restore "-p:Version=$env:WIN_VERSION" "-p:FileVersion=$numericVer.0" "-p:AssemblyVersion=$numericVer.0" -p:IncludeSourceRevisionInInformationalVersion=false
 
-      - name: Package StreamHub-Windows-x64.zip
+      - name: Build StreamHub-Setup-x64.exe Installer
         shell: pwsh
+        env:
+          WIN_VERSION: ${{ needs.resolve-version.outputs.version_name }}
         run: |
-          $outDir = "windows/app/bin/x64/Release/net8.0-windows10.0.19041.0/win-x64"
+          $numericVer = ($env:WIN_VERSION -split '-')[0]
+          $outDir = (Resolve-Path "windows/app/bin/x64/Release/net8.0-windows10.0.19041.0/win-x64").Path
           if (-not (Test-Path "$outDir/StreamHub.exe")) { throw "Missing StreamHub.exe in $outDir" }
           if (-not (Test-Path "$outDir/libmpv-2.dll")) { throw "Missing libmpv-2.dll in $outDir" }
           $stageDir = Join-Path $env:RUNNER_TEMP "StreamHub-Windows-x64"
           if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
           Copy-Item $outDir $stageDir -Recurse -Force
           Get-ChildItem -Path $stageDir -Filter "*.pdb" -Recurse | Remove-Item -Force
-          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
-          Compress-Archive -Path "$stageDir/*" -DestinationPath "dist/StreamHub-Windows-x64.zip" -CompressionLevel Optimal -Force
-          Get-Item "dist/StreamHub-Windows-x64.zip" | Select-Object Name, Length
+
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1)
+          if (-not $iscc -and (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress | Out-Null
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) { throw "Inno Setup ISCC.exe not found" }
+
+          $distDir = Join-Path (Get-Location).Path "dist"
+          New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+          $iconPath = (Resolve-Path "windows/app/Assets/StreamHub.ico").Path
+          $issPath = (Resolve-Path "windows/installer/StreamHub.iss").Path
+
+          & $iscc "/DMyAppVersion=$env:WIN_VERSION" "/DMyNumericVersion=$numericVer" "/DMySourceDir=$stageDir" "/DMyOutputDir=$distDir" "/DMyIconFile=$iconPath" $issPath
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          Get-Item "dist/StreamHub-Setup-x64.exe" | Select-Object Name, Length
 
       - name: Upload Windows release artifact
         uses: actions/upload-artifact@v4
         with:
           name: streamhub-release-windows
-          path: dist/StreamHub-Windows-x64.zip
+          path: dist/StreamHub-Setup-x64.exe
           retention-days: 90
           if-no-files-found: error
 
@@ -294,22 +313,22 @@ jobs:
               $PRERELEASE_FLAG || true
           fi
 
-          # 3. Upload Android APKs + Windows x64 zip with --clobber
+          # 3. Upload Android APKs + Windows x64 Installer (.exe) with --clobber
           echo "Locating downloaded release assets..."
           find release-assets -type f
           ARM64_APK=$(find release-assets/android -name "StreamHub-arm64-release.apk" | head -n1)
           ARM32_APK=$(find release-assets/android -name "StreamHub-arm32-release.apk" | head -n1)
-          WIN_ZIP=$(find release-assets/windows -name "StreamHub-Windows-x64.zip" | head -n1)
-          if [ -z "$ARM64_APK" ] || [ -z "$ARM32_APK" ] || [ -z "$WIN_ZIP" ]; then
-            echo "::error::Missing one or more release assets (ARM64=$ARM64_APK, ARM32=$ARM32_APK, WIN=$WIN_ZIP)"
+          WIN_EXE=$(find release-assets/windows -name "StreamHub-Setup-x64.exe" | head -n1)
+          if [ -z "$ARM64_APK" ] || [ -z "$ARM32_APK" ] || [ -z "$WIN_EXE" ]; then
+            echo "::error::Missing one or more release assets (ARM64=$ARM64_APK, ARM32=$ARM32_APK, WIN=$WIN_EXE)"
             exit 1
           fi
           echo "Uploading Android & Windows release assets..."
-          gh release upload "$TAG" "$ARM64_APK" "$ARM32_APK" "$WIN_ZIP" --clobber
+          gh release upload "$TAG" "$ARM64_APK" "$ARM32_APK" "$WIN_EXE" --clobber
 
           # 4. Remove any stale/unwanted assets from this release
           for asset in $(gh release view "$TAG" --json assets -q '.assets[].name'); do
-            if [[ "$asset" == *.sha256 ]] || [[ "$asset" == *universal* ]]; then
+            if [[ "$asset" == *.sha256 ]] || [[ "$asset" == *universal* ]] || [[ "$asset" == *Windows-x64.zip ]]; then
               echo "Deleting unwanted asset $asset..."
               gh release delete-asset "$TAG" "$asset" -y || true
             fi
