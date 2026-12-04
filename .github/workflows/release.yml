@@ -295,12 +295,17 @@ jobs:
           fi
 
           # 3. Upload Android APKs + Windows x64 zip with --clobber
+          echo "Locating downloaded release assets..."
+          find release-assets -type f
+          ARM64_APK=$(find release-assets/android -name "StreamHub-arm64-release.apk" | head -n1)
+          ARM32_APK=$(find release-assets/android -name "StreamHub-arm32-release.apk" | head -n1)
+          WIN_ZIP=$(find release-assets/windows -name "StreamHub-Windows-x64.zip" | head -n1)
+          if [ -z "$ARM64_APK" ] || [ -z "$ARM32_APK" ] || [ -z "$WIN_ZIP" ]; then
+            echo "::error::Missing one or more release assets (ARM64=$ARM64_APK, ARM32=$ARM32_APK, WIN=$WIN_ZIP)"
+            exit 1
+          fi
           echo "Uploading Android & Windows release assets..."
-          gh release upload "$TAG" \
-            release-assets/android/StreamHub-arm64-release.apk \
-            release-assets/android/StreamHub-arm32-release.apk \
-            release-assets/windows/StreamHub-Windows-x64.zip \
-            --clobber
+          gh release upload "$TAG" "$ARM64_APK" "$ARM32_APK" "$WIN_ZIP" --clobber
 
           # 4. Remove any stale/unwanted assets from this release
           for asset in $(gh release view "$TAG" --json assets -q '.assets[].name'); do
