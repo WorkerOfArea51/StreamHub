@@ -25,14 +25,41 @@ concurrency:
   cancel-in-progress: false  # never cancel a release in progress
 
 jobs:
-  build-android:
-    name: Build & Sign Android Release APKs
+  resolve-version:
+    name: Resolve Release Version
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
     outputs:
       tag_name: ${{ steps.release_meta.outputs.tag_name }}
       version_name: ${{ steps.release_meta.outputs.version_name }}
       build_number: ${{ steps.release_meta.outputs.build_number }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve Release Version
+        id: release_meta
+        run: |
+          if [ -n "${{ inputs.tag_name }}" ]; then
+            TAG="${{ inputs.tag_name }}"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            GRADLE_VER=$(grep -E 'versionName = ' android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+            TAG="v${GRADLE_VER:-4.8.458}"
+          fi
+          BUILD=$(grep -E 'versionCode = ' android/app/build.gradle.kts | head -n1 | sed -E 's/.*?:[[:space:]]*([0-9]+).*/\1/')
+          echo "tag_name=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD:-458}" >> "$GITHUB_OUTPUT"
+          echo "Target Release Tag: ${TAG} (Version: ${TAG#v}, Build: ${BUILD:-458})"
+
+  build-android:
+    name: Build & Sign Android Release APKs
+    needs: resolve-version
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION: true
 
@@ -93,27 +120,10 @@ jobs:
       - name: Run Lint
         run: ./gradlew lintRelease --stacktrace
 
-      - name: Resolve Release Version
-        id: release_meta
-        run: |
-          if [ -n "${{ inputs.tag_name }}" ]; then
-            TAG="${{ inputs.tag_name }}"
-          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            TAG="${{ github.ref_name }}"
-          else
-            GRADLE_VER=$(grep -E 'versionName = ' android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-            TAG="v${GRADLE_VER:-4.8.458}"
-          fi
-          BUILD=$(grep -E 'versionCode = ' android/app/build.gradle.kts | head -n1 | sed -E 's/.*?:[[:space:]]*([0-9]+).*/\1/')
-          echo "tag_name=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "version_name=${TAG#v}" >> "$GITHUB_OUTPUT"
-          echo "build_number=${BUILD:-458}" >> "$GITHUB_OUTPUT"
-          echo "Target Release Tag: ${TAG} (Version: ${TAG#v}, Build: ${BUILD:-458})"
-
       - name: Build signed release APK
         env:
-          VERSION_NAME: ${{ steps.release_meta.outputs.version_name }}
-          BUILD_NUMBER: ${{ steps.release_meta.outputs.build_number }}
+          VERSION_NAME: ${{ needs.resolve-version.outputs.version_name }}
+          BUILD_NUMBER: ${{ needs.resolve-version.outputs.build_number }}
           STREAMHUB_TMDB_API_KEY: ${{ secrets.STREAMHUB_TMDB_API_KEY || secrets.TMDB_API_KEY }}
         run: ./gradlew assembleRelease --stacktrace
 
@@ -151,7 +161,7 @@ jobs:
 
   build-windows:
     name: Build Windows x64 Release Package
-    needs: build-android
+    needs: resolve-version
     runs-on: windows-latest
     timeout-minutes: 25
 
@@ -188,7 +198,7 @@ jobs:
       - name: Restore & Build Windows x64 Release
         env:
           STREAMHUB_TMDB_API_KEY: ${{ secrets.STREAMHUB_TMDB_API_KEY || secrets.TMDB_API_KEY }}
-          WIN_VERSION: ${{ needs.build-android.outputs.version_name }}
+          WIN_VERSION: ${{ needs.resolve-version.outputs.version_name }}
         shell: pwsh
         run: |
           $numericVer = ($env:WIN_VERSION -split '-')[0]
@@ -219,7 +229,7 @@ jobs:
 
   publish-release:
     name: Publish Dual-Platform GitHub Release
-    needs: [build-android, build-windows]
+    needs: [resolve-version, build-android, build-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -245,7 +255,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${{ needs.build-android.outputs.tag_name }}"
+          TAG="${{ needs.resolve-version.outputs.tag_name }}"
           echo "Publishing Dual-Platform GitHub Release for $TAG..."
 
           # 1. Prune all previous releases so only the latest release remains
