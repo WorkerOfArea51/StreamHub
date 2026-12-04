@@ -33,6 +33,24 @@ public sealed class PairPollResponse
     [JsonPropertyName("error")] public string Error { get; init; } = string.Empty;
 }
 
+public sealed class LinkedPcSessionDto
+{
+    [JsonPropertyName("pcDeviceId")] public string PcDeviceId { get; init; } = string.Empty;
+    [JsonPropertyName("pcDeviceModel")] public string PcDeviceModel { get; init; } = "Windows PC";
+    [JsonPropertyName("unlockType")] public string UnlockType { get; init; } = string.Empty;
+    [JsonPropertyName("role")] public string Role { get; init; } = string.Empty;
+    [JsonPropertyName("phoneModel")] public string PhoneModel { get; init; } = string.Empty;
+    [JsonPropertyName("linkedAt")] public long LinkedAt { get; init; }
+    [JsonPropertyName("lastActiveAt")] public long LastActiveAt { get; init; }
+}
+
+public sealed class PairSessionsResponse
+{
+    [JsonPropertyName("ok")] public bool Ok { get; init; }
+    [JsonPropertyName("syncId")] public string SyncId { get; init; } = string.Empty;
+    [JsonPropertyName("sessions")] public List<LinkedPcSessionDto> Sessions { get; init; } = new();
+}
+
 public sealed class SyncedUserProfile
 {
     [JsonPropertyName("customName")] public string CustomName { get; init; } = string.Empty;

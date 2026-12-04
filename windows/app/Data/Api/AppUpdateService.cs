@@ -1,0 +1,161 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Net.Http;
+using System.Reflection;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using StreamHub.Windows.Core;
+using StreamHub.Windows.Core.Config;
+using StreamHub.Windows.Core.Diagnostics;
+using StreamHub.Windows.UI.Dialogs;
+
+namespace StreamHub.Windows.Data.Api;
+
+public sealed record WindowsReleaseUpdateInfo(
+    string TagName,
+    Version RemoteVersion,
+    string NotesPreview,
+    string ReleasePageUrl,
+    string? InstallerDownloadUrl,
+    long InstallerSizeBytes);
+
+/// <summary>
+/// Checks GitHub Releases for newer StreamHub Windows releases (StreamHub-Setup-x64.exe),
+/// displays an update prompt, and downloads/launches the installer cleanly.
+/// </summary>
+public static class AppUpdateService
+{
+    private static bool _checkedThisSession;
+
+    public static async Task<WindowsReleaseUpdateInfo?> CheckForUpdateAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            var http = AppServices.Current.Http.ApiClient;
+            using var req = new HttpRequestMessage(HttpMethod.Get, BackendConfig.GitHubLatestReleaseApi);
+            req.Headers.TryAddWithoutValidation("User-Agent", "StreamHub-Windows-Updater");
+            req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
+
+            using var res = await http.SendAsync(req, ct).ConfigureAwait(false);
+            if (!res.IsSuccessStatusCode) return null;
+
+            var json = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+
+            var tag = root.TryGetProperty("tag_name", out var t) ? (t.GetString() ?? string.Empty).Trim() : string.Empty;
+            var remoteVer = ParseSemVer(tag);
+            var localVer = GetCurrentVersion();
+            if (remoteVer is null || remoteVer <= localVer) return null;
+
+            var htmlUrl = root.TryGetProperty("html_url", out var h) ? (h.GetString() ?? string.Empty) : "https://github.com/WorkerOfArea51/StreamHub/releases/latest";
+            var body = root.TryGetProperty("body", out var b) ? (b.GetString() ?? string.Empty).Trim() : string.Empty;
+            if (body.Length > 420) body = body[..420].TrimEnd() + "...";
+
+            string? exeUrl = null;
+            long exeBytes = 0;
+            if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var asset in assets.EnumerateArray())
+                {
+                    var name = asset.TryGetProperty("name", out var n) ? (n.GetString() ?? string.Empty) : string.Empty;
+                    if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                        name.Contains("StreamHub", StringComparison.OrdinalIgnoreCase))
+                    {
+                        exeUrl = asset.TryGetProperty("browser_download_url", out var dl) ? dl.GetString() : null;
+                        exeBytes = asset.TryGetProperty("size", out var sz) && sz.TryGetInt64(out var sVal) ? sVal : 0;
+                        break;
+                    }
+                }
+            }
+
+            return new WindowsReleaseUpdateInfo(tag, remoteVer, body, htmlUrl, exeUrl, exeBytes);
+        }
+        catch (Exception ex)
+        {
+            SecureLogger.Warn("AppUpdate", $"Update check skipped: {ex.Message}");
+            return null;
+        }
+    }
+
+    public static async Task CheckOnStartupOnceAsync(XamlRoot? xamlRoot)
+    {
+        if (_checkedThisSession || xamlRoot is null) return;
+        _checkedThisSession = true;
+        await Task.Delay(1200);
+        var update = await CheckForUpdateAsync();
+        if (update is not null)
+        {
+            await PromptUpdateDialogAsync(xamlRoot, update);
+        }
+    }
+
+    public static async Task PromptUpdateDialogAsync(XamlRoot xamlRoot, WindowsReleaseUpdateInfo update)
+    {
+        var sizeText = update.InstallerSizeBytes > 0
+            ? $" ({update.InstallerSizeBytes / (1024.0 * 1024.0):F1} MB)"
+            : string.Empty;
+        var notes = string.IsNullOrWhiteSpace(update.NotesPreview)
+            ? "A new version of StreamHub Desktop is available."
+            : update.NotesPreview;
+
+        var dlg = new ContentDialog
+        {
+            Title = $"Update Available — {update.TagName}",
+            Content = $"StreamHub {update.TagName}{sizeText} is ready to install.\n\n{notes}",
+            PrimaryButtonText = string.IsNullOrWhiteSpace(update.InstallerDownloadUrl) ? "Open Release Page" : "Download & Install",
+            CloseButtonText = "Later",
+            DefaultButton = ContentDialogButton.Primary
+        };
+
+        if (await DialogHostHelper.TryShowAsync(xamlRoot, dlg) != ContentDialogResult.Primary)
+            return;
+
+        if (string.IsNullOrWhiteSpace(update.InstallerDownloadUrl))
+        {
+            try { await global::Windows.System.Launcher.LaunchUriAsync(new Uri(update.ReleasePageUrl)); } catch { }
+            return;
+        }
+
+        try
+        {
+            var destPath = Path.Combine(Path.GetTempPath(), $"StreamHub-Setup-x64-{update.TagName}.exe");
+            using var req = new HttpRequestMessage(HttpMethod.Get, update.InstallerDownloadUrl);
+            req.Headers.TryAddWithoutValidation("User-Agent", "StreamHub-Windows-Updater");
+            using var res = await AppServices.Current.Http.ApiClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+            res.EnsureSuccessStatusCode();
+            await using (var fs = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                await res.Content.CopyToAsync(fs);
+            }
+            Process.Start(new ProcessStartInfo { FileName = destPath, UseShellExecute = true });
+        }
+        catch
+        {
+            try { await global::Windows.System.Launcher.LaunchUriAsync(new Uri(update.ReleasePageUrl)); } catch { }
+        }
+    }
+
+    public static Version GetCurrentVersion()
+    {
+        var v = Assembly.GetExecutingAssembly().GetName().Version;
+        return v is null ? new Version(4, 8, 458) : new Version(v.Major, v.Minor, Math.Max(0, v.Build));
+    }
+
+    private static Version? ParseSemVer(string raw)
+    {
+        var clean = raw.Trim().TrimStart('v', 'V').Split('-')[0];
+        var parts = clean.Split('.');
+        if (parts.Length < 2) return null;
+        if (int.TryParse(parts[0], out int maj) && int.TryParse(parts[1], out int min))
+        {
+            int bld = parts.Length >= 3 && int.TryParse(parts[2], out int b) ? b : 0;
+            return new Version(maj, min, bld);
+        }
+        return null;
+    }
+}

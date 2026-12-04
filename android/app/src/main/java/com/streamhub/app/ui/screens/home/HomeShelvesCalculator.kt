@@ -96,12 +96,18 @@ object HomeShelvesCalculator {
 
     /**
      * Picks up to 5 featured titles for the top sliding Hero Banner.
+     *
+     * When any title is explicitly marked `isFeatured`, ONLY explicitly featured
+     * titles are eligible (sorted newest-first so "All" shows the latest 5
+     * across individual sections). Falls back to newest catalog items only when
+     * zero titles in the current view are marked featured.
      */
     fun calculateFeatured(filteredCatalog: List<MediaItem>): List<MediaItem> {
         val explicitFeatured = filteredCatalog.filter { it.isFeatured }
-        val pool = (explicitFeatured + filteredCatalog).distinctBy { it.id }
+        val pool = if (explicitFeatured.isNotEmpty()) explicitFeatured else filteredCatalog
         return pool.sortedWith(
-            compareByDescending<MediaItem> { it.createdAt }
+            compareByDescending<MediaItem> { maxOf(it.updatedAt, it.createdAt) }
+                .thenByDescending { it.createdAt }
                 .thenByDescending { it.id }
         ).take(5)
     }

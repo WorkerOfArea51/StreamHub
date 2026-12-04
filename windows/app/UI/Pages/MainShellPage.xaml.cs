@@ -56,6 +56,7 @@ public sealed partial class MainShellPage : Page
         "history" => typeof(HistoryPage),
         "downloads" => typeof(DownloadsPage),
         "profile" => typeof(ProfilePage),
+        "devices" => typeof(LinkedDevicesPage),
         "myprofile" => typeof(MyProfilePage),
         "editprofile" => typeof(EditProfilePage),
         "notifications" => typeof(NotificationsPage),
@@ -68,7 +69,7 @@ public sealed partial class MainShellPage : Page
     private static string NormalizeTag(string sectionTag) => sectionTag switch
     {
         "search" or "mylist" or "history" or "downloads" or "profile" or "storage" or "about" or "settings" or "notifications" => sectionTag,
-        "myprofile" or "editprofile" => "profile",
+        "myprofile" or "editprofile" or "devices" => "profile",
         _ => "home"
     };
 
@@ -78,7 +79,7 @@ public sealed partial class MainShellPage : Page
         if (pageType == typeof(MyListPage)) return "mylist";
         if (pageType == typeof(HistoryPage)) return "history";
         if (pageType == typeof(DownloadsPage)) return "downloads";
-        if (pageType == typeof(ProfilePage) || pageType == typeof(MyProfilePage) || pageType == typeof(EditProfilePage)) return "profile";
+        if (pageType == typeof(ProfilePage) || pageType == typeof(MyProfilePage) || pageType == typeof(EditProfilePage) || pageType == typeof(LinkedDevicesPage)) return "profile";
         if (pageType == typeof(StorageManagementPage)) return "storage";
         if (pageType == typeof(NotificationsPage)) return "notifications";
         if (pageType == typeof(AboutPage)) return "about";

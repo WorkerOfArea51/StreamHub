@@ -144,6 +144,7 @@ public sealed partial class HomePage : Page
             _pendingRestoreOffset = 0;
         }
         RenderAll();
+        _ = AppServices.Current.ProfileSync.PullAndMergeAsync();
 
         if (_pendingRestoreOffset > 10)
         {

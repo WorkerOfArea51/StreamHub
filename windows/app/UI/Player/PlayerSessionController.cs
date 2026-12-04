@@ -179,6 +179,7 @@ public sealed class PlayerSessionController
         var subPref = SessionSubMode ?? prefs.PreferredSubtitleLang;
         var playUrl = System.IO.File.Exists(url) ? url : AppServices.Current.StreamCache.WrapUrl(url);
         engine.LoadStream(playUrl, resumeSec, audioPref, subPref);
+        RecordInitialPlaybackProgress(resumeSec);
 
         var epTitle = string.IsNullOrWhiteSpace(CurrentEpisode.Title)
             ? $"Episode {CurrentEpisode.EpisodeNumber}"
@@ -272,11 +273,40 @@ public sealed class PlayerSessionController
         return mood.HexBg;
     }
 
+    private void RecordInitialPlaybackProgress(double resumeSec)
+    {
+        if (CurrentItem is null || CurrentEpisode is null) return;
+        long posMs = Math.Max(1000L, (long)(Math.Max(0, resumeSec) * 1000));
+        long durMs = CurrentEpisode.DurationMs;
+        var cat = !string.IsNullOrWhiteSpace(CurrentItem.Category) ? CurrentItem.Category : CurrentItem.Type;
+        AppServices.Current.WatchHistory.SaveProgress(
+            new PlaybackProgress
+            {
+                MediaId = CurrentItem.Id,
+                EpisodeNumber = CurrentEpisode.EpisodeNumber,
+                PositionMs = posMs,
+                DurationMs = durMs,
+                LastUpdated = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                Title = CurrentItem.Title,
+                PosterUrl = CurrentItem.PosterUrl,
+                BackdropUrl = CurrentItem.BannerUrl,
+                MediaType = cat,
+                EpisodeTitle = CurrentEpisode.Title,
+                SeasonNumber = CurrentEpisode.SeasonNumber,
+                IsCompleted = false
+            },
+            completedEpisodeIndex: CurrentEpisodeIndex,
+            totalEpisodes: NormalizedEpisodes.Count,
+            isMovie: IsMovie,
+            explicitRestartToZero: false);
+        _ = AppServices.Current.ProfileSync.PushSnapshotAsync();
+    }
+
     public void SaveCurrentProgress(bool allowZeroExplicit = false, bool forceCompleted = false)
     {
         if (CurrentItem is null || CurrentEpisode is null) return;
         var engine = AppServices.Current.PlayerEngine;
-        if (!allowZeroExplicit && !forceCompleted && engine.PositionSec <= 2.0) return;
+        if (!allowZeroExplicit && !forceCompleted && engine.PositionSec <= 0.5) return;
 
         long posMs = allowZeroExplicit ? 0L : (long)(Math.Max(0, engine.PositionSec) * 1000);
         long durMs = engine.DurationSec > 1.0 ? (long)(engine.DurationSec * 1000) : CurrentEpisode.DurationMs;

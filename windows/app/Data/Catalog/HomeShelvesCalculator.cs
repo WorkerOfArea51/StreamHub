@@ -111,12 +111,11 @@ public static class HomeShelvesCalculator
 
     private static List<MediaItem> CalculateFeatured(List<MediaItem> filtered)
     {
-        var explicitFeatured = filtered.Where(i => i.IsFeatured);
-        return explicitFeatured
-            .Concat(filtered)
-            .GroupBy(i => i.Id, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.First())
-            .OrderByDescending(i => i.CreatedAt)
+        var explicitFeatured = filtered.Where(i => i.IsFeatured).ToList();
+        var pool = explicitFeatured.Count > 0 ? explicitFeatured : filtered;
+        return pool
+            .OrderByDescending(i => Math.Max(i.UpdatedAt, i.CreatedAt))
+            .ThenByDescending(i => i.CreatedAt)
             .ThenByDescending(i => i.Id, StringComparer.Ordinal)
             .Take(5)
             .ToList();

@@ -1240,6 +1240,23 @@ export default {
             await env.CATALOG_KV.delete("revoked_pc:" + deviceId);
             await env.CATALOG_KV.put("voucher:code:" + code, JSON.stringify(updated));
             await env.CATALOG_KV.put("voucher:device:" + deviceId, JSON.stringify(updated));
+            if (isWindows) {
+              try {
+                const linkedKey = "linked_pcs:" + code;
+                const existing = safeJsonParse(await env.CATALOG_KV.get(linkedKey), []);
+                const filtered = (Array.isArray(existing) ? existing : []).filter((x) => x && x.pcDeviceId !== deviceId);
+                filtered.unshift({
+                  pcDeviceId: deviceId,
+                  pcDeviceModel: deviceModel || "Windows PC",
+                  unlockType: "VOUCHER",
+                  role: "VIP_VOUCHER",
+                  phoneModel: "",
+                  linkedAt: now,
+                  lastActiveAt: now,
+                });
+                await env.CATALOG_KV.put(linkedKey, JSON.stringify(filtered.slice(0, 12)));
+              } catch (_) {}
+            }
             if (!env.DB) {
               try {
                 const currentList = await getOrBuildVouchersIndex(env);
@@ -2083,7 +2100,7 @@ export default {
       JSON.stringify({
         status: "healthy",
         service: "StreamHub Edge Proxy & Hybrid D1/KV Sharded Catalog Server",
-        version: "4.8.458",
+        version: "4.8.459",
         database: env.DB ? "D1 Connected" : "KV Fallback",
       }),
       {

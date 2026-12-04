@@ -239,6 +239,29 @@
 
                         <Border Height="1" Background="#302928" Margin="20,0" />
 
+                        <!-- Devices (Active Phone & PC Sessions) -->
+                        <Button
+                            Style="{StaticResource ShPreserveColorButtonStyle}"
+                            Click="OnOpenDevicesClicked"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            CornerRadius="0"
+                            Padding="22,19">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="16">
+                                <FontIcon Glyph="&#xE977;" FontSize="19" Foreground="#FFD0B8" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Spacing="2">
+                                    <TextBlock Text="Devices" FontSize="15" FontWeight="SemiBold" Foreground="#FFF1EB" />
+                                    <TextBlock Text="Active Windows PC &amp; linked sessions" FontSize="12" Foreground="#C4B4AF" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="2" Text="Manage" FontSize="12.5" FontWeight="SemiBold" Foreground="#38BDF8" VerticalAlignment="Center" />
+                                <FontIcon Grid.Column="3" Glyph="&#xE76C;" FontSize="13" Foreground="#C4B4AF" VerticalAlignment="Center" />
+                            </Grid>
+                        </Button>
+
+                        <Border Height="1" Background="#302928" Margin="20,0" />
+
                         <!-- Cloud Sync & Linked Session -->
                         <Button
                             Style="{StaticResource ShPreserveColorButtonStyle}"

@@ -1,0 +1,112 @@
+<Page
+    x:Class="StreamHub.Windows.UI.Pages.LinkedDevicesPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent"
+    KeyDown="OnPageKeyDown">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="32,20,32,40">
+        <StackPanel MaxWidth="820" Spacing="20" HorizontalAlignment="Stretch">
+            <!-- Header -->
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
+                <Button
+                    Click="OnBackClicked"
+                    Background="#18FFFFFF"
+                    BorderThickness="0"
+                    CornerRadius="12"
+                    Width="40"
+                    Height="40"
+                    Padding="0">
+                    <FontIcon Glyph="&#xE72B;" FontSize="15" Foreground="White" />
+                </Button>
+
+                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="Devices" FontSize="24" FontWeight="Bold" Foreground="White" />
+                    <TextBlock Text="Manage active Windows PC sessions and sign out remotely." FontSize="13" Foreground="#FF94A3B8" />
+                </StackPanel>
+
+                <Button
+                    Grid.Column="2"
+                    Click="OnRefreshClicked"
+                    Background="#18FFFFFF"
+                    BorderBrush="#22FFFFFF"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="14,9">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE72C;" FontSize="13" Foreground="White" />
+                        <TextBlock Text="Refresh" FontSize="13" FontWeight="SemiBold" Foreground="White" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <!-- This Device Card -->
+            <StackPanel Spacing="8">
+                <TextBlock Text="THIS DEVICE" FontSize="11.5" FontWeight="Bold" CharacterSpacing="80" Foreground="#FF38BDF8" Margin="4,0,0,0" />
+                <Border
+                    Background="#FF171923"
+                    BorderBrush="#FF252837"
+                    BorderThickness="1"
+                    CornerRadius="18"
+                    Padding="20">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="16">
+                        <Border Width="48" Height="48" CornerRadius="14" Background="#1E38BDF8">
+                            <FontIcon Glyph="&#xE977;" FontSize="22" Foreground="#FF38BDF8" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                            <TextBlock x:Name="ThisDeviceNameText" Text="Windows PC" FontSize="16" FontWeight="Bold" Foreground="White" />
+                            <TextBlock x:Name="ThisDeviceMetaText" Text="Active now · StreamHub Windows x64" FontSize="12.5" Foreground="#FF4ADE80" />
+                            <TextBlock x:Name="PassInfoText" Text="VIP Pass" FontSize="12" Foreground="#FF94A3B8" />
+                        </StackPanel>
+                        <Button
+                            x:Name="SignOutThisPcBtn"
+                            Grid.Column="2"
+                            Click="OnSignOutThisPcClicked"
+                            Background="#24EF4444"
+                            BorderBrush="#55EF4444"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="14,9"
+                            VerticalAlignment="Center">
+                            <TextBlock Text="Sign Out" FontSize="12.5" FontWeight="Bold" Foreground="#FFFCA5A5" />
+                        </Button>
+                    </Grid>
+                </Border>
+            </StackPanel>
+
+            <!-- Active Sessions Header + Terminate All -->
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="ACTIVE SESSIONS" FontSize="11.5" FontWeight="Bold" CharacterSpacing="80" Foreground="#FF94A3B8" VerticalAlignment="Center" Margin="4,0,0,0" />
+                <Button
+                    x:Name="TerminateAllBtn"
+                    Grid.Column="1"
+                    Visibility="Collapsed"
+                    Click="OnTerminateAllOtherClicked"
+                    Background="#24EF4444"
+                    BorderBrush="#55EF4444"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="12,7">
+                    <TextBlock Text="Terminate All Other Sessions" FontSize="12" FontWeight="SemiBold" Foreground="#FFFCA5A5" />
+                </Button>
+            </Grid>
+
+            <!-- Loading / Error / Empty -->
+            <ProgressRing x:Name="LoadingRing" IsActive="True" Width="28" Height="28" Foreground="#FF38BDF8" HorizontalAlignment="Center" Visibility="Collapsed" />
+            <TextBlock x:Name="ErrorBannerText" FontSize="13" Foreground="#FFFCA5A5" TextWrapping="Wrap" Visibility="Collapsed" />
+            <Border
+                x:Name="EmptySessionsCard"
+                Visibility="Collapsed"
+                Background="#FF171923"
+                BorderBrush="#FF252837"
+                BorderThickness="1"
+                CornerRadius="16"
+                Padding="20">
+                <TextBlock Text="No other active Windows PC sessions found." FontSize="13.5" Foreground="#FF94A3B8" HorizontalAlignment="Center" />
+            </Border>
+
+            <!-- Active Sessions List -->
+            <StackPanel x:Name="SessionsListPanel" Spacing="10" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

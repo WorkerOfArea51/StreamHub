@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import com.streamhub.app.BuildConfig
 import com.streamhub.app.ui.components.StreamHubBrandLogo
 import com.streamhub.app.ui.components.ToastManager
+import com.streamhub.app.ui.screens.settings.AppUpdatePreferenceItem
 import com.streamhub.app.ui.theme.AccentGold
 import com.streamhub.app.ui.theme.AccentOrange
 import com.streamhub.app.ui.theme.BackgroundDark
@@ -85,6 +86,7 @@ fun AboutScreen(
 ) {
     val context = LocalContext.current
     val isAmoled by ThemeManager.isAmoledBlack.collectAsState()
+    val currentAccent by ThemeManager.currentAccent.collectAsState()
 
     val openUrl: (String) -> Unit = { url ->
         try {
@@ -205,6 +207,26 @@ fun AboutScreen(
                             textAlign = TextAlign.Center
                         )
                     }
+                }
+            }
+
+            // Application Updates Card (Matching Windows About Page)
+            item(key = "about_updates") {
+                Text(
+                    text = "APPLICATION UPDATES",
+                    color = currentAccent.color,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp,
+                    modifier = Modifier.padding(start = 4.dp, bottom = 4.dp)
+                )
+
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    AppUpdatePreferenceItem(currentAccent = currentAccent)
                 }
             }
 

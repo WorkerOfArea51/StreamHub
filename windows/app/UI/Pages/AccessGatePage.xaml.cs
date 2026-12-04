@@ -206,11 +206,11 @@ public sealed partial class AccessGatePage : Page
                     if (poll.Status == "APPROVED" && poll.Grant is not null)
                     {
                         _tickTimer.Stop();
-                        QrStatusText.Text = "✓ Approved! Syncing profile...";
+                        QrStatusText.Text = "✓ Approved! Launching StreamHub...";
                         AppServices.Current.AccessGate.ApplyQrPairingGrant(poll.Grant);
                         AppServices.Current.ProfileSync.ApplyIncomingSync(poll.SyncPayload);
-                        _ = AppServices.Current.Catalog.SyncFromCloudAsync();
-                        MainWindow.ActiveInstance?.NavigateInitialRoute();
+                        if (MainWindow.ActiveInstance is not null)
+                            await MainWindow.ActiveInstance.CompleteLoginWithSplashAsync();
                         return;
                     }
                 }
@@ -253,8 +253,8 @@ public sealed partial class AccessGatePage : Page
         {
             case VoucherVerificationResult.Success:
                 _tickTimer.Stop();
-                _ = AppServices.Current.ProfileSync.PullAndMergeAsync();
-                MainWindow.ActiveInstance?.NavigateInitialRoute();
+                if (MainWindow.ActiveInstance is not null)
+                    await MainWindow.ActiveInstance.CompleteLoginWithSplashAsync();
                 break;
             case VoucherVerificationResult.InvalidCode:
                 ShowError("Invalid access code. Verify your code or request one on Telegram.");

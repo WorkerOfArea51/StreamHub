@@ -278,14 +278,6 @@ fun AdvancedPreferencesScreen(
                     SpeedTestPreferenceItem(currentAccent = currentAccent)
                 }
             }
-
-            // Section 3: App Updates & Release Notes
-            item {
-                PreferenceSectionHeader(title = "APPLICATION UPDATES", accentColor = currentAccent.color)
-                PreferenceCard {
-                    AppUpdatePreferenceItem(currentAccent = currentAccent)
-                }
-            }
         }
     }
 }

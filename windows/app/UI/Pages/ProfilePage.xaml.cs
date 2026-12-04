@@ -188,6 +188,9 @@ public sealed partial class ProfilePage : Page
     private void OnOpenSettingsClicked(object sender, RoutedEventArgs e) =>
         MainShellPage.ActiveInstance?.NavigateSection("settings");
 
+    private void OnOpenDevicesClicked(object sender, RoutedEventArgs e) =>
+        MainShellPage.ActiveInstance?.NavigateSection("devices");
+
     private async void OnSyncSessionClicked(object sender, RoutedEventArgs e)
     {
         SyncSessionValueText.Text = "Syncing...";

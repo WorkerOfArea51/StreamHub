@@ -1,0 +1,62 @@
+<Page
+    x:Class="StreamHub.Windows.UI.Pages.SplashPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:StreamHub.Windows.UI.Controls"
+    Background="#FF14161D">
+
+    <Grid>
+        <!-- Subtle Steam-inspired radial ambient glow -->
+        <Ellipse
+            Width="340"
+            Height="340"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            IsHitTestVisible="False"
+            Opacity="0.18">
+            <Ellipse.Fill>
+                <RadialGradientBrush>
+                    <GradientStop Color="#FFE50914" Offset="0" />
+                    <GradientStop Color="#00E50914" Offset="1" />
+                </RadialGradientBrush>
+            </Ellipse.Fill>
+        </Ellipse>
+
+        <StackPanel
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Spacing="18"
+            Width="320">
+            <controls:StreamHubBrandLogo
+                Width="86"
+                Height="86"
+                HorizontalAlignment="Center"
+                AnimateWaveforms="True"
+                ShowGlow="True" />
+
+            <StackPanel Spacing="4" HorizontalAlignment="Center">
+                <TextBlock
+                    Text="StreamHub"
+                    FontSize="28"
+                    FontWeight="Bold"
+                    HorizontalAlignment="Center"
+                    Foreground="White" />
+                <TextBlock
+                    x:Name="StatusText"
+                    Text="Starting StreamHub..."
+                    FontSize="12.5"
+                    HorizontalAlignment="Center"
+                    Foreground="#FF9BA3B4" />
+            </StackPanel>
+
+            <ProgressBar
+                x:Name="LoadingBar"
+                IsIndeterminate="True"
+                Height="4"
+                CornerRadius="2"
+                Foreground="#FFE50914"
+                Background="#26FFFFFF"
+                Margin="16,4,16,0" />
+        </StackPanel>
+    </Grid>
+</Page>

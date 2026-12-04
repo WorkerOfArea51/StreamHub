@@ -119,6 +119,58 @@ public sealed class PairingAndSyncClient
         }
     }
 
+    public async Task<PairSessionsResponse?> FetchLinkedSessionsAsync(
+        string syncToken = "",
+        string adminToken = "",
+        CancellationToken ct = default)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, BackendConfig.PairSessionsUrl);
+            req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+            if (!string.IsNullOrWhiteSpace(syncToken))
+                req.Headers.TryAddWithoutValidation("X-Sync-Token", syncToken);
+            if (!string.IsNullOrWhiteSpace(adminToken))
+                req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", adminToken);
+
+            using var res = await _http.ApiClient.SendAsync(req, ct).ConfigureAwait(false);
+            if (!res.IsSuccessStatusCode) return null;
+            var body = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            return JsonSerializer.Deserialize<PairSessionsResponse>(body, JsonOptions);
+        }
+        catch (Exception ex)
+        {
+            SecureLogger.Warn("PairingClient", $"FetchLinkedSessions failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    public async Task<bool> TerminateSessionAsync(
+        string targetPcDeviceId,
+        string syncToken = "",
+        string adminToken = "",
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(targetPcDeviceId)) return false;
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Delete, BackendConfig.PairSessionDeleteUrl(targetPcDeviceId));
+            req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+            if (!string.IsNullOrWhiteSpace(syncToken))
+                req.Headers.TryAddWithoutValidation("X-Sync-Token", syncToken);
+            if (!string.IsNullOrWhiteSpace(adminToken))
+                req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", adminToken);
+
+            using var res = await _http.ApiClient.SendAsync(req, ct).ConfigureAwait(false);
+            return res.IsSuccessStatusCode;
+        }
+        catch (Exception ex)
+        {
+            SecureLogger.Warn("PairingClient", $"TerminateSession failed: {ex.Message}");
+            return false;
+        }
+    }
+
     public async Task<CloudSyncPayload?> FetchCloudSyncAsync(
         string syncId,
         string pcDeviceId,
