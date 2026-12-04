@@ -1,9 +1,11 @@
 # .github/workflows/release.yml
 #
-# Runs only on tag pushes matching v* (e.g. v2.1.0, v2.1.0-beta1).
-# Reads ALL secrets from repository settings, builds a signed release APK,
-# and publishes a GitHub Release with the APK attached.
-name: Build & Publish Signed Release APK
+# Runs on pushes to main, v* tags, or manual workflow_dispatch.
+# Builds both:
+#   1. Signed Android Release APKs (arm64 + arm32)
+#   2. Native Windows x64 Release Package (StreamHub-Windows-x64.zip with libmpv-2.dll)
+# and publishes them together on GitHub Releases.
+name: Build & Publish Dual-Platform Release (Android + Windows)
 
 on:
   push:
@@ -14,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Tag name (e.g. v2.2.2)'
+        description: 'Tag name (e.g. v4.8.458)'
         required: false
         type: string
 
@@ -23,12 +25,14 @@ concurrency:
   cancel-in-progress: false  # never cancel a release in progress
 
 jobs:
-  build-release:
-    name: Build & Sign Release APK
+  build-android:
+    name: Build & Sign Android Release APKs
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions:
-      contents: write  # required to create GitHub Release
+    outputs:
+      tag_name: ${{ steps.release_meta.outputs.tag_name }}
+      version_name: ${{ steps.release_meta.outputs.version_name }}
+      build_number: ${{ steps.release_meta.outputs.build_number }}
     env:
       ACTIONS_ALLOW_USE_UNSECURE_NODE_VERSION: true
 
@@ -51,8 +55,6 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
-
-
 
       - name: Restore release keystore
         env:
@@ -80,8 +82,6 @@ jobs:
         run: |
           cat > ${{ github.workspace }}/local.properties <<'EOF'
           streamhub.tmdb_api_key=${{ secrets.STREAMHUB_TMDB_API_KEY || secrets.TMDB_API_KEY }}
-          streamhub.admin_master_password=${{ secrets.STREAMHUB_ADMIN_MASTER_PASSWORD || secrets.ADMIN_MASTER_PASSWORD || '' }}
-          streamhub.app_access_code=${{ secrets.STREAMHUB_APP_ACCESS_CODE || secrets.APP_ACCESS_CODE || '' }}
           EOF
 
       - name: Grant execute permission for gradlew
@@ -101,27 +101,25 @@ jobs:
           elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             TAG="${{ github.ref_name }}"
           else
-            GRADLE_VER=$(grep -E 'versionName = ' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-            TAG="v${GRADLE_VER:-4.8.429}"
+            GRADLE_VER=$(grep -E 'versionName = ' android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+            TAG="v${GRADLE_VER:-4.8.458}"
           fi
-          BUILD=$(grep -E 'versionCode = ' app/build.gradle.kts | head -n1 | sed -E 's/.*?:[[:space:]]*([0-9]+).*/\1/')
+          BUILD=$(grep -E 'versionCode = ' android/app/build.gradle.kts | head -n1 | sed -E 's/.*?:[[:space:]]*([0-9]+).*/\1/')
           echo "tag_name=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version_name=${TAG#v}" >> "$GITHUB_OUTPUT"
-          echo "build_number=${BUILD:-429}" >> "$GITHUB_OUTPUT"
-          echo "Target Release Tag: ${TAG} (Version: ${TAG#v}, Build: ${BUILD:-429})"
+          echo "build_number=${BUILD:-458}" >> "$GITHUB_OUTPUT"
+          echo "Target Release Tag: ${TAG} (Version: ${TAG#v}, Build: ${BUILD:-458})"
 
       - name: Build signed release APK
         env:
           VERSION_NAME: ${{ steps.release_meta.outputs.version_name }}
           BUILD_NUMBER: ${{ steps.release_meta.outputs.build_number }}
           STREAMHUB_TMDB_API_KEY: ${{ secrets.STREAMHUB_TMDB_API_KEY || secrets.TMDB_API_KEY }}
-          STREAMHUB_ADMIN_MASTER_PASSWORD: ${{ secrets.STREAMHUB_ADMIN_MASTER_PASSWORD || secrets.ADMIN_MASTER_PASSWORD || '7860' }}
-          STREAMHUB_APP_ACCESS_CODE: ${{ secrets.STREAMHUB_APP_ACCESS_CODE || secrets.APP_ACCESS_CODE }}
         run: ./gradlew assembleRelease --stacktrace
 
       - name: Verify APKs are signed
         run: |
-          for APK_PATH in app/build/outputs/apk/release/*.apk; do
+          for APK_PATH in android/app/build/outputs/apk/release/*.apk; do
             if [ ! -f "$APK_PATH" ]; then
               echo "::error::No release APK found"
               exit 1
@@ -133,23 +131,122 @@ jobs:
             }
           done
 
-      - name: Upload release APKs artifact
+      - name: Upload Android release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: streamhub-release-apks
           path: |
-            app/build/outputs/apk/release/StreamHub-arm64-release.apk
-            app/build/outputs/apk/release/StreamHub-arm32-release.apk
-            app/build/outputs/mapping/release/mapping.txt
+            android/app/build/outputs/apk/release/StreamHub-arm64-release.apk
+            android/app/build/outputs/apk/release/StreamHub-arm32-release.apk
+            android/app/build/outputs/mapping/release/mapping.txt
           retention-days: 90
           if-no-files-found: error
+
+      - name: Clean up temporary credentials
+        if: always()
+        run: |
+          rm -f ${{ github.workspace }}/release.keystore
+          rm -f ${{ github.workspace }}/keystore.properties
+          rm -f ${{ github.workspace }}/local.properties
+
+  build-windows:
+    name: Build Windows x64 Release Package
+    needs: build-android
+    runs-on: windows-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Fetch native libmpv-2.dll (x86_64)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "windows/app/Native" | Out-Null
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers @{ "User-Agent" = "StreamHub-CI" }
+          $asset = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-[0-9]+-git-.*\.7z$' -and $_.name -notmatch 'v3' } | Select-Object -First 1
+          if (-not $asset) {
+            $asset = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-.*\.7z$' } | Select-Object -First 1
+          }
+          if (-not $asset) { throw "Could not find mpv-dev-x86_64 .7z asset in shinchiro/mpv-winbuild-cmake" }
+          Write-Host "Downloading $($asset.name)..."
+          $tmpDir = Join-Path $env:RUNNER_TEMP "mpv_dl"
+          New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+          $archivePath = Join-Path $tmpDir $asset.name
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archivePath
+          & 7z e $archivePath "libmpv-2.dll" "-o$tmpDir" -r -y | Out-Null
+          $dll = Get-ChildItem -Path $tmpDir -Filter "libmpv-2.dll" -Recurse | Select-Object -First 1
+          if (-not $dll) { throw "libmpv-2.dll not found inside $($asset.name)" }
+          Copy-Item $dll.FullName "windows/app/Native/libmpv-2.dll" -Force
+          Write-Host "Placed libmpv-2.dll ($($dll.Length) bytes)"
+
+      - name: Restore & Build Windows x64 Release
+        env:
+          STREAMHUB_TMDB_API_KEY: ${{ secrets.STREAMHUB_TMDB_API_KEY || secrets.TMDB_API_KEY }}
+          WIN_VERSION: ${{ needs.build-android.outputs.version_name }}
+        shell: pwsh
+        run: |
+          $numericVer = ($env:WIN_VERSION -split '-')[0]
+          dotnet restore windows/StreamHub.sln -p:Platform=x64
+          dotnet build windows/StreamHub.sln -c Release -p:Platform=x64 --no-restore "-p:Version=$env:WIN_VERSION" "-p:FileVersion=$numericVer.0" "-p:AssemblyVersion=$numericVer.0" -p:IncludeSourceRevisionInInformationalVersion=false
+
+      - name: Package StreamHub-Windows-x64.zip
+        shell: pwsh
+        run: |
+          $outDir = "windows/app/bin/x64/Release/net8.0-windows10.0.19041.0/win-x64"
+          if (-not (Test-Path "$outDir/StreamHub.exe")) { throw "Missing StreamHub.exe in $outDir" }
+          if (-not (Test-Path "$outDir/libmpv-2.dll")) { throw "Missing libmpv-2.dll in $outDir" }
+          $stageDir = Join-Path $env:RUNNER_TEMP "StreamHub-Windows-x64"
+          if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
+          Copy-Item $outDir $stageDir -Recurse -Force
+          Get-ChildItem -Path $stageDir -Filter "*.pdb" -Recurse | Remove-Item -Force
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          Compress-Archive -Path "$stageDir/*" -DestinationPath "dist/StreamHub-Windows-x64.zip" -CompressionLevel Optimal -Force
+          Get-Item "dist/StreamHub-Windows-x64.zip" | Select-Object Name, Length
+
+      - name: Upload Windows release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: streamhub-release-windows
+          path: dist/StreamHub-Windows-x64.zip
+          retention-days: 90
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish Dual-Platform GitHub Release
+    needs: [build-android, build-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write  # required to create GitHub Release
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Android artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: streamhub-release-apks
+          path: release-assets/android
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: streamhub-release-windows
+          path: release-assets/windows
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="${{ steps.release_meta.outputs.tag_name }}"
-          echo "Publishing GitHub Release for $TAG..."
+          TAG="${{ needs.build-android.outputs.tag_name }}"
+          echo "Publishing Dual-Platform GitHub Release for $TAG..."
 
           # 1. Prune all previous releases so only the latest release remains
           echo "Cleaning up previous releases..."
@@ -160,10 +257,12 @@ jobs:
             fi
           done
 
-          # 2. Check if current release already exists or create it with technical changelog for GitHub users
-          NOTES_ARG="--notes-file CHANGELOG.md"
-          if [ ! -f "CHANGELOG.md" ]; then
-            NOTES_ARG="--generate-notes"
+          # 2. Resolve release notes
+          NOTES_ARG="--generate-notes"
+          if [ -f "RELEASE_NOTES.md" ]; then
+            NOTES_ARG="--notes-file RELEASE_NOTES.md"
+          elif [ -f "CHANGELOG.md" ]; then
+            NOTES_ARG="--notes-file CHANGELOG.md"
           fi
 
           PRERELEASE_FLAG=""
@@ -174,25 +273,26 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists, updating release notes..."
             gh release edit "$TAG" \
-              --title "StreamHub $TAG" \
+              --title "StreamHub $TAG (Android + Windows)" \
               $NOTES_ARG \
               $PRERELEASE_FLAG || true
           else
             echo "Creating new release $TAG..."
             gh release create "$TAG" \
-              --title "StreamHub $TAG" \
+              --title "StreamHub $TAG (Android + Windows)" \
               $NOTES_ARG \
               $PRERELEASE_FLAG || true
           fi
 
-          # 3. Upload only arm64 and arm32 release APKs with --clobber
-          echo "Uploading release APKs..."
+          # 3. Upload Android APKs + Windows x64 zip with --clobber
+          echo "Uploading Android & Windows release assets..."
           gh release upload "$TAG" \
-            app/build/outputs/apk/release/StreamHub-arm64-release.apk \
-            app/build/outputs/apk/release/StreamHub-arm32-release.apk \
+            release-assets/android/StreamHub-arm64-release.apk \
+            release-assets/android/StreamHub-arm32-release.apk \
+            release-assets/windows/StreamHub-Windows-x64.zip \
             --clobber
 
-          # 4. Remove any stale/unwanted assets from this release (SHA files, universal APK)
+          # 4. Remove any stale/unwanted assets from this release
           for asset in $(gh release view "$TAG" --json assets -q '.assets[].name'); do
             if [[ "$asset" == *.sha256 ]] || [[ "$asset" == *universal* ]]; then
               echo "Deleting unwanted asset $asset..."
@@ -204,13 +304,4 @@ jobs:
           echo "Publishing release and marking as latest..."
           gh release edit "$TAG" --draft=false --latest
 
-          echo "GitHub Release $TAG published successfully!"
-
-
-
-      - name: Clean up temporary credentials
-        if: always()
-        run: |
-          rm -f ${{ github.workspace }}/release.keystore
-          rm -f ${{ github.workspace }}/keystore.properties
-          rm -f ${{ github.workspace }}/local.properties
+          echo "GitHub Release $TAG published successfully for Android + Windows!"

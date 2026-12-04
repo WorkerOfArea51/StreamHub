@@ -26,11 +26,12 @@ CREATE INDEX IF NOT EXISTS idx_shows_type ON shows(type);
 CREATE INDEX IF NOT EXISTS idx_shows_updated_at ON shows(updated_at);
 CREATE INDEX IF NOT EXISTS idx_shows_franchise ON shows(franchise_order);
 
--- 2. VIP Vouchers Table (Access Codes & Single-Device Bindings)
+-- 2. VIP Vouchers Table (Access Codes & Dual-Slot Phone + PC Bindings)
 -- Replaces linear KV key-scanning with indexed, ACID relational records
 CREATE TABLE IF NOT EXISTS vouchers (
     code TEXT PRIMARY KEY,
     bound_device_id TEXT DEFAULT '',
+    bound_pc_device_id TEXT DEFAULT '',
     label TEXT DEFAULT '',
     status TEXT DEFAULT 'AVAILABLE',
     duration_days INTEGER DEFAULT 30,
@@ -38,10 +39,12 @@ CREATE TABLE IF NOT EXISTS vouchers (
     activated_at INTEGER DEFAULT 0,
     expires_at INTEGER DEFAULT 0,
     device_model TEXT DEFAULT '',
+    pc_device_model TEXT DEFAULT '',
     data_json TEXT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_vouchers_device ON vouchers(bound_device_id);
+CREATE INDEX IF NOT EXISTS idx_vouchers_pc_device ON vouchers(bound_pc_device_id);
 CREATE INDEX IF NOT EXISTS idx_vouchers_status ON vouchers(status);
 CREATE INDEX IF NOT EXISTS idx_vouchers_created ON vouchers(created_at);
 
@@ -68,3 +71,12 @@ CREATE TABLE IF NOT EXISTS system_meta (
     value TEXT NOT NULL,
     updated_at INTEGER
 );
+
+-- 5. Global Dynamic Search Trends (Shared Top Searches across all Android & Windows devices)
+CREATE TABLE IF NOT EXISTS search_trends (
+    term TEXT PRIMARY KEY,
+    hits INTEGER NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_search_trends_hits ON search_trends(hits DESC, updated_at DESC);

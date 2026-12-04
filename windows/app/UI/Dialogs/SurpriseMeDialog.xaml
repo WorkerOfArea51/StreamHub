@@ -1,0 +1,270 @@
+<ContentDialog
+    x:Class="StreamHub.Windows.UI.Dialogs.SurpriseMeDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    RequestedTheme="Dark"
+    Background="#FF181722"
+    BorderBrush="#FF2E2D3D"
+    CornerRadius="28">
+
+    <ContentDialog.Title>
+        <Grid Width="364" ColumnSpacing="10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Border Width="38" Height="38" CornerRadius="19" Background="#FF262535">
+                    <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Canvas Width="24" Height="24">
+                            <Path
+                                Stroke="#FFFF9800"
+                                StrokeThickness="2"
+                                StrokeStartLineCap="Round"
+                                StrokeEndLineCap="Round"
+                                StrokeLineJoin="Round"
+                                Data="M 17.92,14.00 L 21.42,10.50 C 21.79,10.08 22.00,9.55 22.00,9.00 C 22.00,8.44 21.79,7.91 21.42,7.50 L 16.42,2.58 C 16.01,2.21 15.47,2.00 14.92,2.00 C 14.37,2.00 13.83,2.21 13.42,2.58 L 10.00,6.00 M 4.00,10.00 H 12.00 C 13.10,10.00 14.00,10.89 14.00,12.00 V 20.00 C 14.00,21.10 13.10,22.00 12.00,22.00 H 4.00 C 2.90,22.00 2.00,21.10 2.00,20.00 V 12.00 C 2.00,10.89 2.90,10.00 4.00,10.00 Z" />
+                            <Ellipse Canvas.Left="4.9" Canvas.Top="16.9" Width="2.2" Height="2.2" Fill="#FFFF9800" />
+                            <Ellipse Canvas.Left="8.9" Canvas.Top="12.9" Width="2.2" Height="2.2" Fill="#FFFF9800" />
+                            <Ellipse Canvas.Left="13.9" Canvas.Top="4.9" Width="2.2" Height="2.2" Fill="#FFFF9800" />
+                            <Ellipse Canvas.Left="16.9" Canvas.Top="7.9" Width="2.2" Height="2.2" Fill="#FFFF9800" />
+                        </Canvas>
+                    </Viewbox>
+                </Border>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="HeaderTitleText" Text="Spinning Reel..." FontSize="16" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                    <TextBlock x:Name="HeaderSubText" Text="Rolling through titles" FontSize="12" Foreground="#FF9FA0B2" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                </StackPanel>
+            </StackPanel>
+            <Button
+                Grid.Column="1"
+                Content="✕"
+                Width="30"
+                Height="30"
+                Padding="0"
+                CornerRadius="15"
+                Background="#23FFFFFF"
+                Foreground="White"
+                BorderThickness="0"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Center"
+                Click="OnCloseClicked" />
+        </Grid>
+    </ContentDialog.Title>
+
+    <StackPanel Width="364" Spacing="14">
+        <!-- Mood / Category Scope Pills -->
+        <ScrollViewer HorizontalScrollBarVisibility="Hidden" HorizontalScrollMode="Enabled" VerticalScrollMode="Disabled">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="ScopeAllBtn" Style="{StaticResource ShPreserveColorButtonStyle}" Content="All" Tag="ALL" Padding="13,6" CornerRadius="16" BorderThickness="1" Click="OnScopeClicked" />
+                <Button x:Name="ScopeAnimeBtn" Style="{StaticResource ShPreserveColorButtonStyle}" Content="Anime" Tag="ANIME" Padding="13,6" CornerRadius="16" BorderThickness="1" Click="OnScopeClicked" />
+                <Button x:Name="ScopeMovieBtn" Style="{StaticResource ShPreserveColorButtonStyle}" Content="Movies" Tag="MOVIE" Padding="13,6" CornerRadius="16" BorderThickness="1" Click="OnScopeClicked" />
+                <Button x:Name="ScopeSeriesBtn" Style="{StaticResource ShPreserveColorButtonStyle}" Content="Series" Tag="SERIES" Padding="13,6" CornerRadius="16" BorderThickness="1" Click="OnScopeClicked" />
+                <Button x:Name="ScopeTopBtn" Style="{StaticResource ShPreserveColorButtonStyle}" Content="Top Rated" Tag="TOP_RATED" Padding="13,6" CornerRadius="16" BorderThickness="1" Click="OnScopeClicked" />
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Empty Candidate Pool State -->
+        <Border
+            x:Name="EmptyPoolPanel"
+            Height="264"
+            CornerRadius="20"
+            Background="#FF1E1D2B"
+            BorderBrush="#12FFFFFF"
+            BorderThickness="1"
+            Visibility="Collapsed">
+            <StackPanel Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="20">
+                <FontIcon Glyph="&#xE81E;" FontSize="28" Foreground="#FFFF9800" HorizontalAlignment="Center" />
+                <TextBlock x:Name="EmptyPoolTitle" Text="No titles found" FontSize="14.5" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" />
+                <TextBlock Text="Switch to 'All' or try another category" FontSize="12" Foreground="#FF9FA0B2" HorizontalAlignment="Center" />
+                <Button Content="Reset to All" CornerRadius="16" Background="#FFFF9800" Foreground="White" FontWeight="Bold" Padding="16,7" BorderThickness="0" HorizontalAlignment="Center" Click="OnResetToAllClicked" />
+            </StackPanel>
+        </Border>
+
+        <!-- 1. Mechanical Spinning Chamber (Shown during 14-step roulette roll) -->
+        <Border
+            x:Name="SpinnerChamberPanel"
+            Height="274"
+            CornerRadius="20"
+            Background="#FF1E1D2B"
+            BorderBrush="#14FFFFFF"
+            BorderThickness="1">
+            <Grid Padding="18">
+                <Ellipse Width="140" Height="140" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Ellipse.Fill>
+                        <RadialGradientBrush>
+                            <GradientStop Color="#38FF9800" Offset="0" />
+                            <GradientStop Color="#00FF9800" Offset="1" />
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+
+                <StackPanel Spacing="12" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Border Width="64" Height="64" CornerRadius="32" HorizontalAlignment="Center">
+                        <Border.Background>
+                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                <GradientStop Color="#FFFF9800" Offset="0" />
+                                <GradientStop Color="#FFE11D48" Offset="1" />
+                            </LinearGradientBrush>
+                        </Border.Background>
+                        <FontIcon Glyph="&#xE8B1;" FontSize="28" Foreground="White" RenderTransformOrigin="0.5,0.5">
+                            <FontIcon.RenderTransform>
+                                <RotateTransform x:Name="ChamberDiceRotate" Angle="0" />
+                            </FontIcon.RenderTransform>
+                        </FontIcon>
+                    </Border>
+
+                    <TextBlock
+                        x:Name="ShuffleTitleText"
+                        Text="Rolling..."
+                        FontSize="15.5"
+                        FontWeight="Bold"
+                        Foreground="White"
+                        MaxLines="1"
+                        TextTrimming="CharacterEllipsis"
+                        HorizontalAlignment="Center" />
+                    <TextBlock
+                        x:Name="ShuffleCategoryText"
+                        Text="Reel Spinning"
+                        FontSize="12.5"
+                        FontWeight="SemiBold"
+                        Foreground="#FFFF9800"
+                        HorizontalAlignment="Center" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 2. Grand Reveal Poster Slate (Exact Android SurpriseMeDialog.kt Reveal) -->
+        <StackPanel x:Name="WinnerRevealPanel" Spacing="8" HorizontalAlignment="Center" Visibility="Collapsed">
+            <Border Width="154" Height="218" CornerRadius="20" Background="#FF101017" BorderBrush="#26FFFFFF" BorderThickness="1" HorizontalAlignment="Center">
+                <Grid>
+                    <Image x:Name="WinnerPosterImage" Stretch="UniformToFill" />
+
+                    <!-- Quality Pill Top-Right -->
+                    <Border
+                        x:Name="WinnerResPill"
+                        Margin="8"
+                        Padding="8,3"
+                        CornerRadius="12"
+                        Background="#CC000000"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Top"
+                        Visibility="Collapsed">
+                        <TextBlock x:Name="WinnerResText" FontSize="12" FontWeight="Bold" Foreground="White" />
+                    </Border>
+
+                    <!-- Rating Pill Bottom-Left -->
+                    <Border
+                        x:Name="WinnerRatingPill"
+                        Margin="8"
+                        Padding="8,3"
+                        CornerRadius="12"
+                        Background="#CC000000"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Bottom"
+                        Visibility="Collapsed">
+                        <TextBlock x:Name="WinnerRatingText" FontSize="12" FontWeight="Bold" Foreground="#FFFFCC33" />
+                    </Border>
+                </Grid>
+            </Border>
+
+            <TextBlock
+                x:Name="WinnerTitleText"
+                FontSize="17"
+                FontWeight="Bold"
+                Foreground="White"
+                MaxLines="1"
+                TextTrimming="CharacterEllipsis"
+                TextAlignment="Center"
+                HorizontalAlignment="Center" />
+
+            <TextBlock
+                x:Name="WinnerMetaText"
+                FontSize="12"
+                FontWeight="SemiBold"
+                Foreground="#FFFF9800"
+                TextAlignment="Center"
+                HorizontalAlignment="Center" />
+
+            <StackPanel x:Name="WinnerGenresRow" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" />
+
+            <TextBlock
+                x:Name="WinnerSynopsisText"
+                FontSize="12"
+                MaxLines="2"
+                TextWrapping="Wrap"
+                TextTrimming="CharacterEllipsis"
+                TextAlignment="Center"
+                Foreground="#FF9FA0B2"
+                Padding="8,0" />
+        </StackPanel>
+
+        <!-- Action Rows -->
+        <StackPanel Spacing="8">
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="1.2*" />
+                </Grid.ColumnDefinitions>
+
+                <Button
+                    x:Name="SpinAgainBtn"
+                    Style="{StaticResource ShPillButtonStyle}"
+                    Grid.Column="0"
+                    Content="↻ Spin Again"
+                    HorizontalAlignment="Stretch"
+                    Padding="0,11"
+                    CornerRadius="20"
+                    Background="#FF262535"
+                    BorderBrush="#1AFFFFFF"
+                    Foreground="White"
+                    FontWeight="SemiBold"
+                    Click="OnSpinAgainClicked" />
+
+                <Button
+                    x:Name="PlayNowBtn"
+                    Style="{StaticResource ShPrimaryButtonStyle}"
+                    Grid.Column="1"
+                    Content="▶ Play Now"
+                    HorizontalAlignment="Stretch"
+                    Padding="0,11"
+                    FontWeight="Bold"
+                    CornerRadius="20"
+                    Click="OnPlayNowClicked" />
+            </Grid>
+
+            <Grid x:Name="SecondaryActionsRow" ColumnSpacing="10" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <Button
+                    x:Name="MyListBtn"
+                    Style="{StaticResource ShPillButtonStyle}"
+                    Grid.Column="0"
+                    Content="♡ Save to Favorites"
+                    HorizontalAlignment="Stretch"
+                    Padding="0,9"
+                    CornerRadius="18"
+                    Background="#FF21202E"
+                    BorderBrush="#16FFFFFF"
+                    FontSize="12"
+                    Click="OnToggleListClicked" />
+
+                <Button
+                    x:Name="ViewDetailsBtn"
+                    Style="{StaticResource ShPillButtonStyle}"
+                    Grid.Column="1"
+                    Content="ℹ View Details"
+                    HorizontalAlignment="Stretch"
+                    Padding="0,9"
+                    CornerRadius="18"
+                    Background="#FF21202E"
+                    BorderBrush="#16FFFFFF"
+                    FontSize="12"
+                    Click="OnViewDetailsClicked" />
+            </Grid>
+        </StackPanel>
+    </StackPanel>
+</ContentDialog>

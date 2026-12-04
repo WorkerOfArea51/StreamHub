@@ -1,0 +1,16 @@
+<Window
+    x:Class="StreamHub.Windows.UI.Player.PlayerFullscreenBarWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:player="using:StreamHub.Windows.UI.Player">
+
+    <Grid>
+        <Grid.Background>
+            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                <GradientStop Color="#4005060A" Offset="0.0" />
+                <GradientStop Color="#F005060A" Offset="1.0" />
+            </LinearGradientBrush>
+        </Grid.Background>
+        <player:PlayerTransportBarControl x:Name="Bar" />
+    </Grid>
+</Window>

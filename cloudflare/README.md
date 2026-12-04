@@ -35,17 +35,25 @@ Instead of a monolithic single key, KV stores category-sharded caches with an **
 
 ## 🛠️ Step-by-Step Setup Guide
 
-### Step 1: Deploy Updated Worker Code
-1. On your Cloudflare Worker page (`stream-proxy`), click **Edit Code**.
-2. Replace all existing code with the contents of [`worker.js`](./worker.js).
-3. Click **Save and Deploy**.
+### Step 1: Configure Worker Secrets (Required Once)
+Run `wrangler secret put` inside `cloudflare/` so secrets stay encrypted on Cloudflare (never committed to Git or bundled into app binaries):
+```bash
+wrangler secret put AUTH_SIGNING_SECRET     # Random 32+ char hex/base64 secret for HMAC tokens
+wrangler secret put OWNER_PASSWORD          # Owner Creator Studio master password (or OWNER_PASSWORD_HASH PBKDF2)
+wrangler secret put VIP_ACCESS_CODE         # Optional permanent VIP unlock code (or VIP_ACCESS_CODE_HASH)
+wrangler secret put MIGRATION_SECRET        # Optional secret for manual /api/rebuild-shards CLI calls
+```
+
+### Step 2: Deploy Updated Worker Code
+1. Inside `cloudflare/`, run `wrangler deploy` (or copy [`worker.js`](./worker.js) in Cloudflare Dashboard and Save and Deploy).
 
 ---
 
-### Step 2: Initialize / Rebuild Category Shards
-1. Open your browser and navigate to:
-   ```
-   https://stream-proxy.area-51-ancientworkers.workers.dev/api/rebuild-shards?key=streamhub_migrate_2026
+### Step 3: Initialize / Rebuild Category Shards
+1. Authenticate with an admin Bearer token (or `MIGRATION_SECRET` header) — never pass secrets in query strings:
+   ```bash
+   curl -X POST "https://stream-proxy.area-51-ancientworkers.workers.dev/api/rebuild-shards" \
+     -H "Authorization: Bearer <your-admin-or-migration-token>"
    ```
 2. You will receive an instant JSON response confirming that all 560 shows from D1 have been cleanly partitioned into `catalog_animes_1`, `catalog_movies_1`, and `catalog_series_1`, with fill percentages:
    ```json

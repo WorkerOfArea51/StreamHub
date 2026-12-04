@@ -1,0 +1,271 @@
+<UserControl
+    x:Class="StreamHub.Windows.UI.Controls.HeroCarouselControl"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid
+        x:Name="HeroStageGrid"
+        Height="336"
+        ColumnSpacing="12"
+        PointerEntered="OnStageEntered"
+        PointerExited="OnStageExited">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Main PC Right-Weighted 16:9 Stage (Hold-Drag / Touch-Swipe / Tap->Details, No Details Btn, No Slider, No Right-Click Menu) -->
+        <Grid
+            x:Name="HeroMainCard"
+            Grid.Column="0"
+            CornerRadius="24"
+            BorderBrush="#FF2A2A3A"
+            BorderThickness="1"
+            Background="#FF0B0C12"
+            ManipulationMode="TranslateX, TranslateRailsX, System"
+            ManipulationStarted="OnHeroManipulationStarted"
+            ManipulationDelta="OnHeroManipulationDelta"
+            ManipulationCompleted="OnHeroManipulationCompleted"
+            Tapped="OnHeroMainTapped"
+            RightTapped="OnHeroSuppressRightClick">
+            <Grid.RenderTransform>
+                <TranslateTransform x:Name="MainCardTranslate" X="0" />
+            </Grid.RenderTransform>
+
+            <!-- Right-Weighted Pure 16:9 Backdrop Frame + Smooth Left Feather -->
+            <Grid HorizontalAlignment="Right" Width="640" IsHitTestVisible="False">
+                <Image x:Name="HeroBackdropImage" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" />
+
+                <Grid>
+                    <Grid.Background>
+                        <LinearGradientBrush StartPoint="0,0.5" EndPoint="1,0.5">
+                            <GradientStop Color="#FF0B0C12" Offset="0.0" />
+                            <GradientStop Color="#E00B0C12" Offset="0.16" />
+                            <GradientStop Color="#600B0C12" Offset="0.34" />
+                            <GradientStop Color="#000B0C12" Offset="0.54" />
+                            <GradientStop Color="#000B0C12" Offset="1.0" />
+                        </LinearGradientBrush>
+                    </Grid.Background>
+                </Grid>
+
+                <Grid Height="90" VerticalAlignment="Bottom">
+                    <Grid.Background>
+                        <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                            <GradientStop Color="#000B0C12" Offset="0.0" />
+                            <GradientStop Color="#B80B0C12" Offset="1.0" />
+                        </LinearGradientBrush>
+                    </Grid.Background>
+                </Grid>
+            </Grid>
+
+            <!-- Foreground Content Grid -->
+            <Grid Padding="28,24">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Top Row: Android Pulsing Spotlight Beacon + Badge + Specs -->
+                <Grid Grid.Row="0" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border
+                        Grid.Column="0"
+                        Padding="12,5"
+                        CornerRadius="16"
+                        Background="#EB0B0B12"
+                        BorderBrush="{StaticResource ShPrimaryRedBrush}"
+                        BorderThickness="1"
+                        IsHitTestVisible="False">
+                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                            <Ellipse x:Name="SpotlightPulseDot" Width="8" Height="8" Fill="{StaticResource ShPrimaryRedBrush}" />
+                            <TextBlock
+                                Text="IN THE SPOTLIGHT"
+                                FontSize="12"
+                                FontWeight="ExtraBold"
+                                CharacterSpacing="75"
+                                Foreground="White" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border
+                        Grid.Column="1"
+                        Padding="10,4"
+                        CornerRadius="14"
+                        VerticalAlignment="Center"
+                        Background="#D97C4DFF"
+                        IsHitTestVisible="False">
+                        <TextBlock
+                            x:Name="BadgeText"
+                            FontSize="12"
+                            FontWeight="ExtraBold"
+                            Foreground="White" />
+                    </Border>
+
+                    <Border
+                        Grid.Column="2"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Center"
+                        Padding="12,4"
+                        CornerRadius="14"
+                        Background="#C814151F"
+                        BorderBrush="#1FFFFFFF"
+                        BorderThickness="1"
+                        IsHitTestVisible="False">
+                        <TextBlock
+                            x:Name="SpecsText"
+                            FontSize="12"
+                            FontWeight="SemiBold"
+                            MaxLines="1"
+                            TextTrimming="CharacterEllipsis"
+                            VerticalAlignment="Center"
+                            Foreground="#FFD8DAE6" />
+                    </Border>
+
+                    <Border
+                        x:Name="HeroToastPill"
+                        Grid.Column="2"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Center"
+                        Padding="12,5"
+                        CornerRadius="12"
+                        Background="#EA13131A"
+                        BorderBrush="{StaticResource ShPrimaryRedBrush}"
+                        BorderThickness="1"
+                        Visibility="Collapsed"
+                        IsHitTestVisible="False">
+                        <TextBlock x:Name="HeroToastText" FontSize="12" FontWeight="SemiBold" Foreground="White" />
+                    </Border>
+                </Grid>
+
+                <!-- Middle Row: Bold Title & Synopsis over Obsidian Left Panel -->
+                <StackPanel Grid.Row="1" MaxWidth="520" Spacing="8" HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False">
+                    <TextBlock
+                        x:Name="TitleText"
+                        FontSize="28"
+                        FontWeight="ExtraBold"
+                        MaxLines="2"
+                        TextTrimming="CharacterEllipsis"
+                        TextWrapping="Wrap"
+                        Foreground="White" />
+
+                    <TextBlock
+                        x:Name="SynopsisText"
+                        FontSize="13.5"
+                        LineHeight="20"
+                        MaxLines="2"
+                        TextTrimming="CharacterEllipsis"
+                        TextWrapping="Wrap"
+                        Foreground="#FFB8BCC8" />
+                </StackPanel>
+
+                <!-- Bottom Row: Android 50px Asymmetric Squircle CTAs ONLY (Watch now + My list; No Details Btn, No Slider) -->
+                <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="10" VerticalAlignment="Bottom">
+                    <Button
+                        x:Name="WatchNowButton"
+                        Style="{StaticResource ShPrimaryButtonStyle}"
+                        Height="50"
+                        Padding="26,0"
+                        CornerRadius="22,22,22,10"
+                        FontSize="14"
+                        FontWeight="Bold"
+                        Content="▶  Watch now"
+                        Click="OnWatchNowClicked"
+                        RightTapped="OnHeroSuppressRightClick" />
+
+                    <Button
+                        x:Name="BookmarkButton"
+                        Style="{StaticResource ShPillButtonStyle}"
+                        Height="50"
+                        Padding="22,0"
+                        CornerRadius="22,22,22,10"
+                        Background="#FF151620"
+                        BorderBrush="#2AFFFFFF"
+                        BorderThickness="1"
+                        Foreground="#FFF4F4F9"
+                        FontSize="14"
+                        FontWeight="Bold"
+                        Content="+ My list"
+                        ToolTipService.ToolTip="Click/Tap to save • Hold or Right-click to choose folder"
+                        Click="OnBookmarkClicked"
+                        RightTapped="OnBookmarkRightTapped" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+
+        <!-- Upcoming Show 1: Full-Height Android Vertical Capsule Pill (64px wide, 32px radius) + Sculpted Next Button -->
+        <Button
+            x:Name="Next1PillBtn"
+            Style="{StaticResource ShPreserveColorButtonStyle}"
+            Grid.Column="1"
+            Width="64"
+            Height="336"
+            Padding="0"
+            CornerRadius="32"
+            Background="#FF141520"
+            BorderBrush="#FF2A2A3A"
+            BorderThickness="1"
+            Click="OnNext1PillClicked"
+            RightTapped="OnHeroSuppressRightClick"
+            PointerEntered="OnPill1Entered"
+            PointerExited="OnPill1Exited">
+            <Grid Width="64" Height="336">
+                <Image x:Name="Next1BackdropImage" Stretch="UniformToFill" Opacity="0.86" />
+                <Grid IsHitTestVisible="False">
+                    <Grid.Background>
+                        <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                            <GradientStop Color="#2E08080C" Offset="0.0" />
+                            <GradientStop Color="#0D08080C" Offset="0.5" />
+                            <GradientStop Color="#CC08080C" Offset="1.0" />
+                        </LinearGradientBrush>
+                    </Grid.Background>
+                </Grid>
+
+                <!-- Sculpted Frosted Obsidian M3E Squircle Next Arrow Button -->
+                <Border
+                    x:Name="Next1SquircleBtn"
+                    Width="38"
+                    Height="38"
+                    CornerRadius="14"
+                    Margin="0,0,0,14"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Bottom"
+                    Background="#CC0E0F18"
+                    BorderBrush="#3CFFFFFF"
+                    BorderThickness="1">
+                    <Viewbox Width="16" Height="16" HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <Canvas Width="24" Height="24">
+                            <Path Stroke="{StaticResource ShPrimaryRedBrush}" StrokeThickness="2.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="M 5,12 L 18,12 M 13,6 L 19,12 L 13,18" />
+                        </Canvas>
+                    </Viewbox>
+                </Border>
+            </Grid>
+        </Button>
+
+        <!-- Upcoming Show 2: Full-Height Android Vertical Capsule Pill Peek (46px wide, Wide Desktop) -->
+        <Button
+            x:Name="Next2PillBtn"
+            Style="{StaticResource ShPreserveColorButtonStyle}"
+            Grid.Column="2"
+            Width="46"
+            Height="336"
+            Padding="0"
+            CornerRadius="23"
+            Background="#FF11121B"
+            BorderBrush="#FF242434"
+            BorderThickness="1"
+            Click="OnNext2PillClicked"
+            RightTapped="OnHeroSuppressRightClick">
+            <Grid Width="46" Height="336">
+                <Image x:Name="Next2BackdropImage" Stretch="UniformToFill" Opacity="0.60" />
+                <Border Background="#58000000" IsHitTestVisible="False" />
+            </Grid>
+        </Button>
+    </Grid>
+</UserControl>

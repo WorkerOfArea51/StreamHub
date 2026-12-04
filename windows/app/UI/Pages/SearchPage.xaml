@@ -1,0 +1,798 @@
+<Page
+    x:Class="StreamHub.Windows.UI.Pages.SearchPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:StreamHub.Windows.UI.Controls"
+    NavigationCacheMode="Enabled"
+    Background="Transparent">
+
+    <!-- Pinned Search Command Header (typing NEVER loses focus) + Smooth Single Vertically-Scrollable Body -->
+    <Grid RowDefinitions="Auto, *">
+        <Border
+            Grid.Row="0"
+            Padding="32,16,32,12"
+            Background="#BF0B0C12"
+            BorderBrush="#14FFFFFF"
+            BorderThickness="0,0,0,1"
+            HorizontalAlignment="Stretch">
+            <StackPanel Spacing="12">
+
+            <!-- Top Editorial Header (No Back Button; Home, Bell, Downloads, My List & Two-Dice Surprise Me on Right) -->
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock
+                        Text="EXPLORE &amp; SEARCH"
+                        FontSize="11.5"
+                        FontWeight="ExtraBold"
+                        CharacterSpacing="120"
+                        Foreground="{StaticResource ShPrimaryRedBrush}" />
+                    <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                        <TextBlock
+                            Text="Your next &quot;one more.&quot;"
+                            FontSize="26"
+                            FontWeight="Bold"
+                            Foreground="{StaticResource ShTextPrimaryBrush}" />
+                        <TextBlock
+                            x:Name="HeaderSubtitleText"
+                            Text="Discover anime, movies, series and more."
+                            FontSize="13"
+                            Foreground="{StaticResource ShTextSecondaryBrush}"
+                            VerticalAlignment="Bottom"
+                            Margin="0,0,0,3" />
+                    </StackPanel>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Border
+                        x:Name="ActiveFilterPill"
+                        Padding="11,4"
+                        CornerRadius="12"
+                        Background="#28E50914"
+                        BorderBrush="#66E50914"
+                        BorderThickness="1"
+                        Visibility="Collapsed">
+                        <TextBlock x:Name="ActiveFilterCountText" FontSize="11.5" FontWeight="Bold" Foreground="{StaticResource ShPrimaryRedBrush}" />
+                    </Border>
+                    <Button
+                        x:Name="ResetFiltersBtn"
+                        Style="{StaticResource ShPillButtonStyle}"
+                        Content="↺ Reset Filters"
+                        Padding="12,5"
+                        CornerRadius="10"
+                        FontSize="12"
+                        Background="#16FFFFFF"
+                        BorderBrush="#24FFFFFF"
+                        Visibility="Collapsed"
+                        Click="OnResetFiltersClicked" />
+
+                    <!-- Notifications Bell -->
+                    <Button
+                        Style="{StaticResource ShPillButtonStyle}"
+                        Width="40"
+                        Height="40"
+                        Padding="0"
+                        CornerRadius="12"
+                        Background="#FF151620"
+                        BorderBrush="#20FFFFFF"
+                        ToolTipService.ToolTip="Notifications"
+                        Click="OnOpenNotificationsClicked">
+                        <Grid Width="40" Height="40">
+                            <FontIcon Glyph="&#xEA8F;" FontSize="15" Foreground="{StaticResource ShTextSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Border
+                                x:Name="NotificationBadgePill"
+                                MinWidth="16"
+                                Height="16"
+                                Padding="3,0"
+                                CornerRadius="8"
+                                Background="#16A34A"
+                                BorderBrush="#0A0A0F"
+                                BorderThickness="1.5"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Top"
+                                Margin="0,2,2,0"
+                                Visibility="Collapsed">
+                                <TextBlock
+                                    x:Name="NotificationBadgeText"
+                                    FontSize="10"
+                                    FontWeight="Bold"
+                                    Foreground="White"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                    </Button>
+
+                    <!-- Home (F1) -->
+                    <Button
+                        Style="{StaticResource ShPillButtonStyle}"
+                        Width="40"
+                        Height="40"
+                        Padding="0"
+                        CornerRadius="12"
+                        Background="#FF151620"
+                        BorderBrush="#20FFFFFF"
+                        ToolTipService.ToolTip="Home Catalog (F1)"
+                        Click="OnOpenHomeClicked">
+                        <FontIcon Glyph="&#xE80F;" FontSize="15" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                    </Button>
+
+                    <!-- Offline Downloads (F4) -->
+                    <Button
+                        Style="{StaticResource ShPillButtonStyle}"
+                        Width="40"
+                        Height="40"
+                        Padding="0"
+                        CornerRadius="12"
+                        Background="#FF151620"
+                        BorderBrush="#20FFFFFF"
+                        ToolTipService.ToolTip="Offline Downloads (F4)"
+                        Click="OnOpenDownloadsClicked">
+                        <FontIcon Glyph="&#xE896;" FontSize="15" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                    </Button>
+
+                    <!-- My List (F2) -->
+                    <Button
+                        Style="{StaticResource ShPillButtonStyle}"
+                        Width="40"
+                        Height="40"
+                        Padding="0"
+                        CornerRadius="12"
+                        Background="#FF151620"
+                        BorderBrush="#20FFFFFF"
+                        ToolTipService.ToolTip="My List &amp; Favorites (F2)"
+                        Click="OnOpenMyListClicked">
+                        <FontIcon Glyph="&#xEB51;" FontSize="15" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                    </Button>
+
+                    <!-- Sculptural Two-Dice Surprise Me Squircle -->
+                    <Button
+                        Style="{StaticResource ShPrimaryButtonStyle}"
+                        Width="44"
+                        Height="44"
+                        Padding="0"
+                        CornerRadius="21,21,22,11"
+                        ToolTipService.ToolTip="Surprise Me Roulette"
+                        Click="OnSurpriseMeClicked">
+                        <Viewbox Width="20" Height="20">
+                            <Canvas Width="24" Height="24">
+                                <Path
+                                    Stroke="{StaticResource ShOnPrimaryBrush}"
+                                    StrokeThickness="2"
+                                    StrokeStartLineCap="Round"
+                                    StrokeEndLineCap="Round"
+                                    StrokeLineJoin="Round"
+                                    Data="M 17.92,14.00 L 21.42,10.50 C 21.79,10.08 22.00,9.55 22.00,9.00 C 22.00,8.44 21.79,7.91 21.42,7.50 L 16.42,2.58 C 16.01,2.21 15.47,2.00 14.92,2.00 C 14.37,2.00 13.83,2.21 13.42,2.58 L 10.00,6.00 M 4.00,10.00 H 12.00 C 13.10,10.00 14.00,10.89 14.00,12.00 V 20.00 C 14.00,21.10 13.10,22.00 12.00,22.00 H 4.00 C 2.90,22.00 2.00,21.10 2.00,20.00 V 12.00 C 2.00,10.89 2.90,10.00 4.00,10.00 Z" />
+                                <Ellipse Canvas.Left="4.9" Canvas.Top="16.9" Width="2.2" Height="2.2" Fill="{StaticResource ShOnPrimaryBrush}" />
+                                <Ellipse Canvas.Left="8.9" Canvas.Top="12.9" Width="2.2" Height="2.2" Fill="{StaticResource ShOnPrimaryBrush}" />
+                                <Ellipse Canvas.Left="13.9" Canvas.Top="4.9" Width="2.2" Height="2.2" Fill="{StaticResource ShOnPrimaryBrush}" />
+                                <Ellipse Canvas.Left="16.9" Canvas.Top="7.9" Width="2.2" Height="2.2" Fill="{StaticResource ShOnPrimaryBrush}" />
+                            </Canvas>
+                        </Viewbox>
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!-- Android M3E Asymmetrical Squircle Search Input Bar (26,26,26,12) -->
+            <Border
+                Height="52"
+                CornerRadius="26,26,26,12"
+                Background="#FF151621"
+                BorderBrush="#2CFFFFFF"
+                BorderThickness="1.3"
+                Padding="18,0">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <FontIcon Glyph="&#xE721;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" VerticalAlignment="Center" />
+
+                    <TextBox
+                        x:Name="QueryBox"
+                        Grid.Column="1"
+                        PlaceholderText="Title, synonyms, studio, genre, cast... (Press / to focus, ↑/↓ suggestions)"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        FontSize="14.5"
+                        VerticalAlignment="Center"
+                        TextChanged="OnQueryChanged"
+                        KeyDown="OnQueryKeyDown" />
+
+                    <Border
+                        Grid.Column="2"
+                        Padding="7,2"
+                        CornerRadius="6"
+                        Background="#12FFFFFF"
+                        BorderBrush="#20FFFFFF"
+                        BorderThickness="1"
+                        VerticalAlignment="Center"
+                        IsHitTestVisible="False">
+                        <TextBlock Text="/" FontSize="11" FontWeight="Bold" Foreground="#88FFFFFF" />
+                    </Border>
+
+                    <Button
+                        x:Name="ClearQueryBtn"
+                        Grid.Column="3"
+                        Content="✕"
+                        Width="28"
+                        Height="28"
+                        Padding="0"
+                        CornerRadius="14"
+                        Background="#1EFFFFFF"
+                        BorderThickness="0"
+                        Visibility="Collapsed"
+                        Click="OnClearQueryClicked" />
+                </Grid>
+            </Border>
+
+            <!-- Real-Time Autocomplete Suggestions Row -->
+            <ScrollViewer
+                x:Name="AutocompleteScroll"
+                HorizontalScrollBarVisibility="Hidden"
+                HorizontalScrollMode="Enabled"
+                VerticalScrollMode="Enabled"
+                VerticalScrollBarVisibility="Hidden"
+                IsHorizontalRailEnabled="True"
+                IsVerticalRailEnabled="True"
+                IsVerticalScrollChainingEnabled="True"
+                Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="Suggestions:" FontSize="11.5" FontWeight="SemiBold" Foreground="#88FFFFFF" VerticalAlignment="Center" />
+                    <ItemsControl x:Name="AutocompleteControl">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="8" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button
+                                    Style="{StaticResource ShPreserveColorButtonStyle}"
+                                    Content="{Binding Label}"
+                                    Tag="{Binding Label}"
+                                    Padding="12,5"
+                                    CornerRadius="9"
+                                    FontSize="12"
+                                    FontWeight="SemiBold"
+                                    Background="{Binding Bg}"
+                                    Foreground="{Binding Fg}"
+                                    BorderBrush="{Binding Border}"
+                                    BorderThickness="1"
+                                    Click="OnAutocompleteClicked" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </ScrollViewer>
+            </StackPanel>
+        </Border>
+
+        <!-- Scrollable Body: Fluid Filter Dock, Collapsible Genres, Quick Status/Ratings, Side-by-Side Discovery & Results -->
+        <ScrollViewer x:Name="SearchScrollViewer" Grid.Row="1" Padding="32,14,32,36" VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="SearchBodyStack" Spacing="14">
+                <!-- Filter Dock: Android Fluid-Viscosity Split Rail (Left) + Genres Toggle + 3 M3E Dropdowns (Right) -->
+                <Grid x:Name="FilterDockGrid" ColumnSpacing="12" RowSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Android Fluid Viscosity Connected Split Rail -->
+                    <Grid x:Name="CategoryRailGrid" Grid.Column="0" Height="44" HorizontalAlignment="Left">
+                        <Border
+                            x:Name="CategoryFluidIndicator"
+                            Height="44"
+                            HorizontalAlignment="Left"
+                            VerticalAlignment="Center"
+                            CornerRadius="20,6,6,20"
+                            Background="{StaticResource ShPrimaryRedBrush}"
+                            IsHitTestVisible="False">
+                            <Border.RenderTransform>
+                                <TranslateTransform x:Name="CategoryIndicatorTranslate" X="0" />
+                            </Border.RenderTransform>
+                        </Border>
+
+                        <StackPanel Orientation="Horizontal" Spacing="3.5">
+                            <Button
+                                x:Name="CatAllBtn"
+                                Style="{StaticResource ShPreserveColorButtonStyle}"
+                                Content="All media"
+                                Tag="ALL"
+                                Height="44"
+                                CornerRadius="20,6,6,20"
+                                Padding="16,0"
+                                BorderThickness="1"
+                                Click="OnCategoryClicked" />
+                            <Button
+                                x:Name="CatAnimeBtn"
+                                Style="{StaticResource ShPreserveColorButtonStyle}"
+                                Content="Anime"
+                                Tag="ANIME"
+                                Height="44"
+                                CornerRadius="6"
+                                Padding="16,0"
+                                BorderThickness="1"
+                                Click="OnCategoryClicked" />
+                            <Button
+                                x:Name="CatMovieBtn"
+                                Style="{StaticResource ShPreserveColorButtonStyle}"
+                                Content="Movies"
+                                Tag="MOVIE"
+                                Height="44"
+                                CornerRadius="6"
+                                Padding="16,0"
+                                BorderThickness="1"
+                                Click="OnCategoryClicked" />
+                            <Button
+                                x:Name="CatSeriesBtn"
+                                Style="{StaticResource ShPreserveColorButtonStyle}"
+                                Content="Series"
+                                Tag="SERIES"
+                                Height="44"
+                                CornerRadius="6,20,20,6"
+                                Padding="16,0"
+                                BorderThickness="1"
+                                Click="OnCategoryClicked" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Collapsible Genres Toggle + Android 3-Dropdown Filter Cluster (Rating, Year, Sort) -->
+                    <StackPanel x:Name="FilterDropdownsPanel" Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button
+                            x:Name="GenresToggleBtn"
+                            Style="{StaticResource ShPreserveColorButtonStyle}"
+                            Height="40"
+                            Padding="13,0"
+                            CornerRadius="12"
+                            Background="#FF161723"
+                            BorderBrush="#24FFFFFF"
+                            BorderThickness="1"
+                            Click="OnToggleGenresClicked">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock x:Name="GenresToggleLabel" Text="Genres" FontSize="12.5" FontWeight="SemiBold" />
+                                <FontIcon x:Name="GenresToggleArrow" Glyph="&#xE70D;" FontSize="9" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button
+                            x:Name="RatingDropBtn"
+                            Style="{StaticResource ShPreserveColorButtonStyle}"
+                            Height="40"
+                            Padding="13,0"
+                            CornerRadius="12"
+                            Background="#FF161723"
+                            BorderBrush="#24FFFFFF"
+                            BorderThickness="1">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock x:Name="RatingLabelText" Text="All ratings" FontSize="12.5" FontWeight="SemiBold" />
+                                <FontIcon Glyph="&#xE70D;" FontSize="9" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Button.Flyout>
+                                <MenuFlyout x:Name="RatingMenuFlyout" Placement="BottomEdgeAlignedRight">
+                                    <MenuFlyoutItem Text="All ratings" Tag="0" Click="OnRatingMenuPicked" />
+                                    <MenuFlyoutItem Text="8.0+ Top rated" Tag="8.0" Click="OnRatingMenuPicked" />
+                                    <MenuFlyoutItem Text="7.0+ High quality" Tag="7.0" Click="OnRatingMenuPicked" />
+                                    <MenuFlyoutItem Text="6.0+ Good" Tag="6.0" Click="OnRatingMenuPicked" />
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
+
+                        <Button
+                            x:Name="YearDropBtn"
+                            Style="{StaticResource ShPreserveColorButtonStyle}"
+                            Height="40"
+                            Padding="13,0"
+                            CornerRadius="12"
+                            Background="#FF161723"
+                            BorderBrush="#24FFFFFF"
+                            BorderThickness="1">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock x:Name="YearLabelText" Text="All years" FontSize="12.5" FontWeight="SemiBold" />
+                                <FontIcon Glyph="&#xE70D;" FontSize="9" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Button.Flyout>
+                                <MenuFlyout x:Name="YearMenuFlyout" Placement="BottomEdgeAlignedRight" />
+                            </Button.Flyout>
+                        </Button>
+
+                        <Button
+                            x:Name="SortDropBtn"
+                            Style="{StaticResource ShPreserveColorButtonStyle}"
+                            Height="40"
+                            Padding="13,0"
+                            CornerRadius="12"
+                            Background="#FF161723"
+                            BorderBrush="#24FFFFFF"
+                            BorderThickness="1">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE8CB;" FontSize="12" />
+                                <TextBlock x:Name="SortLabelText" Text="Latest" FontSize="12.5" FontWeight="SemiBold" />
+                                <FontIcon Glyph="&#xE70D;" FontSize="9" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Button.Flyout>
+                                <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                    <MenuFlyoutItem Text="Latest" Tag="LATEST" Click="OnSortPicked" />
+                                    <MenuFlyoutItem Text="Oldest" Tag="OLDEST" Click="OnSortPicked" />
+                                    <MenuFlyoutSeparator />
+                                    <MenuFlyoutItem Text="Highest Rated (↓)" Tag="RATING_DESC" Click="OnSortPicked" />
+                                    <MenuFlyoutItem Text="Lowest Rated (↑)" Tag="RATING_ASC" Click="OnSortPicked" />
+                                    <MenuFlyoutSeparator />
+                                    <MenuFlyoutItem Text="Newest Release (↓)" Tag="YEAR_DESC" Click="OnSortPicked" />
+                                    <MenuFlyoutItem Text="Oldest Release (↑)" Tag="YEAR_ASC" Click="OnSortPicked" />
+                                    <MenuFlyoutSeparator />
+                                    <MenuFlyoutItem Text="A - Z" Tag="TITLE_ASC" Click="OnSortPicked" />
+                                    <MenuFlyoutItem Text="Z - A" Tag="TITLE_DESC" Click="OnSortPicked" />
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Collapsible Multi-Select Genre Chips (with ✓ checkmark) -->
+                <ItemsControl x:Name="GenresControl" Visibility="Collapsed">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <controls:FlowWrapPanel HorizontalSpacing="8" VerticalSpacing="8" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button
+                                Style="{StaticResource ShPreserveColorButtonStyle}"
+                                Content="{Binding Label}"
+                                Tag="{Binding Key}"
+                                Background="{Binding Bg}"
+                                Foreground="{Binding Fg}"
+                                BorderBrush="{Binding Border}"
+                                BorderThickness="1"
+                                CornerRadius="10"
+                                Padding="14,6"
+                                FontSize="12"
+                                Click="OnGenreChipClicked" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <!-- Android QUICK RATINGS + PC STATUS Shortcut Strip -->
+                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <TextBlock Text="QUICK RATINGS" FontSize="11" FontWeight="Bold" CharacterSpacing="70" Foreground="#7AFFFFFF" VerticalAlignment="Center" />
+                    <Button x:Name="QuickRating8Btn" Style="{StaticResource ShPreserveColorButtonStyle}" Content="8.0+ Top rated" Tag="8.0" Padding="8,3" CornerRadius="6" FontSize="12" Background="Transparent" BorderThickness="0" Click="OnQuickRatingClicked" />
+                    <TextBlock Text="/" FontSize="12" Foreground="#44FFFFFF" VerticalAlignment="Center" />
+                    <Button x:Name="QuickRating7Btn" Style="{StaticResource ShPreserveColorButtonStyle}" Content="7.0+ High quality" Tag="7.0" Padding="8,3" CornerRadius="6" FontSize="12" Background="Transparent" BorderThickness="0" Click="OnQuickRatingClicked" />
+
+                    <Border Width="1" Height="14" Background="#28FFFFFF" Margin="4,0" VerticalAlignment="Center" />
+
+                    <TextBlock Text="STATUS" FontSize="11" FontWeight="Bold" CharacterSpacing="70" Foreground="#7AFFFFFF" VerticalAlignment="Center" />
+                    <Button x:Name="StatusUnwatchedBtn" Style="{StaticResource ShPreserveColorButtonStyle}" Content="Unwatched only" Tag="UNWATCHED" Padding="8,3" CornerRadius="6" FontSize="12" Background="Transparent" BorderThickness="0" Click="OnStatusFilterClicked" />
+                    <TextBlock Text="/" FontSize="12" Foreground="#44FFFFFF" VerticalAlignment="Center" />
+                    <Button x:Name="StatusProgressBtn" Style="{StaticResource ShPreserveColorButtonStyle}" Content="In Progress" Tag="IN_PROGRESS" Padding="8,3" CornerRadius="6" FontSize="12" Background="Transparent" BorderThickness="0" Click="OnStatusFilterClicked" />
+                </StackPanel>
+
+                <!-- Undo Clear Recent Searches / Quick Action Banner -->
+                <Border
+                    x:Name="UndoBanner"
+                    Padding="14,10"
+                    CornerRadius="12"
+                    Background="#FF1B1D28"
+                    BorderBrush="#44FFFFFF"
+                    BorderThickness="1"
+                    Visibility="Collapsed">
+                    <Grid>
+                        <TextBlock x:Name="UndoBannerText" FontSize="12.5" VerticalAlignment="Center" Foreground="#FFE5E7EB" />
+                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                            <Button Style="{StaticResource ShPrimaryButtonStyle}" Content="Undo" Padding="12,4" CornerRadius="8" Click="OnUndoActionClicked" />
+                            <Button Content="✕" Background="Transparent" BorderThickness="0" Click="OnDismissUndoClicked" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- PRE-SEARCH DISCOVERY SECTIONS (Recently Searched Left + Dynamic Lavender Right >= 960px, Stacked Compact) -->
+                <Grid x:Name="DiscoveryContainer" ColumnSpacing="14" RowSpacing="14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="RecentSearchCol" Width="*" />
+                        <ColumnDefinition x:Name="DynamicTrendCol" Width="1.25*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Recently Searched Card (Left Side, No Phone Synced pill) -->
+                    <Border
+                        x:Name="RecentPanel"
+                        Grid.Column="0"
+                        CornerRadius="22"
+                        Background="#FF13141F"
+                        BorderBrush="#1AFFFFFF"
+                        BorderThickness="1"
+                        Padding="18,14"
+                        Visibility="Collapsed">
+                        <StackPanel Spacing="10">
+                            <Grid>
+                                <TextBlock Text="Recently searched" FontSize="15.5" FontWeight="Bold" Foreground="White" VerticalAlignment="Center" />
+                                <Button Content="Clear" HorizontalAlignment="Right" Padding="8,2" FontSize="12" FontWeight="Bold" Background="Transparent" BorderThickness="0" Foreground="{StaticResource ShPrimaryRedBrush}" Click="OnClearRecentClicked" />
+                            </Grid>
+
+                            <ItemsControl x:Name="RecentItemsControl">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <controls:FlowWrapPanel HorizontalSpacing="8" VerticalSpacing="8" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border CornerRadius="10" Background="#FF1A1B2A" BorderBrush="#24FFFFFF" BorderThickness="1">
+                                            <StackPanel Orientation="Horizontal" Spacing="4" Padding="10,4,6,4" VerticalAlignment="Center">
+                                                <Button Content="{Binding}" Tag="{Binding}" Padding="2,1" FontSize="12" Background="Transparent" BorderThickness="0" Foreground="White" Click="OnRecentTagClicked" />
+                                                <Button Content="✕" Tag="{Binding}" Width="20" Height="20" Padding="0" FontSize="10" CornerRadius="10" Background="#16FFFFFF" BorderThickness="0" Foreground="#FFA0A0AB" Click="OnRemoveRecentClicked" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Android Signature Lavender "The search is on. ↗ DYNAMIC" Discovery Card (Right Side, 26,26,8,26) -->
+                    <Border
+                        x:Name="DynamicTrendingCard"
+                        Grid.Column="1"
+                        CornerRadius="26,26,8,26"
+                        Background="#FFD6C3F5"
+                        Padding="22,16">
+                        <Grid RowSpacing="10">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <Grid Grid.Row="0">
+                                <TextBlock Text="The search is on." FontSize="18" FontWeight="ExtraBold" Foreground="#FF30203F" />
+                                <TextBlock Text="↗ DYNAMIC" FontSize="11.5" FontWeight="ExtraBold" CharacterSpacing="80" HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="#FF30203F" />
+                            </Grid>
+
+                            <Grid Grid.Row="1" ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="DynBtn1" Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="4,3" CornerRadius="8" Click="OnDynamicTrendingClicked">
+                                    <Grid ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="01" FontSize="12.5" FontWeight="Black" Foreground="#FF1A0F26" />
+                                        <TextBlock Grid.Column="1" x:Name="DynTitle1" FontSize="12.5" FontWeight="Bold" Foreground="#FF30203F" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                    </Grid>
+                                </Button>
+                                <Button x:Name="DynBtn2" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="4,3" CornerRadius="8" Click="OnDynamicTrendingClicked">
+                                    <Grid ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="02" FontSize="12.5" FontWeight="Black" Foreground="#FF1A0F26" />
+                                        <TextBlock Grid.Column="1" x:Name="DynTitle2" FontSize="12.5" FontWeight="Bold" Foreground="#FF30203F" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                    </Grid>
+                                </Button>
+                                <Button x:Name="DynBtn3" Grid.Column="2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="4,3" CornerRadius="8" Click="OnDynamicTrendingClicked">
+                                    <Grid ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="03" FontSize="12.5" FontWeight="Black" Foreground="#FF1A0F26" />
+                                        <TextBlock Grid.Column="1" x:Name="DynTitle3" FontSize="12.5" FontWeight="Bold" Foreground="#FF30203F" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                    </Grid>
+                                </Button>
+                            </Grid>
+
+                            <Grid Grid.Row="2" ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="DynBtn4" Grid.Column="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="4,3" CornerRadius="8" Click="OnDynamicTrendingClicked">
+                                    <Grid ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="04" FontSize="12.5" FontWeight="Black" Foreground="#FF1A0F26" />
+                                        <TextBlock Grid.Column="1" x:Name="DynTitle4" FontSize="12.5" FontWeight="Bold" Foreground="#FF30203F" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                    </Grid>
+                                </Button>
+                                <Button x:Name="DynBtn5" Grid.Column="1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="4,3" CornerRadius="8" Click="OnDynamicTrendingClicked">
+                                    <Grid ColumnSpacing="6">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="05" FontSize="12.5" FontWeight="Black" Foreground="#FF1A0F26" />
+                                        <TextBlock Grid.Column="1" x:Name="DynTitle5" FontSize="12.5" FontWeight="Bold" Foreground="#FF30203F" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                    </Grid>
+                                </Button>
+                            </Grid>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- Results Count Header -->
+                <Border Margin="0,4,0,0" BorderBrush="#14FFFFFF" BorderThickness="0,1,0,0" Padding="0,12,0,0">
+                    <Grid>
+                        <TextBlock
+                            Text="Results"
+                            FontSize="20"
+                            FontWeight="Bold"
+                            Foreground="{StaticResource ShTextPrimaryBrush}"
+                            VerticalAlignment="Center" />
+                        <TextBlock
+                            x:Name="ResultCountText"
+                            Text="0 titles"
+                            FontSize="13.5"
+                            FontWeight="Bold"
+                            Foreground="{StaticResource ShPrimaryRedBrush}"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Center" />
+                    </Grid>
+                </Border>
+
+                <!-- Rich Empty State w/ Query Echo + Reset Filters -->
+                <Border
+                    x:Name="EmptyStatePanel"
+                    Padding="36"
+                    CornerRadius="18"
+                    Background="{StaticResource ShSurfaceBrush}"
+                    BorderBrush="{StaticResource ShCardBorderBrush}"
+                    BorderThickness="1"
+                    Visibility="Collapsed">
+                    <StackPanel Spacing="10" HorizontalAlignment="Center">
+                        <FontIcon Glyph="&#xE721;" FontSize="34" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" />
+                        <TextBlock x:Name="EmptyTitleText" Text="No matching titles found" FontSize="17" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" />
+                        <TextBlock x:Name="EmptySubtitleText" Text="Try adjusting your keywords, rating, year, or genre filters." FontSize="13" Foreground="{StaticResource ShTextSecondaryBrush}" HorizontalAlignment="Center" />
+                        <Button Style="{StaticResource ShPrimaryButtonStyle}" Content="Reset All Filters" Margin="0,6,0,0" HorizontalAlignment="Center" Click="OnResetFiltersClicked" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Virtualized Responsive Poster Grid Matching Home Screen Cards 1:1 (Marquee + Visual Center Hover Play + Hold/Right-Click Quick Actions) -->
+                <ItemsRepeater x:Name="ResultsRepeater">
+                    <ItemsRepeater.Layout>
+                        <UniformGridLayout MinItemWidth="168" MinColumnSpacing="14" MinRowSpacing="18" ItemsStretch="None" />
+                    </ItemsRepeater.Layout>
+                    <ItemsRepeater.ItemTemplate>
+                        <DataTemplate>
+                            <controls:ClickableSurface
+                                Width="{Binding CardWidth}"
+                                Padding="0"
+                                CornerRadius="12"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                HoverBackground="#0CFFFFFF"
+                                Tag="{Binding}"
+                                Clicked="OnResultClicked"
+                                PointerPressed="OnResultPointerPressed"
+                                PointerEntered="OnResultPointerEntered"
+                                PointerExited="OnResultPointerExited"
+                                RightTapped="OnResultRightTapped">
+                                <StackPanel Width="{Binding CardWidth}" Spacing="7" Background="Transparent">
+                                    <Border
+                                        x:Name="PosterBorder"
+                                        Width="{Binding CardWidth}"
+                                        Height="{Binding ArtHeight}"
+                                        CornerRadius="12"
+                                        Background="#FF14151E"
+                                        BorderBrush="{StaticResource ShCardBorderBrush}"
+                                        BorderThickness="1">
+                                        <Grid>
+                                            <Image controls:ImgCache.Url="{Binding ArtUrl}" Stretch="UniformToFill" />
+
+                                            <Border Height="62" VerticalAlignment="Bottom" IsHitTestVisible="False">
+                                                <Border.Background>
+                                                    <LinearGradientBrush StartPoint="0.5,0" EndPoint="0.5,1">
+                                                        <GradientStop Color="#000A0A0F" Offset="0.0" />
+                                                        <GradientStop Color="#E20A0A0F" Offset="1.0" />
+                                                    </LinearGradientBrush>
+                                                </Border.Background>
+                                            </Border>
+
+                                            <!-- Hover Dimming Scrim (Pure Visual) -->
+                                            <Border
+                                                x:Name="HoverScrim"
+                                                Background="#5608080E"
+                                                Opacity="0"
+                                                IsHitTestVisible="False" />
+
+                                            <!-- Top-Left Conditional Badge -->
+                                            <Border
+                                                Margin="6"
+                                                Padding="6,2.5"
+                                                CornerRadius="5"
+                                                Background="{Binding BadgeBgBrush}"
+                                                HorizontalAlignment="Left"
+                                                VerticalAlignment="Top"
+                                                Visibility="{Binding BadgeVisibility}"
+                                                IsHitTestVisible="False">
+                                                <TextBlock Text="{Binding Badge}" FontSize="10.5" FontWeight="Black" Foreground="White" />
+                                            </Border>
+
+                                            <!-- Visual-Only Middle-Center Frosted Play Indicator on Hover (Clicking anywhere opens Details) -->
+                                            <Border
+                                                x:Name="HoverPlayBadge"
+                                                Width="52"
+                                                Height="52"
+                                                CornerRadius="26"
+                                                Background="#D40E0F18"
+                                                BorderBrush="{StaticResource ShPrimaryRedBrush}"
+                                                BorderThickness="2"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                Opacity="0"
+                                                IsHitTestVisible="False">
+                                                <Viewbox Width="18" Height="18" Margin="2,0,0,0" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path Fill="White" Data="M 8,5 L 19,12 L 8,19 Z" />
+                                                    </Canvas>
+                                                </Viewbox>
+                                            </Border>
+
+                                            <!-- Bottom-Left Rating -->
+                                            <TextBlock
+                                                Text="{Binding RatingLabel}"
+                                                Margin="8,0,8,8"
+                                                FontSize="12"
+                                                FontWeight="Bold"
+                                                Foreground="#FFFFCC33"
+                                                HorizontalAlignment="Left"
+                                                VerticalAlignment="Bottom"
+                                                Visibility="{Binding RatingVisibility}"
+                                                IsHitTestVisible="False" />
+
+                                            <!-- Bottom Progress / Completed Bar -->
+                                            <Border
+                                                Height="3.5"
+                                                VerticalAlignment="Bottom"
+                                                Background="#99000000"
+                                                Visibility="{Binding ProgressVisibility}"
+                                                IsHitTestVisible="False">
+                                                <Border
+                                                    Width="{Binding ProgressFillWidth}"
+                                                    Height="3.5"
+                                                    HorizontalAlignment="Left"
+                                                    Background="{Binding ProgressBrush}" />
+                                            </Border>
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- Android basicMarquee Right-to-Left Auto-Scrolling Title & Match/Season Subtitle -->
+                                    <StackPanel Padding="2,0,2,2" Spacing="2" IsHitTestVisible="False">
+                                        <controls:MarqueeTextControl
+                                            Text="{Binding Title}"
+                                            TextBrush="{StaticResource ShTextPrimaryBrush}"
+                                            TextFontSize="13.5"
+                                            TextFontWeight="SemiBold"
+                                            InitialDelayMs="1000" />
+                                        <controls:MarqueeTextControl
+                                            Text="{Binding DisplaySubtitle}"
+                                            TextBrush="{Binding DisplaySubtitleBrush}"
+                                            TextFontSize="12"
+                                            TextFontWeight="Normal"
+                                            InitialDelayMs="1800" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </controls:ClickableSurface>
+                        </DataTemplate>
+                    </ItemsRepeater.ItemTemplate>
+                </ItemsRepeater>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Page>

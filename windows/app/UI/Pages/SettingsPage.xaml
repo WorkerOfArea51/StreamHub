@@ -1,0 +1,834 @@
+<Page
+    x:Class="StreamHub.Windows.UI.Pages.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:StreamHub.Windows.UI.Controls"
+    Background="{StaticResource ShBgDarkBrush}">
+
+    <Page.Resources>
+        <Style x:Key="ShPrefIconBoxStyle" TargetType="Border">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Background" Value="#24E50914" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </Page.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled">
+        <StackPanel Padding="32,18,32,44" Spacing="18" HorizontalAlignment="Stretch">
+
+            <!-- 1. Clean Top Header + Filter Search -->
+            <Grid x:Name="SettingsHeaderGrid" ColumnSpacing="14" RowSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition x:Name="HeaderRightCol" Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Button
+                    Style="{StaticResource ShPillButtonStyle}"
+                    Width="40"
+                    Height="40"
+                    Padding="0"
+                    CornerRadius="20"
+                    Background="#18FFFFFF"
+                    BorderBrush="#24FFFFFF"
+                    ToolTipService.ToolTip="Back (Esc)"
+                    Click="OnBackClicked">
+                    <FontIcon Glyph="&#xE72B;" FontSize="15" />
+                </Button>
+
+                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock
+                        Text="SYSTEM PREFERENCES"
+                        FontSize="10.5"
+                        FontWeight="ExtraBold"
+                        CharacterSpacing="140"
+                        Foreground="{StaticResource ShPrimaryRedBrush}" />
+                    <TextBlock
+                        Text="Settings &amp; Preferences"
+                        FontSize="25"
+                        FontWeight="Bold"
+                        Foreground="{StaticResource ShTextPrimaryBrush}"
+                        TextTrimming="CharacterEllipsis" />
+                    <TextBlock
+                        Text="Desktop player engine, visual density &amp; PC interface controls"
+                        FontSize="12.5"
+                        Foreground="{StaticResource ShTextSecondaryBrush}"
+                        TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+
+                <Border
+                    x:Name="SearchBoxHost"
+                    Grid.Column="2"
+                    Grid.Row="0"
+                    MinWidth="260"
+                    MaxWidth="360"
+                    Height="38"
+                    CornerRadius="19"
+                    Background="#14161F"
+                    BorderBrush="#26FFFFFF"
+                    BorderThickness="1"
+                    Padding="13,0"
+                    VerticalAlignment="Center">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                        <FontIcon Glyph="&#xE721;" FontSize="12" Foreground="#94A3B8" VerticalAlignment="Center" />
+                        <TextBox
+                            x:Name="SettingsSearchBox"
+                            Grid.Column="1"
+                            PlaceholderText="Filter settings (wavy, d3d11, ambient)..."
+                            Background="Transparent"
+                            BorderThickness="0"
+                            FontSize="12.5"
+                            Padding="0"
+                            VerticalAlignment="Center"
+                            TextChanged="OnSettingsSearchChanged" />
+                        <Button
+                            x:Name="ClearSearchBtn"
+                            Grid.Column="2"
+                            Style="{StaticResource ShPreserveColorButtonStyle}"
+                            Content="&#x2715;"
+                            Width="20"
+                            Height="20"
+                            Padding="0"
+                            CornerRadius="10"
+                            Background="#22FFFFFF"
+                            Foreground="#CBD5E1"
+                            FontSize="10"
+                            BorderThickness="0"
+                            Visibility="Collapsed"
+                            Click="OnClearSearchClicked" />
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- 2. Split-Rail Workspace (Category Rail + Responsive Content Column) -->
+            <Grid x:Name="WorkspaceGrid" ColumnSpacing="20" RowSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="236" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Left Category Rail (Swaps to horizontal scrollable pill strip on compact width) -->
+                <Border
+                    x:Name="CategoryRailCard"
+                    Grid.Column="0"
+                    Grid.Row="0"
+                    Padding="10"
+                    CornerRadius="20"
+                    Background="#14161F"
+                    BorderBrush="#18FFFFFF"
+                    BorderThickness="1"
+                    VerticalAlignment="Top">
+                    <ScrollViewer
+                        x:Name="CategoryRailScroll"
+                        HorizontalScrollBarVisibility="Disabled"
+                        VerticalScrollBarVisibility="Disabled"
+                        HorizontalScrollMode="Disabled"
+                        VerticalScrollMode="Disabled">
+                        <StackPanel x:Name="CategoryRailPanel" Spacing="4">
+                            <Button x:Name="RailBtnAppearance" Tag="appearance" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="12,10" CornerRadius="12" BorderThickness="1" Click="OnCategoryRailClicked">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                    <FontIcon Glyph="&#xE790;" FontSize="14" />
+                                    <TextBlock Grid.Column="1" Text="UI &amp; Appearance" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="2" Text="13" FontSize="11" Opacity="0.75" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+
+                            <Button x:Name="RailBtnPlayback" Tag="playback" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="12,10" CornerRadius="12" BorderThickness="1" Click="OnCategoryRailClicked">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                    <FontIcon Glyph="&#xE768;" FontSize="14" />
+                                    <TextBlock Grid.Column="1" Text="Playback &amp; Engine" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="2" Text="9" FontSize="11" Opacity="0.75" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+
+                            <Button x:Name="RailBtnPcInput" Tag="pcinput" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="12,10" CornerRadius="12" BorderThickness="1" Click="OnCategoryRailClicked">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                    <FontIcon Glyph="&#xE765;" FontSize="14" />
+                                    <TextBlock Grid.Column="1" Text="PC Input Controls" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="2" Text="3" FontSize="11" Opacity="0.75" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+
+                            <Button x:Name="RailBtnAudio" Tag="audio" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="12,10" CornerRadius="12" BorderThickness="1" Click="OnCategoryRailClicked">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                    <FontIcon Glyph="&#xE767;" FontSize="14" />
+                                    <TextBlock Grid.Column="1" Text="Media &amp; Audio" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="2" Text="2" FontSize="11" Opacity="0.75" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+
+                            <Button x:Name="RailBtnAdvanced" Tag="advanced" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="12,10" CornerRadius="12" BorderThickness="1" Click="OnCategoryRailClicked">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                    <FontIcon Glyph="&#xE74E;" FontSize="14" />
+                                    <TextBlock Grid.Column="1" Text="Backup &amp; CDN" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Grid.Column="2" Text="3" FontSize="11" Opacity="0.75" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+
+                            <Border x:Name="RailDivider" Height="1" Margin="6,4" Background="#16FFFFFF" />
+
+                            <Button x:Name="RailBtnAll" Tag="all" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="12,10" CornerRadius="12" BorderThickness="1" Click="OnCategoryRailClicked">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                    <FontIcon Glyph="&#xE71D;" FontSize="14" />
+                                    <TextBlock Grid.Column="1" Text="View All Sections" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                            </Button>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+
+                <!-- Right Main Content Stack -->
+                <StackPanel x:Name="SettingsContentColumn" Grid.Column="1" Grid.Row="0" Spacing="16">
+
+                    <!-- Empty Search State -->
+                    <Border
+                        x:Name="EmptySearchCard"
+                        Visibility="Collapsed"
+                        Padding="28"
+                        CornerRadius="22"
+                        Background="#14161F"
+                        BorderBrush="#18FFFFFF"
+                        BorderThickness="1">
+                        <StackPanel Spacing="6" HorizontalAlignment="Center">
+                            <FontIcon Glyph="&#xE721;" FontSize="24" Foreground="#64748B" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="EmptySearchText" Text="No matching settings found" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" HorizontalAlignment="Center" />
+                            <TextBlock Text="Try searching theme, wavy, d3d11, skip, ambient, volume, or backup." FontSize="12" Foreground="#94A3B8" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- SECTION 1: UI & APPEARANCE (1:1 Android AppearancePreferencesScreen) -->
+                    <StackPanel x:Name="AppearanceSection" Spacing="14">
+
+                        <TextBlock Text="THEME" FontSize="11" FontWeight="ExtraBold" CharacterSpacing="130" Foreground="{StaticResource ShPrimaryRedBrush}" Margin="6,2,0,-6" />
+                        <Border Padding="20,18" CornerRadius="22" Background="#14161F" BorderBrush="#18FFFFFF" BorderThickness="1">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="Classic themes" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8" />
+                                <ItemsRepeater x:Name="ClassicThemesRepeater">
+                                    <ItemsRepeater.Layout>
+                                        <UniformGridLayout MinItemWidth="84" MinColumnSpacing="6" MinRowSpacing="8" ItemsStretch="Fill" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Tag="{Binding Key}" Click="OnAccentClicked" Background="Transparent" BorderThickness="0" Padding="4" HorizontalAlignment="Stretch">
+                                                <StackPanel Spacing="6" HorizontalAlignment="Center">
+                                                    <Border Width="44" Height="44" CornerRadius="22" Background="{Binding SwatchBrush}" BorderBrush="{Binding RingBrush}" BorderThickness="{Binding RingThickness}">
+                                                        <FontIcon Glyph="&#xE73E;" FontSize="16" Foreground="{Binding CheckBrush}" Visibility="{Binding CheckVisibility}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                    <TextBlock Text="{Binding Label}" FontSize="12" FontWeight="{Binding LabelWeight}" Foreground="{Binding LabelBrush}" HorizontalAlignment="Center" />
+                                                    <Border Width="28" Height="2.5" CornerRadius="1.5" Background="{Binding UnderlineBrush}" />
+                                                </StackPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <TextBlock Text="Enhanced themes" FontSize="13" FontWeight="SemiBold" Foreground="#94A3B8" />
+                                <ItemsRepeater x:Name="EnhancedThemesRepeater">
+                                    <ItemsRepeater.Layout>
+                                        <UniformGridLayout MinItemWidth="92" MinColumnSpacing="6" MinRowSpacing="8" ItemsStretch="Fill" />
+                                    </ItemsRepeater.Layout>
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Tag="{Binding Key}" Click="OnAccentClicked" Background="Transparent" BorderThickness="0" Padding="4" HorizontalAlignment="Stretch">
+                                                <StackPanel Spacing="6" HorizontalAlignment="Center">
+                                                    <Border Width="44" Height="44" CornerRadius="22" Background="{Binding SwatchBrush}" BorderBrush="{Binding RingBrush}" BorderThickness="{Binding RingThickness}">
+                                                        <FontIcon Glyph="&#xE73E;" FontSize="16" Foreground="{Binding CheckBrush}" Visibility="{Binding CheckVisibility}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                    <TextBlock Text="{Binding Label}" FontSize="12" FontWeight="{Binding LabelWeight}" Foreground="{Binding LabelBrush}" HorizontalAlignment="Center" />
+                                                    <Border Width="28" Height="2.5" CornerRadius="1.5" Background="{Binding UnderlineBrush}" />
+                                                </StackPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                </ItemsRepeater>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="DISPLAY" FontSize="11" FontWeight="ExtraBold" CharacterSpacing="130" Foreground="{StaticResource ShPrimaryRedBrush}" Margin="6,2,0,-6" />
+                        <Border Padding="20,16" CornerRadius="22" Background="#14161F" BorderBrush="#18FFFFFF" BorderThickness="1">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                <Border Style="{StaticResource ShPrefIconBoxStyle}">
+                                    <FontIcon Glyph="&#xE708;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="AMOLED Black" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                    <TextBlock Text="Use pure black backgrounds for OLED screens." FontSize="12" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="AmoledToggle" Grid.Column="2" Style="{StaticResource ShAccentSwitchStyle}" Toggled="OnAmoledToggled" />
+                            </Grid>
+                        </Border>
+
+                        <TextBlock Text="PLAYER SEEKBAR STYLE (mpvEx 1:1)" FontSize="11" FontWeight="ExtraBold" CharacterSpacing="130" Foreground="{StaticResource ShPrimaryRedBrush}" Margin="6,2,0,-6" />
+                        <Border Padding="20,14" CornerRadius="22" Background="#14161F" BorderBrush="#18FFFFFF" BorderThickness="1">
+                            <StackPanel Spacing="8">
+                                <Button Tag="Standard" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="0,6" CornerRadius="12" Click="OnSeekbarStyleClicked">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                        <Border Style="{StaticResource ShPrefIconBoxStyle}">
+                                            <FontIcon Glyph="&#xE944;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Text="Standard Track" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                            <TextBlock Text="Sleek, high-precision progress line with tactile thumb" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <Border x:Name="RadioOuterStandard" Grid.Column="2" Width="20" Height="20" CornerRadius="10" BorderThickness="2" VerticalAlignment="Center">
+                                            <Ellipse x:Name="RadioInnerStandard" Width="10" Height="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                    </Grid>
+                                </Button>
+
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <Button Tag="Wavy" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="0,6" CornerRadius="12" Click="OnSeekbarStyleClicked">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                        <Border Style="{StaticResource ShPrefIconBoxStyle}">
+                                            <FontIcon Glyph="&#xEC49;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Text="Wavy (Squiggly)" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                            <TextBlock Text="Sinusoidal undulating animated wave that flattens when paused/scrubbing" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <Border x:Name="RadioOuterWavy" Grid.Column="2" Width="20" Height="20" CornerRadius="10" BorderThickness="2" VerticalAlignment="Center">
+                                            <Ellipse x:Name="RadioInnerWavy" Width="10" Height="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                    </Grid>
+                                </Button>
+
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <Button Tag="Thick" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="Transparent" BorderThickness="0" Padding="0,6" CornerRadius="12" Click="OnSeekbarStyleClicked">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                        <Border Style="{StaticResource ShPrefIconBoxStyle}">
+                                            <FontIcon Glyph="&#xE8FD;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Text="Thick Pill" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                            <TextBlock Text="Chunky, modern high-visibility pill track with rounded tips" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <Border x:Name="RadioOuterThick" Grid.Column="2" Width="20" Height="20" CornerRadius="10" BorderThickness="2" VerticalAlignment="Center">
+                                            <Ellipse x:Name="RadioInnerThick" Width="10" Height="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                    </Grid>
+                                </Button>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Genuine Interactive Live MpvSeekbarControl Preview -->
+                        <Border Padding="20,16" CornerRadius="22" Background="#14161F" BorderBrush="#18FFFFFF" BorderThickness="1">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="LIVE SEEKBAR PREVIEW" FontSize="10.5" FontWeight="Bold" CharacterSpacing="120" Foreground="#94A3B8" VerticalAlignment="Center" />
+                                    <TextBlock Text="Drag or tap to test" Grid.Column="1" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource ShPrimaryRedBrush}" VerticalAlignment="Center" />
+                                </Grid>
+                                <Border Padding="14,8" CornerRadius="14" Background="#0F0F17" BorderBrush="#1AFFFFFF" BorderThickness="1">
+                                    <controls:MpvSeekbarControl x:Name="LivePreviewSeekbar" />
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="HOME FEED MODULES" FontSize="11" FontWeight="ExtraBold" CharacterSpacing="130" Foreground="{StaticResource ShPrimaryRedBrush}" Margin="6,2,0,-6" />
+                        <Border Padding="20,16" CornerRadius="22" Background="#14161F" BorderBrush="#18FFFFFF" BorderThickness="1">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                    <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE8A9;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Hero Featured Carousel" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                        <TextBlock Text="Prominent top banner spotlighting premier anime and series" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="ShowHeroToggle" Grid.Column="2" Style="{StaticResource ShAccentSwitchStyle}" Toggled="OnHomeLayoutToggled" />
+                                </Grid>
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                    <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xECAD;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Trending Right Now" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                        <TextBlock Text="Ranked shelf of hottest streaming titles across the catalog" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="ShowTrendingToggle" Grid.Column="2" Style="{StaticResource ShAccentSwitchStyle}" Toggled="OnHomeLayoutToggled" />
+                                </Grid>
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                    <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE768;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Continue Watching" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                        <TextBlock Text="Instant 1-click resume row with watched progress indicators" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="ShowContinueToggle" Grid.Column="2" Style="{StaticResource ShAccentSwitchStyle}" Toggled="OnHomeLayoutToggled" />
+                                </Grid>
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                    <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE734;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Recently Added Row" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                        <TextBlock Text="Latest catalog drops and newly synced episode uploads" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="ShowRecentToggle" Grid.Column="2" Style="{StaticResource ShAccentSwitchStyle}" Toggled="OnHomeLayoutToggled" />
+                                </Grid>
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                    <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE80A;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Genre &amp; Category Shelves" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                        <TextBlock Text="Filter shelves for Action, Anime, Sci-Fi, Thriller, and Drama" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="ShowCategoriesToggle" Grid.Column="2" Style="{StaticResource ShAccentSwitchStyle}" Toggled="OnHomeLayoutToggled" />
+                                </Grid>
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                    <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE8EC;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Micro-Genre Shelves" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                        <TextBlock Text="Thematic collections like Cyberpunk, Isekai &amp; Psychological" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="ShowMicroGenreToggle" Grid.Column="2" Style="{StaticResource ShAccentSwitchStyle}" Toggled="OnHomeLayoutToggled" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="POSTER &amp; CATALOG DISPLAY" FontSize="11" FontWeight="ExtraBold" CharacterSpacing="130" Foreground="{StaticResource ShPrimaryRedBrush}" Margin="6,2,0,-6" />
+                        <Border Padding="20,18" CornerRadius="22" Background="#14161F" BorderBrush="#18FFFFFF" BorderThickness="1">
+                            <StackPanel Spacing="16">
+                                <!-- Poster Artwork Layout -->
+                                <StackPanel Spacing="10">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                        <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE799;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                            <TextBlock Text="Poster Artwork Layout" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                            <TextBlock Text="Switch catalog posters between portrait posters and widescreen backdrop artwork" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                        <Button x:Name="LayoutPortraitBtn" Grid.Column="0" Tag="Portrait" Content="Portrait" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="10,9" CornerRadius="10" FontSize="12" Click="OnPosterLayoutPillClicked" />
+                                        <Button x:Name="LayoutLandscapeBtn" Grid.Column="1" Tag="Landscape" Content="Landscape (16:9)" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="10,9" CornerRadius="10" FontSize="12" Click="OnPosterLayoutPillClicked" />
+                                    </Grid>
+                                </StackPanel>
+
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <!-- Catalog Grid Columns -->
+                                <StackPanel Spacing="10">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                        <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xF0E2;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                            <TextBlock Text="Catalog Grid Columns" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                            <TextBlock Text="Choose how many posters appear in catalog grids (Search &amp; My List)" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="8">
+                                        <Button x:Name="ColsAutoBtn" Grid.Column="0" Tag="0" Content="Auto" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="8,9" CornerRadius="10" FontSize="12" Click="OnGridColsPillClicked" />
+                                        <Button x:Name="Cols3Btn" Grid.Column="1" Tag="3" Content="3 Columns" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="8,9" CornerRadius="10" FontSize="12" Click="OnGridColsPillClicked" />
+                                        <Button x:Name="Cols4Btn" Grid.Column="2" Tag="4" Content="4 Columns" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="8,9" CornerRadius="10" FontSize="12" Click="OnGridColsPillClicked" />
+                                        <Button x:Name="Cols5Btn" Grid.Column="3" Tag="5" Content="5 Columns" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="8,9" CornerRadius="10" FontSize="12" Click="OnGridColsPillClicked" />
+                                    </Grid>
+                                </StackPanel>
+
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <!-- Poster Size Density -->
+                                <StackPanel Spacing="10">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                        <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xEB9F;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                            <TextBlock Text="Poster Size Density" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                            <TextBlock Text="Tune card width and poster density for catalog browsing" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                                        <Button x:Name="DensityCompactBtn" Grid.Column="0" Tag="Compact" Content="Compact" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="10,9" CornerRadius="10" FontSize="12" Click="OnPosterDensityPillClicked" />
+                                        <Button x:Name="DensityRegularBtn" Grid.Column="1" Tag="Regular" Content="Regular" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="10,9" CornerRadius="10" FontSize="12" Click="OnPosterDensityPillClicked" />
+                                        <Button x:Name="DensityLargeBtn" Grid.Column="2" Tag="Large" Content="Large" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="10,9" CornerRadius="10" FontSize="12" Click="OnPosterDensityPillClicked" />
+                                    </Grid>
+                                </StackPanel>
+
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <!-- Home Shelf Rows -->
+                                <StackPanel Spacing="10">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                        <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE8FD;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                            <TextBlock Text="Home Shelf Rows" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                            <TextBlock Text="Choose single horizontal row or dual-tier stacked rows per shelf" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                        <Button x:Name="ShelfRows1Btn" Grid.Column="0" Tag="1" Content="1 Row" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="10,9" CornerRadius="10" FontSize="12" Click="OnShelfRowsPillClicked" />
+                                        <Button x:Name="ShelfRows2Btn" Grid.Column="1" Tag="2" Content="2 Rows (Stacked)" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="10,9" CornerRadius="10" FontSize="12" Click="OnShelfRowsPillClicked" />
+                                    </Grid>
+                                </StackPanel>
+
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <!-- Tab Fluid Viscosity -->
+                                <StackPanel Spacing="10">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                        <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xEC49;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                            <TextBlock Text="Tab Fluid Viscosity" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                            <TextBlock Text="Customize the spring elasticity and water-flowing feel of split tabs" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                                        <Button x:Name="ViscWaterBtn" Grid.Column="0" Tag="WaterFlow" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="8,10" CornerRadius="10" Click="OnViscosityClicked">
+                                            <StackPanel Spacing="2" HorizontalAlignment="Center">
+                                                <TextBlock Text="Water Flow" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                                <TextBlock Text="Balanced natural glide" FontSize="10" Opacity="0.78" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="ViscHoneyBtn" Grid.Column="1" Tag="HoneyViscous" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="8,10" CornerRadius="10" Click="OnViscosityClicked">
+                                            <StackPanel Spacing="2" HorizontalAlignment="Center">
+                                                <TextBlock Text="Honey / Viscous" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                                <TextBlock Text="Smooth weighted feel" FontSize="10" Opacity="0.78" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="ViscSnappyBtn" Grid.Column="2" Tag="SnappyM3E" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="8,10" CornerRadius="10" Click="OnViscosityClicked">
+                                            <StackPanel Spacing="2" HorizontalAlignment="Center">
+                                                <TextBlock Text="Fast Snap" FontSize="12" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                                <TextBlock Text="Instant crisp transition" FontSize="10" Opacity="0.78" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                    </Grid>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- SECTION 2: PLAYBACK & ENGINE (1:1 Android VideoSettingsScreen Parity) -->
+                    <StackPanel x:Name="PlaybackSection" Spacing="14">
+
+                        <TextBlock Text="PLAYER &amp; VIDEO ENGINE" FontSize="11" FontWeight="ExtraBold" CharacterSpacing="130" Foreground="{StaticResource ShPrimaryRedBrush}" Margin="6,2,0,-6" />
+                        <Border Padding="20,18" CornerRadius="22" Background="#14161F" BorderBrush="#18FFFFFF" BorderThickness="1">
+                            <StackPanel Spacing="13">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                    <TextBlock Text="Playback speed &amp; subtitle font controls live inside the player" FontSize="12" Foreground="#94A3B8" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <Border Grid.Column="1" Padding="11,4" CornerRadius="12" Background="#1C4ADE80" BorderBrush="#404ADE80" BorderThickness="1">
+                                        <TextBlock x:Name="MpvStatusText" Text="&#x25CF; libmpv-2.dll D3D11 Active" FontSize="11.5" FontWeight="Bold" Foreground="#4ADE80" />
+                                    </Border>
+                                </Grid>
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                    <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE9D9;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Hardware Accelerated Decoding (D3D11 GPU)" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                        <TextBlock Text="Uses GPU decode on Intel/AMD/NVIDIA; disable only for CPU fallback" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="HwDecodeToggle" Grid.Column="2" Style="{StaticResource ShAccentSwitchStyle}" Toggled="OnVideoEngineChanged" />
+                                </Grid>
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                    <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xEE49;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Auto Mini-Player / Picture-in-Picture" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                        <TextBlock Text="Keep compact floating mini-window active when minimizing or switching context" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="AutoPipToggle" Grid.Column="2" Style="{StaticResource ShAccentSwitchStyle}" Toggled="OnVideoEngineChanged" />
+                                </Grid>
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                    <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE706;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Keep Screen Awake When Paused" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                        <TextBlock Text="Prevent Windows monitor sleep timer while a stream is paused" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="KeepAwakeToggle" Grid.Column="2" Style="{StaticResource ShAccentSwitchStyle}" Toggled="OnVideoEngineChanged" />
+                                </Grid>
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                    <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE893;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Auto-Play Next Episode" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                        <TextBlock Text="Smoothly queue and start the next episode at end of playback" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="AutoNextToggle" Grid.Column="2" Style="{StaticResource ShAccentSwitchStyle}" Toggled="OnVideoEngineChanged" />
+                                </Grid>
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                    <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE7BA;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Content Warnings" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                        <TextBlock Text="Show parental guidance rating and mature descriptor badge at stream start" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="ContentWarningsToggle" Grid.Column="2" Style="{StaticResource ShAccentSwitchStyle}" Toggled="OnVideoEngineChanged" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Seeking & Timings (Android Skip Intro Pills) -->
+                        <TextBlock Text="SEEKING &amp; TIMINGS" FontSize="11" FontWeight="ExtraBold" CharacterSpacing="130" Foreground="{StaticResource ShPrimaryRedBrush}" Margin="6,2,0,-6" />
+                        <Border Padding="20,18" CornerRadius="22" Background="#14161F" BorderBrush="#18FFFFFF" BorderThickness="1">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                    <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xEB9D;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Skip Intro Duration" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                        <TextBlock Text="Seconds to skip forward when triggering 'Skip Intro'" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                                    <Button x:Name="Skip60Btn" Grid.Column="0" Tag="60" Content="60s" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="10,9" CornerRadius="10" FontSize="12" Click="OnSkipIntroPillClicked" />
+                                    <Button x:Name="Skip85Btn" Grid.Column="1" Tag="85" Content="85s" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="10,9" CornerRadius="10" FontSize="12" Click="OnSkipIntroPillClicked" />
+                                    <Button x:Name="Skip90Btn" Grid.Column="2" Tag="90" Content="90s" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="10,9" CornerRadius="10" FontSize="12" Click="OnSkipIntroPillClicked" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Cinema Ambient Lighting (Android Parity Intensity + Vertical Preset List) -->
+                        <TextBlock Text="CINEMA AMBIENT LIGHTING" FontSize="11" FontWeight="ExtraBold" CharacterSpacing="130" Foreground="{StaticResource ShPrimaryRedBrush}" Margin="6,2,0,-6" />
+                        <Border Padding="20,18" CornerRadius="22" Background="#14161F" BorderBrush="#18FFFFFF" BorderThickness="1">
+                            <StackPanel Spacing="14">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                    <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE734;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Atmospheric Backlight Glow" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                        <TextBlock Text="Diffused cinema backlight glow tailored for eye comfort in dark rooms" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="AmbientToggle" Grid.Column="2" Style="{StaticResource ShAccentSwitchStyle}" Toggled="OnAmbientChanged" />
+                                </Grid>
+
+                                <StackPanel x:Name="AmbientDetailsPanel" Spacing="12">
+                                    <Border Height="1" Background="#12FFFFFF" />
+
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <TextBlock Text="Glow Intensity" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="AmbientGlowPctText" Grid.Column="1" Text="25%" FontSize="13.5" FontWeight="Bold" Foreground="{StaticResource ShPrimaryRedBrush}" VerticalAlignment="Center" />
+                                    </Grid>
+                                    <Slider x:Name="AmbientIntensitySlider" Minimum="5" Maximum="50" ValueChanged="OnAmbientSliderChanged" />
+
+                                    <TextBlock Text="MOOD PRESET" FontSize="10.5" FontWeight="Bold" CharacterSpacing="110" Foreground="#94A3B8" />
+                                    <StackPanel Spacing="7">
+                                        <Button x:Name="MoodCozyBtn" Tag="COZY_CINEMA" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="13,11" CornerRadius="11" Click="OnMoodPresetClicked">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="Cozy Cinema (Default)" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                                <TextBlock Text="Soft diffused indigo &amp; deep sapphire. Gentle on the eyes." FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="MoodWarmBtn" Tag="WARM_AMBER" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="13,11" CornerRadius="11" Click="OnMoodPresetClicked">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="Warm Amber" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                                <TextBlock Text="Warm candlelight glow for comfortable bedtime watching." FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="MoodOledBtn" Tag="OLED_SPACE" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="13,11" CornerRadius="11" Click="OnMoodPresetClicked">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="OLED Deep Space" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                                <TextBlock Text="Minimal stealth midnight aura preserving infinite OLED blacks." FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button x:Name="MoodVibrantBtn" Tag="VIBRANT" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="13,11" CornerRadius="11" Click="OnMoodPresetClicked">
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="Vibrant Aurora" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                                <TextBlock Text="Dynamic colorful cinema bloom for daylight watching." FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Button>
+                                    </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Stream Pre-Loading & Binge Caching -->
+                        <TextBlock Text="STREAM PRE-LOADING &amp; BINGE CACHING" FontSize="11" FontWeight="ExtraBold" CharacterSpacing="130" Foreground="{StaticResource ShPrimaryRedBrush}" Margin="6,2,0,-6" />
+                        <Border Padding="20,18" CornerRadius="22" Background="#14161F" BorderBrush="#18FFFFFF" BorderThickness="1">
+                            <StackPanel Spacing="13">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                    <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE945;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Smart Details Pre-Warming (2 MB)" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                        <TextBlock Text="Speculatively warms container headers while viewing details for instant start" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="SmartPrewarmToggle" Grid.Column="2" Style="{StaticResource ShAccentSwitchStyle}" Toggled="OnVideoEngineChanged" />
+                                </Grid>
+                                <Border Height="1" Background="#12FFFFFF" />
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                    <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE896;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Binge Pre-Caching (Episode N+1)" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                        <TextBlock Text="Pre-buffers 25 MB of the next episode during the final stretch (≥ 65%) with healthy buffer" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="BingePrecacheToggle" Grid.Column="2" Style="{StaticResource ShAccentSwitchStyle}" Toggled="OnVideoEngineChanged" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- SECTION 3: PC INPUT CONTROLS (Android Segmented Pill UI) -->
+                    <StackPanel x:Name="PcInputSection" Spacing="14">
+                        <TextBlock Text="PC MOUSE, KEYBOARD &amp; GAMEPAD" FontSize="11" FontWeight="ExtraBold" CharacterSpacing="130" Foreground="{StaticResource ShPrimaryRedBrush}" Margin="6,2,0,-6" />
+                        <Border Padding="20,18" CornerRadius="22" Background="#14161F" BorderBrush="#18FFFFFF" BorderThickness="1">
+                            <StackPanel Spacing="15">
+                                <!-- Arrow Seek Step -->
+                                <StackPanel Spacing="10">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                        <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE8AB;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                            <TextBlock Text="Arrow Key Seek Step (&#x2190; / &#x2192;)" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                            <TextBlock Text="Seek increment applied when pressing Left or Right arrow keys during playback" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                                        <Button x:Name="Arrow5Btn" Grid.Column="0" Tag="5" Content="5 seconds" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="10,9" CornerRadius="10" FontSize="12" Click="OnArrowSeekPillClicked" />
+                                        <Button x:Name="Arrow10Btn" Grid.Column="1" Tag="10" Content="10 seconds (Default)" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="10,9" CornerRadius="10" FontSize="12" Click="OnArrowSeekPillClicked" />
+                                        <Button x:Name="Arrow15Btn" Grid.Column="2" Tag="15" Content="15 seconds" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="10,9" CornerRadius="10" FontSize="12" Click="OnArrowSeekPillClicked" />
+                                    </Grid>
+                                </StackPanel>
+
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <!-- Mouse Wheel Action -->
+                                <StackPanel Spacing="10">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                        <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE962;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                        <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                            <TextBlock Text="Mouse Wheel Action Over Player" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                            <TextBlock Text="Control whether scrolling over the video canvas changes audio volume or scrubs time" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                        <Button x:Name="WheelVolBtn" Grid.Column="0" Tag="Volume" Content="Adjust Volume" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="10,9" CornerRadius="10" FontSize="12" Click="OnMouseWheelPillClicked" />
+                                        <Button x:Name="WheelSeekBtn" Grid.Column="1" Tag="Seek" Content="Scrub Timeline" Style="{StaticResource ShPreserveColorButtonStyle}" HorizontalAlignment="Stretch" Padding="10,9" CornerRadius="10" FontSize="12" Click="OnMouseWheelPillClicked" />
+                                    </Grid>
+                                </StackPanel>
+
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <!-- Double-Click Fullscreen -->
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                    <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE740;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Double-Click Viewport Fullscreen" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                        <TextBlock Text="Toggle borderless D3D11 fullscreen when double-clicking the video canvas" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="DoubleClickFsToggle" Grid.Column="2" Style="{StaticResource ShAccentSwitchStyle}" Toggled="OnPcInputToggleChanged" />
+                                </Grid>
+
+                                <Border Height="1" Background="#12FFFFFF" />
+
+                                <controls:FlowWrapPanel HorizontalSpacing="8" VerticalSpacing="8">
+                                    <Border Padding="9,5" CornerRadius="8" Background="#191C27" BorderBrush="#12FFFFFF" BorderThickness="1"><TextBlock FontSize="11" Foreground="#94A3B8"><Run FontWeight="Bold" Foreground="#F8FAFC" FontFamily="Consolas">Space</Run> Play / Pause</TextBlock></Border>
+                                    <Border Padding="9,5" CornerRadius="8" Background="#191C27" BorderBrush="#12FFFFFF" BorderThickness="1"><TextBlock FontSize="11" Foreground="#94A3B8"><Run FontWeight="Bold" Foreground="#F8FAFC" FontFamily="Consolas">F</Run> Fullscreen</TextBlock></Border>
+                                    <Border Padding="9,5" CornerRadius="8" Background="#191C27" BorderBrush="#12FFFFFF" BorderThickness="1"><TextBlock FontSize="11" Foreground="#94A3B8"><Run FontWeight="Bold" Foreground="#F8FAFC" FontFamily="Consolas">Esc</Run> Exit / Back</TextBlock></Border>
+                                    <Border Padding="9,5" CornerRadius="8" Background="#191C27" BorderBrush="#12FFFFFF" BorderThickness="1"><TextBlock FontSize="11" Foreground="#94A3B8"><Run FontWeight="Bold" Foreground="#F8FAFC" FontFamily="Consolas">M</Run> Mute</TextBlock></Border>
+                                    <Border Padding="9,5" CornerRadius="8" Background="#191C27" BorderBrush="#12FFFFFF" BorderThickness="1"><TextBlock FontSize="11" Foreground="#94A3B8"><Run FontWeight="Bold" Foreground="#F8FAFC" FontFamily="Consolas">&#x2191;/&#x2193;</Run> Volume</TextBlock></Border>
+                                    <Border Padding="9,5" CornerRadius="8" Background="#191C27" BorderBrush="#12FFFFFF" BorderThickness="1"><TextBlock FontSize="11" Foreground="#94A3B8"><Run FontWeight="Bold" Foreground="#F8FAFC" FontFamily="Consolas">&#x2190;/&#x2192;</Run> Seek</TextBlock></Border>
+                                    <Border Padding="9,5" CornerRadius="8" Background="#191C27" BorderBrush="#12FFFFFF" BorderThickness="1"><TextBlock FontSize="11" Foreground="#94A3B8"><Run FontWeight="Bold" Foreground="#F8FAFC" FontFamily="Consolas">, / .</Run> Frame Step</TextBlock></Border>
+                                    <Border Padding="9,5" CornerRadius="8" Background="#191C27" BorderBrush="#12FFFFFF" BorderThickness="1"><TextBlock FontSize="11" Foreground="#94A3B8"><Run FontWeight="Bold" Foreground="#F8FAFC" FontFamily="Consolas">XInput</Run> Gamepad</TextBlock></Border>
+                                </controls:FlowWrapPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- SECTION 4: MEDIA & AUDIO -->
+                    <StackPanel x:Name="AudioSection" Spacing="14">
+                        <TextBlock Text="MEDIA &amp; AUDIO" FontSize="11" FontWeight="ExtraBold" CharacterSpacing="130" Foreground="{StaticResource ShPrimaryRedBrush}" Margin="6,2,0,-6" />
+                        <Border Padding="20,18" CornerRadius="22" Background="#14161F" BorderBrush="#18FFFFFF" BorderThickness="1">
+                            <StackPanel Spacing="13">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                    <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE995;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Volume Normalization (+3 dB)" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                        <TextBlock Text="Dynamic range balancing so quiet dialogue and loud action stay comfortable" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="NormAudioToggle" Grid.Column="2" Style="{StaticResource ShAccentSwitchStyle}" Toggled="OnAudioChanged" />
+                                </Grid>
+                                <Border Height="1" Background="#12FFFFFF" />
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="13">
+                                    <Border Style="{StaticResource ShPrefIconBoxStyle}"><FontIcon Glyph="&#xE767;" FontSize="16" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" /></Border>
+                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Hardware Volume Boost (Up to 200%)" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                        <TextBlock Text="Unlock libmpv software/audio gain amplification beyond 100%" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="VolBoostToggle" Grid.Column="2" Style="{StaticResource ShAccentSwitchStyle}" Toggled="OnAudioChanged" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- SECTION 5: BACKUP & CDN DIAGNOSTICS -->
+                    <StackPanel x:Name="AdvancedSection" Spacing="14">
+                        <TextBlock Text="FULL DATA BACKUP &amp; CDN DIAGNOSTICS" FontSize="11" FontWeight="ExtraBold" CharacterSpacing="130" Foreground="{StaticResource ShPrimaryRedBrush}" Margin="6,2,0,-6" />
+                        <Border Padding="20,18" CornerRadius="22" Background="#14161F" BorderBrush="#18FFFFFF" BorderThickness="1">
+                            <StackPanel Spacing="15">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="Library Backup &amp; Stream CDN Speedometer" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                    <TextBlock Text="Export/import JSON library backup or benchmark real Cloudflare Edge bandwidth (Mbps &amp; quality tier)" FontSize="12" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                </StackPanel>
+
+                                <controls:FlowWrapPanel HorizontalSpacing="10" VerticalSpacing="10">
+                                    <Button Style="{StaticResource ShPillButtonStyle}" Height="36" Padding="15,0" CornerRadius="18" Background="#191C27" BorderBrush="#28FFFFFF" Click="OnExportBackupClicked">
+                                        <StackPanel Orientation="Horizontal" Spacing="7">
+                                            <FontIcon Glyph="&#xEDE1;" FontSize="13" />
+                                            <TextBlock Text="Export Full Backup (.json)" FontSize="12.5" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource ShPillButtonStyle}" Height="36" Padding="15,0" CornerRadius="18" Background="#191C27" BorderBrush="#28FFFFFF" Click="OnRestoreBackupClicked">
+                                        <StackPanel Orientation="Horizontal" Spacing="7">
+                                            <FontIcon Glyph="&#xE8E5;" FontSize="13" />
+                                            <TextBlock Text="Restore Backup (.json)" FontSize="12.5" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button x:Name="SpeedometerBtn" Style="{StaticResource ShPrimaryButtonStyle}" Height="36" Padding="16,0" CornerRadius="18" Click="OnSpeedTestClicked">
+                                        <StackPanel Orientation="Horizontal" Spacing="7">
+                                            <FontIcon Glyph="&#xEC49;" FontSize="13" />
+                                            <TextBlock Text="Run Stream CDN Speedometer" FontSize="12.5" FontWeight="Bold" />
+                                        </StackPanel>
+                                    </Button>
+                                </controls:FlowWrapPanel>
+
+                                <Grid x:Name="SpeedResultCard" Visibility="Collapsed" ColumnSpacing="10" RowSpacing="10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Padding="14,12" CornerRadius="14" Background="#191C27" BorderBrush="#12FFFFFF" BorderThickness="1">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="CDN LATENCY" FontSize="10" FontWeight="Bold" CharacterSpacing="110" Foreground="#94A3B8" />
+                                            <TextBlock x:Name="SpeedPingText" Text="-- ms" FontSize="18" FontWeight="Bold" FontFamily="Consolas" Foreground="#38BDF8" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Grid.Column="1" Padding="14,12" CornerRadius="14" Background="#191C27" BorderBrush="#12FFFFFF" BorderThickness="1">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="BANDWIDTH" FontSize="10" FontWeight="Bold" CharacterSpacing="110" Foreground="#94A3B8" />
+                                            <TextBlock x:Name="SpeedMbpsText" Text="-- Mbps" FontSize="18" FontWeight="Bold" FontFamily="Consolas" Foreground="#4ADE80" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Grid.Column="2" Padding="14,12" CornerRadius="14" Background="#191C27" BorderBrush="#12FFFFFF" BorderThickness="1">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="STREAMING TIER" FontSize="10" FontWeight="Bold" CharacterSpacing="110" Foreground="#94A3B8" />
+                                            <TextBlock x:Name="SpeedQualityText" Text="Testing..." FontSize="13.5" FontWeight="Bold" Foreground="{StaticResource ShTextPrimaryBrush}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
+
+                                <TextBlock x:Name="AdvancedStatusText" FontSize="12" Foreground="#4ADE80" TextWrapping="Wrap" Visibility="Collapsed" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                </StackPanel>
+            </Grid>
+
+        </StackPanel>
+    </ScrollViewer>
+</Page>

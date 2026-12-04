@@ -1,0 +1,261 @@
+<Page
+    x:Class="StreamHub.Windows.UI.Pages.AboutPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:StreamHub.Windows.UI.Controls"
+    Background="{StaticResource ShBgDarkBrush}">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled">
+        <StackPanel Padding="32,18,32,40" Spacing="18" HorizontalAlignment="Stretch">
+
+            <!-- 1. Clean Header (Icon-Only Back + Eyebrow + Title + Version Pill) -->
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
+                <Button
+                    Style="{StaticResource ShPillButtonStyle}"
+                    Width="40"
+                    Height="40"
+                    Padding="0"
+                    CornerRadius="20"
+                    Background="#18FFFFFF"
+                    BorderBrush="#24FFFFFF"
+                    ToolTipService.ToolTip="Back (Esc)"
+                    Click="OnBackClicked">
+                    <FontIcon Glyph="&#xE72B;" FontSize="15" />
+                </Button>
+
+                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="APPLICATION &amp; CREDITS" FontSize="10.5" FontWeight="ExtraBold" CharacterSpacing="140" Foreground="{StaticResource ShPrimaryRedBrush}" />
+                    <TextBlock Text="About StreamHub" FontSize="25" FontWeight="Bold" Foreground="{StaticResource ShTextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+
+                <Border
+                    Grid.Column="2"
+                    Padding="14,6"
+                    CornerRadius="16"
+                    Background="#24E50914"
+                    BorderBrush="#55E50914"
+                    BorderThickness="1"
+                    VerticalAlignment="Center">
+                    <TextBlock x:Name="VersionPillText" Text="v4.8.458 · Windows x64" FontSize="12" FontWeight="Bold" Foreground="#FCA5A5" />
+                </Border>
+            </Grid>
+
+            <!-- 2. Hero Branding Card -->
+            <Border CornerRadius="24" Padding="26,24" Background="#14161F" BorderBrush="#24FFFFFF" BorderThickness="1">
+                <StackPanel Spacing="10" HorizontalAlignment="Stretch">
+                    <controls:StreamHubBrandLogo Width="82" Height="82" AnimateWaveforms="True" HorizontalAlignment="Center" />
+                    <TextBlock Text="StreamHub" FontSize="26" FontWeight="ExtraBold" Foreground="White" HorizontalAlignment="Center" />
+                    <TextBlock Text="Ultra-Fast Anime &amp; Cinema Streaming Ecosystem" FontSize="13" FontWeight="SemiBold" Foreground="#FACC15" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
+                    <TextBlock
+                        Text="StreamHub Desktop is engineered natively on Windows with WinUI 3, Direct3D11 hardware-accelerated libmpv playback, DPAPI vault security, and real-time Cloudflare Edge KV continuity across Phone and PC."
+                        FontSize="13"
+                        Foreground="{StaticResource ShTextSecondaryBrush}"
+                        TextWrapping="Wrap"
+                        TextAlignment="Center"
+                        MaxWidth="680"
+                        HorizontalAlignment="Center" />
+                    <controls:FlowWrapPanel HorizontalSpacing="8" VerticalSpacing="8" HorizontalAlignment="Center" Margin="0,4,0,0">
+                        <Border Padding="11,4" CornerRadius="12" Background="#12FFFFFF" BorderBrush="#20FFFFFF" BorderThickness="1">
+                            <TextBlock Text="WinUI 3 · .NET 8" FontSize="11" FontWeight="SemiBold" Foreground="#E2E8F0" />
+                        </Border>
+                        <Border Padding="11,4" CornerRadius="12" Background="#1410B981" BorderBrush="#2810B981" BorderThickness="1">
+                            <TextBlock Text="libmpv Direct3D11" FontSize="11" FontWeight="SemiBold" Foreground="#4ADE80" />
+                        </Border>
+                        <Border Padding="11,4" CornerRadius="12" Background="#14A855F7" BorderBrush="#28A855F7" BorderThickness="1">
+                            <TextBlock Text="DPAPI Vault" FontSize="11" FontWeight="SemiBold" Foreground="#C084FC" />
+                        </Border>
+                        <Border Padding="11,4" CornerRadius="12" Background="#1438BDF8" BorderBrush="#2838BDF8" BorderThickness="1">
+                            <TextBlock Text="Cloudflare Edge KV" FontSize="11" FontWeight="SemiBold" Foreground="#38BDF8" />
+                        </Border>
+                    </controls:FlowWrapPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 3. Responsive 2-Column Bento Grid -->
+            <Grid x:Name="BentoGrid" ColumnSpacing="16" RowSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition x:Name="BentoRightCol" Width="*" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Left Card: Engine & Architecture -->
+                <Border Grid.Column="0" Grid.Row="0" CornerRadius="22" Padding="20" Background="#14161F" BorderBrush="#20FFFFFF" BorderThickness="1">
+                    <StackPanel Spacing="14">
+                        <TextBlock Text="ENGINE &amp; ARCHITECTURE" FontSize="11" FontWeight="ExtraBold" CharacterSpacing="120" Foreground="#FB923C" />
+
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="13">
+                            <Border Width="38" Height="38" CornerRadius="12" Background="#2210B981" VerticalAlignment="Top">
+                                <FontIcon Glyph="&#xEC4A;" FontSize="17" Foreground="#4ADE80" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel Grid.Column="1" Spacing="2">
+                                <TextBlock Text="Direct3D11 Hardware-Accelerated libmpv" FontSize="14" FontWeight="Bold" Foreground="White" TextWrapping="Wrap" />
+                                <TextBlock Text="gpu-next D3D11 video output with 256 MB stream demuxer, native ASS/SSA anime subtitle rendering, and instant track switching." FontSize="12" Foreground="{StaticResource ShTextSecondaryBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Border Height="1" Background="#14FFFFFF" />
+
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="13">
+                            <Border Width="38" Height="38" CornerRadius="12" Background="#2238BDF8" VerticalAlignment="Top">
+                                <FontIcon Glyph="&#xE7F4;" FontSize="17" Foreground="#38BDF8" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel Grid.Column="1" Spacing="2">
+                                <TextBlock Text="Pure Native WinUI 3 Presentation Layer" FontSize="14" FontWeight="Bold" Foreground="White" TextWrapping="Wrap" />
+                                <TextBlock Text="Hardware-composited Mica glassmorphism, XInput gamepad navigation, and native Windows SMTC media key integration." FontSize="12" Foreground="{StaticResource ShTextSecondaryBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Border Height="1" Background="#14FFFFFF" />
+
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="13">
+                            <Border Width="38" Height="38" CornerRadius="12" Background="#22A855F7" VerticalAlignment="Top">
+                                <FontIcon Glyph="&#xE72E;" FontSize="17" Foreground="#A855F7" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel Grid.Column="1" Spacing="2">
+                                <TextBlock Text="Windows DPAPI Zero-Tracker Privacy" FontSize="14" FontWeight="Bold" Foreground="White" TextWrapping="Wrap" />
+                                <TextBlock Text="Hardware-encrypted vault storage with zero telemetry trackers and clean permanent file removal for offline media." FontSize="12" Foreground="{StaticResource ShTextSecondaryBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- Right Card: Build & Runtime Diagnostics -->
+                <Border x:Name="DiagnosticsCard" Grid.Column="1" Grid.Row="0" CornerRadius="22" Padding="20" Background="#14161F" BorderBrush="#20FFFFFF" BorderThickness="1">
+                    <StackPanel Spacing="13">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                            <TextBlock Text="BUILD &amp; RUNTIME DIAGNOSTICS" FontSize="11" FontWeight="ExtraBold" CharacterSpacing="120" Foreground="#FB923C" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <Button
+                                x:Name="CopyDiagBtn"
+                                Grid.Column="1"
+                                Style="{StaticResource ShPillButtonStyle}"
+                                Content="Copy Info"
+                                Height="30"
+                                Padding="12,0"
+                                CornerRadius="15"
+                                FontSize="11.5"
+                                Background="#18FFFFFF"
+                                BorderBrush="#24FFFFFF"
+                                Click="OnCopyDiagnosticsClicked" />
+                        </Grid>
+
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                            <TextBlock Text="Architecture" FontSize="12.5" Foreground="{StaticResource ShTextSecondaryBrush}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="Windows 10/11 · .NET 8 x64 Native" FontSize="12.5" FontWeight="Bold" Foreground="White" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                        <Border Height="1" Background="#14FFFFFF" />
+
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                            <TextBlock Text="Build Version" FontSize="12.5" Foreground="{StaticResource ShTextSecondaryBrush}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="BuildVersionDiagText" Grid.Column="1" Text="v1.0.0 (Release x64)" FontSize="12.5" FontWeight="Bold" Foreground="#4ADE80" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                        <Border Height="1" Background="#14FFFFFF" />
+
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                            <TextBlock Text="Playback Pipeline" FontSize="12.5" Foreground="{StaticResource ShTextSecondaryBrush}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="PipelineDiagText" Grid.Column="1" Text="libmpv Direct3D11 · Active" FontSize="12.5" FontWeight="Bold" Foreground="#4ADE80" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                        <Border Height="1" Background="#14FFFFFF" />
+
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                            <TextBlock Text="Stream Protocol" FontSize="12.5" Foreground="{StaticResource ShTextSecondaryBrush}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="Cloudflare Anycast + 2 MB TCP Window" FontSize="12.5" FontWeight="Bold" Foreground="White" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                        <Border Height="1" Background="#14FFFFFF" />
+
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                            <TextBlock Text="Vault &amp; Sync" FontSize="12.5" Foreground="{StaticResource ShTextSecondaryBrush}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="DPAPI Local Vault + Edge KV" FontSize="12.5" FontWeight="Bold" Foreground="White" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- 4. Community & Official Links (Zero Check Updates) -->
+            <Border CornerRadius="22" Padding="20" Background="#14161F" BorderBrush="#20FFFFFF" BorderThickness="1">
+                <StackPanel Spacing="14">
+                    <TextBlock Text="COMMUNITY &amp; OFFICIAL LINKS" FontSize="11" FontWeight="ExtraBold" CharacterSpacing="120" Foreground="#FB923C" />
+
+                    <Grid x:Name="LinksGrid" ColumnSpacing="12" RowSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition x:Name="LinksRightCol" Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Telegram -->
+                        <Border Grid.Column="0" Grid.Row="0" CornerRadius="16" Padding="14,12" Background="#191C27" BorderBrush="#1CFFFFFF" BorderThickness="1">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                <Border Width="38" Height="38" CornerRadius="12" Background="#2238BDF8">
+                                    <FontIcon Glyph="&#xE724;" FontSize="16" Foreground="#38BDF8" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="Telegram Official Bot" FontSize="13.5" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="@Fil3Stor3_bot · Access codes &amp; announcements" FontSize="11.5" Foreground="{StaticResource ShTextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <Button Grid.Column="2" Style="{StaticResource ShPillButtonStyle}" Content="Open ↗" Height="32" Padding="12,0" CornerRadius="16" FontSize="12" Tag="https://t.me/Fil3Stor3_bot" Click="OnOpenLinkClicked" />
+                            </Grid>
+                        </Border>
+
+                        <!-- GitHub Repo -->
+                        <Border x:Name="LinkGitHubCard" Grid.Column="1" Grid.Row="0" CornerRadius="16" Padding="14,12" Background="#191C27" BorderBrush="#1CFFFFFF" BorderThickness="1">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                <Border Width="38" Height="38" CornerRadius="12" Background="#22FACC15">
+                                    <FontIcon Glyph="&#xE943;" FontSize="16" Foreground="#FACC15" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="GitHub Source Repository" FontSize="13.5" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="WorkerOfArea51 / StreamHub" FontSize="11.5" Foreground="{StaticResource ShTextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <Button Grid.Column="2" Style="{StaticResource ShPillButtonStyle}" Content="GitHub ↗" Height="32" Padding="12,0" CornerRadius="16" FontSize="12" Tag="https://github.com/WorkerOfArea51/StreamHub" Click="OnOpenLinkClicked" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Issues Tracker -->
+                        <Border x:Name="LinkIssuesCard" Grid.Column="0" Grid.Row="1" CornerRadius="16" Padding="14,12" Background="#191C27" BorderBrush="#1CFFFFFF" BorderThickness="1">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                <Border Width="38" Height="38" CornerRadius="12" Background="#24E50914">
+                                    <FontIcon Glyph="&#xEBE8;" FontSize="16" Foreground="#FCA5A5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="Report Issues &amp; Feature Requests" FontSize="13.5" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="GitHub Issue Tracker" FontSize="11.5" Foreground="{StaticResource ShTextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <Button Grid.Column="2" Style="{StaticResource ShPillButtonStyle}" Content="Issues ↗" Height="32" Padding="12,0" CornerRadius="16" FontSize="12" Tag="https://github.com/WorkerOfArea51/StreamHub/issues" Click="OnOpenLinkClicked" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Open Source License -->
+                        <Border x:Name="LinkLicenseCard" Grid.Column="1" Grid.Row="1" CornerRadius="16" Padding="14,12" Background="#191C27" BorderBrush="#1CFFFFFF" BorderThickness="1">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                <Border Width="38" Height="38" CornerRadius="12" Background="#24818CF8">
+                                    <FontIcon Glyph="&#xE8A5;" FontSize="16" Foreground="#A5B4FC" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="Open Source License" FontSize="13.5" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="GNU GPL v3.0 / MIT Dual License" FontSize="11.5" Foreground="{StaticResource ShTextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <Button Grid.Column="2" Style="{StaticResource ShPillButtonStyle}" Content="License ↗" Height="32" Padding="12,0" CornerRadius="16" FontSize="12" Tag="https://github.com/WorkerOfArea51/StreamHub/blob/main/LICENSE" Click="OnOpenLinkClicked" />
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <TextBlock
+                Text="Crafted with ❤ by WorkerOfArea51 · StreamHub Desktop"
+                FontSize="12"
+                Foreground="{StaticResource ShTextSecondaryBrush}"
+                HorizontalAlignment="Center"
+                Margin="0,4,0,0" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="StreamHub.Windows.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:StreamHub.Windows.UI.Controls"
+    Title="StreamHub">
+
+  <Grid x:Name="RootLayout">
+    <Grid.Resources>
+      <Style x:Key="ShMainMenuFlyoutPresenterStyle" TargetType="FlyoutPresenter">
+        <Setter Property="Background" Value="#FF141620" />
+        <Setter Property="BorderBrush" Value="#2AFFFFFF" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="16" />
+        <Setter Property="Padding" Value="7" />
+        <Setter Property="MinWidth" Value="272" />
+        <Setter Property="MaxHeight" Value="540" />
+      </Style>
+    </Grid.Resources>
+    <Grid.RowDefinitions>
+      <RowDefinition x:Name="TitleBarRow" Height="36" />
+      <RowDefinition Height="*" />
+    </Grid.RowDefinitions>
+
+    <!-- Primary Page Frame -->
+    <Frame x:Name="RootFrame" Grid.Row="1" />
+
+    <!-- Fullscreen Top-Edge Hover Sensor Strip (PotPlayer-style auto-reveal when cursor hits top) -->
+    <Border
+        x:Name="FullscreenTopTrigger"
+        Grid.Row="1"
+        Height="10"
+        VerticalAlignment="Top"
+        Background="#01000000"
+        Canvas.ZIndex="90"
+        Visibility="Collapsed"
+        PointerEntered="OnFullscreenTriggerEntered" />
+
+    <!-- Custom Mica TitleBar / Fullscreen Auto-Hover Bar with PotPlayer Dropdown -->
+    <Grid
+        x:Name="TitleBarGrid"
+        Grid.Row="0"
+        Height="36"
+        VerticalAlignment="Top"
+        Background="Transparent"
+        Canvas.ZIndex="100"
+        PointerEntered="OnTitleBarPointerEntered"
+        PointerExited="OnTitleBarPointerExited">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="Auto" />
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+
+      <Button
+          x:Name="StreamHubMenuButton"
+          Grid.Column="0"
+          Margin="8,3,4,3"
+          Padding="10,2"
+          Height="30"
+          CornerRadius="6"
+          Background="Transparent"
+          BorderThickness="0"
+          IsTabStop="False"
+          VerticalAlignment="Center"
+          ToolTipService.ToolTip="StreamHub Menu">
+        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <controls:StreamHubBrandLogo Width="18" Height="18" AnimateWaveforms="True" />
+          <TextBlock Text="StreamHub" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource ShTextPrimaryBrush}" />
+          <FontIcon Glyph="&#xE70D;" FontSize="9" Foreground="{StaticResource ShTextSecondaryBrush}" VerticalAlignment="Center" />
+        </StackPanel>
+
+        <Button.Flyout>
+          <Flyout
+              x:Name="StreamHubMainFlyout"
+              Placement="BottomEdgeAlignedLeft"
+              ShouldConstrainToRootBounds="False"
+              FlyoutPresenterStyle="{StaticResource ShMainMenuFlyoutPresenterStyle}"
+              Opening="OnPotMenuOpening"
+              Closed="OnPotMenuClosed">
+            <StackPanel x:Name="StreamHubMenuPanel" Spacing="2" />
+          </Flyout>
+        </Button.Flyout>
+      </Button>
+
+      <!-- Draggable header region + Simple Android EP Title when PlayerPage is active -->
+      <Grid x:Name="TitleBarDragArea" Grid.Column="1" Background="Transparent">
+        <StackPanel
+            x:Name="PlayerHeaderPanel"
+            Orientation="Horizontal"
+            Spacing="8"
+            Margin="4,0,12,0"
+            VerticalAlignment="Center"
+            IsHitTestVisible="False"
+            Visibility="Collapsed">
+          <Border Width="1" Height="14" Background="#24FFFFFF" VerticalAlignment="Center" />
+          <TextBlock
+              x:Name="PlayerTitleText"
+              FontSize="12.5"
+              FontWeight="SemiBold"
+              Foreground="#FFF4F4F8"
+              TextTrimming="CharacterEllipsis"
+              VerticalAlignment="Center" />
+        </StackPanel>
+      </Grid>
+
+      <!-- Always-on-Top Pin + Fullscreen Caption Controls -->
+      <StackPanel
+          Grid.Column="2"
+          Orientation="Horizontal"
+          Spacing="2"
+          VerticalAlignment="Center">
+        <Button
+            x:Name="PinAlwaysOnTopButton"
+            Width="36"
+            Height="28"
+            Margin="0,0,144,0"
+            Background="Transparent"
+            BorderThickness="0"
+            CornerRadius="4"
+            IsTabStop="False"
+            Visibility="Collapsed"
+            ToolTipService.ToolTip="Always on Top (Pin Window)"
+            Click="OnPinAlwaysOnTopClicked">
+          <FontIcon x:Name="PinAlwaysOnTopIcon" Glyph="&#xE840;" FontSize="11.5" Foreground="{StaticResource ShTextSecondaryBrush}" />
+        </Button>
+
+        <StackPanel
+            x:Name="FullscreenCaptionPanel"
+            Orientation="Horizontal"
+            Spacing="2"
+            Margin="0,0,6,0"
+            VerticalAlignment="Center"
+            Visibility="Collapsed">
+          <Button
+              Width="38"
+              Height="28"
+              IsTabStop="False"
+              Background="Transparent"
+              BorderThickness="0"
+              CornerRadius="4"
+              ToolTipService.ToolTip="Minimize"
+              Click="OnMinimizeCaptionClicked">
+            <FontIcon Glyph="&#xE921;" FontSize="10" Foreground="{StaticResource ShTextPrimaryBrush}" />
+          </Button>
+          <Button
+              Width="38"
+              Height="28"
+              IsTabStop="False"
+              Background="Transparent"
+              BorderThickness="0"
+              CornerRadius="4"
+              ToolTipService.ToolTip="Exit Fullscreen (Restore)"
+              Click="OnFullscreenMenuClicked">
+            <FontIcon Glyph="&#xE923;" FontSize="10" Foreground="{StaticResource ShTextPrimaryBrush}" />
+          </Button>
+          <Button
+              Width="38"
+              Height="28"
+              IsTabStop="False"
+              Background="Transparent"
+              BorderThickness="0"
+              CornerRadius="4"
+              ToolTipService.ToolTip="Close StreamHub"
+              Click="OnExitMenuClicked">
+            <FontIcon Glyph="&#xE8BB;" FontSize="10" Foreground="#FFFF7B7B" />
+          </Button>
+        </StackPanel>
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

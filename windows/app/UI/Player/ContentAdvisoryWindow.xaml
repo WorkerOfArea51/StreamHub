@@ -1,0 +1,15 @@
+<Window
+    x:Class="StreamHub.Windows.UI.Player.ContentAdvisoryWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid
+        x:Name="CardRoot"
+        Background="#F210121C"
+        Padding="11,8">
+        <Grid ColumnDefinitions="Auto,*" VerticalAlignment="Center">
+            <Border Width="2.5" CornerRadius="1.5" Background="#FF38BDF8" Margin="0,2,9,2" />
+            <StackPanel x:Name="RowsStack" Grid.Column="1" Spacing="2" VerticalAlignment="Center" />
+        </Grid>
+    </Grid>
+</Window>

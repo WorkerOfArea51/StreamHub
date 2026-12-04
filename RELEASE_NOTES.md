@@ -1,6 +1,19 @@
 # StreamHub Release Notes 🎬✨
 
-Welcome to the official release notes for **StreamHub** — the ultimate high-performance Android media streaming ecosystem.
+Welcome to the official release notes for **StreamHub** — the high-performance **Android & Windows PC** media streaming ecosystem.
+
+---
+
+### What's New in StreamHub v4.8.458 (Android + Windows PC) 🚀
+
+- 🖥️ **Official StreamHub Windows PC App (`StreamHub-Windows-x64.zip`)**:
+  - **Native WinUI 3 + Direct3D11 `libmpv` Engine**: Hardware-accelerated 120fps desktop playback (`vo=gpu-next`, `hwdec=auto-safe`), native `libass` anime subtitle styling, 200% audio boost, instant audio/subtitle switching, and borderless fullscreen with PotPlayer-style bottom bar auto-hide.
+  - **Desktop Immersion**: Windows SMTC hardware media keys, Xbox/DualSense gamepad navigation, keyboard shortcuts (`Space`, `F`, `Esc`, arrow seek, frame-step), detachable Mini-Player window, and DPAPI-encrypted local credential vault.
+  - **Dual-Slot Phone + PC VIP Vouchers**: One 30-day VIP access code now unlocks both 1 Android phone and 1 Windows PC simultaneously with synced Watch History & My List.
+- 📥 **Cross-Platform Downloads, Navigation & Playback Polish**:
+  - **Android & Windows Download Reliability**: Eliminated UI flicker during active downloads, fixed Cancel/Pause semantics, added disk-space pre-checks and stale `.part` cleanup, and hardened crash/stall recovery.
+  - **Scroll State & Navigation Safety**: Returning from Details to Home preserves your exact scroll position; rapid multi-tap navigation guards prevent duplicate screens and back-stack crashes.
+  - **Cloudflare Edge D1 Auto-Migration**: Automatic schema check on `/api/vouchers*` ensures seamless voucher creation and dual-slot Phone + PC redemption.
 
 ---
 
@@ -67,18 +80,6 @@ Welcome to the official release notes for **StreamHub** — the ultimate high-pe
 
 - 💎 **System Stability & Polishing**:
   - Enhanced background memory cleanup and battery efficiency during continuous video streaming.
-
----
-
-### What's New in StreamHub v4.8.454 🚀
-
-- 🎮 **Video Player HUD & Content Warning Restored**:
-  - Restored Player Status HUD in screen corners (live clock, battery gauge, and remaining countdown).
-  - Restored Content Advisory banner on playback start.
-  - Restored network reconnecting countdown HUD and auto-dismissing resume prompts.
-- 🎬 **Episode Runtime Badges & Watched Toggle Restored**:
-  - Episode thumbnails now display their duration runtime badge and watch progress badge.
-  - Long-pressing any episode card marks it as Watched / Unwatched.
 
 ---
 
