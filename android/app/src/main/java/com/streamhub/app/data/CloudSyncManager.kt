@@ -1,0 +1,551 @@
+package com.streamhub.app.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
+import com.google.gson.Gson
+import com.streamhub.app.data.api.SharedHttpClient
+import com.streamhub.app.data.models.PlaybackProgress
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+
+/**
+ * Bidirectional Cloudflare KV cloud continuity manager linking Android & Windows PC.
+ *
+ * Syncs Profile, My List, Watch History, and Recent Searches automatically across:
+ * - Permanent Owner account (signed via Owner password or QR)
+ * - Permanent VIP account (signed via VIP code or QR)
+ * - Single-device 30-day Voucher accounts bound to the same voucher code
+ */
+object CloudSyncManager {
+
+    private const val TAG = "CloudSyncManager"
+    private const val META_PREFS = "streamhub_cloud_sync_meta"
+    private const val KEY_META_JSON = "sync_meta_v1"
+    private const val FOREGROUND_POLL_MS = 15_000L
+
+    private val gson = Gson()
+    private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
+    private val baseUrl = StreamBackendConfig.DEFAULT_BASE_URL
+    private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncMutex = Mutex()
+    private val metaLock = Any()
+
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var isApplyingRemote: Boolean = false
+
+    @Volatile
+    private var syncDirty: Boolean = false
+
+    @Volatile
+    private var cachedMeta: SyncMeta? = null
+
+    private var pendingPushJob: Job? = null
+    private var foregroundSyncJob: Job? = null
+    private val managersReady = CompletableDeferred<Unit>()
+
+    fun notifyManagersReady() {
+        managersReady.complete(Unit)
+    }
+
+    private data class SyncCredentials(val syncId: String, val syncToken: String, val adminToken: String)
+
+    private data class SyncMeta(
+        var profileUpdatedAt: Long = 0L,
+        var myListUpdatedAt: Long = 0L,
+        var watchHistoryUpdatedAt: Long = 0L,
+        var recentSearchesUpdatedAt: Long = 0L,
+        var myListClearedAt: Long = 0L,
+        var watchHistoryClearedAt: Long = 0L,
+        var deletedMyListIds: MutableMap<String, Long>? = mutableMapOf(),
+        var deletedHistoryIds: MutableMap<String, Long>? = mutableMapOf()
+    )
+
+    private data class SyncedProfileDto(
+        val customName: String = "",
+        val customTagline: String = "",
+        val avatarPresetIndex: Int = 0,
+        val memberId: String = ""
+    )
+
+    private data class CloudSyncPayloadDto(
+        val sourcePlatform: String = "",
+        val profile: SyncedProfileDto? = null,
+        val myListIds: List<String>? = null,
+        val watchHistory: List<PlaybackProgress>? = null,
+        val recentSearches: List<String>? = null,
+        val profileUpdatedAt: Long = 0L,
+        val myListUpdatedAt: Long = 0L,
+        val watchHistoryUpdatedAt: Long = 0L,
+        val recentSearchesUpdatedAt: Long = 0L,
+        val myListClearedAt: Long = 0L,
+        val watchHistoryClearedAt: Long = 0L,
+        val deletedMyListIds: Map<String, Long>? = null,
+        val deletedHistoryIds: Map<String, Long>? = null
+    )
+
+    fun initAndSync(context: Context) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        syncScope.launch {
+            syncMutex.withLock {
+                pullAndMergeLocked(ctx)
+                if (syncDirty) {
+                    pushSnapshotLocked(ctx)
+                }
+            }
+        }
+    }
+
+    fun startForegroundSync(context: Context) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        foregroundSyncJob?.cancel()
+        foregroundSyncJob = syncScope.launch {
+            while (isActive) {
+                delay(FOREGROUND_POLL_MS)
+                pullAndMerge(ctx)
+            }
+        }
+    }
+
+    fun stopForegroundSync() {
+        foregroundSyncJob?.cancel()
+        foregroundSyncJob = null
+    }
+
+    fun pullAndMergeAsync(context: Context? = null) {
+        val ctx = context?.applicationContext ?: appContext ?: return
+        appContext = ctx
+        syncScope.launch { pullAndMerge(ctx) }
+    }
+
+    fun pushSnapshotAsync(context: Context? = null) {
+        val ctx = context?.applicationContext ?: appContext ?: return
+        appContext = ctx
+        syncScope.launch { pushSnapshot(ctx) }
+    }
+
+    fun markProfileMutated() {
+        if (isApplyingRemote || appContext == null) return
+        synchronized(metaLock) {
+            val meta = loadMeta()
+            meta.profileUpdatedAt = nextTimestamp(meta.profileUpdatedAt)
+            saveMetaLocked(meta)
+        }
+        syncDirty = true
+        scheduleDebouncedPush(300L)
+    }
+
+    fun markSearchesMutated() {
+        if (isApplyingRemote || appContext == null) return
+        synchronized(metaLock) {
+            val meta = loadMeta()
+            meta.recentSearchesUpdatedAt = nextTimestamp(meta.recentSearchesUpdatedAt)
+            saveMetaLocked(meta)
+        }
+        syncDirty = true
+        scheduleDebouncedPush(350L)
+    }
+
+    fun markMyListMutated(
+        upsertedIds: Collection<String> = emptyList(),
+        removedIds: Collection<String> = emptyList(),
+        clearedAll: Boolean = false
+    ) {
+        if (isApplyingRemote || appContext == null) return
+        synchronized(metaLock) {
+            val meta = loadMeta()
+            val ts = nextTimestamp(meta.myListUpdatedAt)
+            meta.myListUpdatedAt = ts
+            if (clearedAll) {
+                meta.myListClearedAt = ts
+                meta.deletedMyListIds = mutableMapOf()
+            } else {
+                val delMap = meta.deletedMyListIds ?: mutableMapOf<String, Long>().also { meta.deletedMyListIds = it }
+                upsertedIds.forEach { removeIgnoreCase(delMap, it) }
+                removedIds.forEach { if (it.isNotBlank()) delMap[it] = ts }
+                pruneTombstones(delMap, meta.myListClearedAt)
+            }
+            saveMetaLocked(meta)
+        }
+        syncDirty = true
+        scheduleDebouncedPush(350L)
+    }
+
+    fun markHistoryMutated(
+        upsertedIds: Collection<String> = emptyList(),
+        removedIds: Collection<String> = emptyList(),
+        clearedAll: Boolean = false,
+        immediate: Boolean = true
+    ) {
+        if (isApplyingRemote || appContext == null) return
+        synchronized(metaLock) {
+            val meta = loadMeta()
+            val ts = nextTimestamp(meta.watchHistoryUpdatedAt)
+            meta.watchHistoryUpdatedAt = ts
+            if (clearedAll) {
+                meta.watchHistoryClearedAt = ts
+                meta.deletedHistoryIds = mutableMapOf()
+            } else {
+                val delMap = meta.deletedHistoryIds ?: mutableMapOf<String, Long>().also { meta.deletedHistoryIds = it }
+                upsertedIds.forEach { removeIgnoreCase(delMap, it) }
+                removedIds.forEach { if (it.isNotBlank()) delMap[it] = ts }
+                pruneTombstones(delMap, meta.watchHistoryClearedAt)
+            }
+            saveMetaLocked(meta)
+        }
+        syncDirty = true
+        scheduleDebouncedPush(if (immediate) 350L else 3500L)
+    }
+
+    private fun scheduleDebouncedPush(delayMs: Long) {
+        val ctx = appContext ?: return
+        synchronized(metaLock) {
+            pendingPushJob?.cancel()
+            pendingPushJob = syncScope.launch {
+                delay(delayMs.coerceAtLeast(200L))
+                pushSnapshot(ctx)
+            }
+        }
+    }
+
+    fun buildSyncPayload(): Map<String, Any> {
+        val profile = UserProfileManager.profileFlow.value
+        val metaSnapshot = synchronized(metaLock) {
+            val m = loadMeta()
+            m.copy(
+                deletedMyListIds = m.deletedMyListIds?.toMutableMap() ?: mutableMapOf(),
+                deletedHistoryIds = m.deletedHistoryIds?.toMutableMap() ?: mutableMapOf()
+            )
+        }
+        return mapOf(
+            "sourcePlatform" to "ANDROID",
+            "profile" to mapOf(
+                "customName" to profile.customName,
+                "customTagline" to profile.customTagline,
+                "avatarPresetIndex" to profile.avatarPresetIndex,
+                "memberId" to profile.memberId
+            ),
+            "myListIds" to MyListManager.myListFlow.value.toList(),
+            "watchHistory" to WatchHistoryManager.historyFlow.value.values
+                .sortedByDescending { it.lastUpdated }
+                .take(50),
+            "recentSearches" to SearchHistoryManager.historyFlow.value.take(12),
+            "profileUpdatedAt" to metaSnapshot.profileUpdatedAt,
+            "myListUpdatedAt" to metaSnapshot.myListUpdatedAt,
+            "watchHistoryUpdatedAt" to metaSnapshot.watchHistoryUpdatedAt,
+            "recentSearchesUpdatedAt" to metaSnapshot.recentSearchesUpdatedAt,
+            "myListClearedAt" to metaSnapshot.myListClearedAt,
+            "watchHistoryClearedAt" to metaSnapshot.watchHistoryClearedAt,
+            "deletedMyListIds" to (metaSnapshot.deletedMyListIds ?: emptyMap()),
+            "deletedHistoryIds" to (metaSnapshot.deletedHistoryIds ?: emptyMap())
+        )
+    }
+
+    suspend fun pullAndMerge(context: Context? = appContext) {
+        val ctx = context?.applicationContext ?: return
+        withTimeoutOrNull(10_000L) { managersReady.await() }
+        syncMutex.withLock {
+            pullAndMergeLocked(ctx)
+            if (syncDirty) {
+                pushSnapshotLocked(ctx)
+            }
+        }
+    }
+
+    private suspend fun pullAndMergeLocked(ctx: Context) {
+        val creds = resolveSyncCredentials() ?: return
+        runCatching {
+            val deviceId = VoucherManager.getHashedDeviceId(ctx)
+            val reqBuilder = Request.Builder()
+                .url("$baseUrl/api/sync/${android.net.Uri.encode(creds.syncId)}")
+                .get()
+                .header("X-Device-Id", deviceId)
+            if (creds.syncToken.isNotBlank()) {
+                reqBuilder.header("X-Sync-Token", creds.syncToken)
+            }
+            if (creds.adminToken.isNotBlank()) {
+                reqBuilder.header("Authorization", "Bearer ${creds.adminToken}")
+            }
+
+            SharedHttpClient.baseClient.newCall(reqBuilder.build()).execute().use { res ->
+                if (!res.isSuccessful) return@use
+                val body = res.body?.string().orEmpty()
+                val json = JSONObject(body.ifBlank { "{}" })
+                val payloadObj = json.optJSONObject("payload") ?: return@use
+                val dto = gson.fromJson(payloadObj.toString(), CloudSyncPayloadDto::class.java) ?: return@use
+
+                applyIncomingDto(dto)
+            }
+        }.onFailure {
+            Log.w(TAG, "pullAndMerge failed: ${it.message}")
+        }
+    }
+
+    private fun applyIncomingDto(dto: CloudSyncPayloadDto) {
+        isApplyingRemote = true
+        try {
+            var shouldPushBack = false
+            var metaChanged = false
+            var applyProfile = false
+            var allowProfileBlankOverwrite = false
+            var replaceSearches = false
+            var mergeLegacySearches = false
+            val effListCleared: Long
+            val mergedListDeletes: MutableMap<String, Long>
+            val effHistCleared: Long
+            val mergedHistDeletes: MutableMap<String, Long>
+
+            synchronized(metaLock) {
+                val meta = loadMeta()
+
+                // 1. Profile LWW
+                if (dto.profile != null) {
+                    if (dto.profileUpdatedAt > meta.profileUpdatedAt ||
+                        (dto.profileUpdatedAt == 0L && meta.profileUpdatedAt == 0L)
+                    ) {
+                        applyProfile = true
+                        allowProfileBlankOverwrite = dto.profileUpdatedAt > meta.profileUpdatedAt
+                        if (dto.profileUpdatedAt > meta.profileUpdatedAt) {
+                            meta.profileUpdatedAt = dto.profileUpdatedAt
+                            metaChanged = true
+                        }
+                    } else if (meta.profileUpdatedAt > dto.profileUpdatedAt) {
+                        shouldPushBack = true
+                    }
+                }
+
+                // 2. RecentSearches LWW (empty list wipes recents when newer)
+                if (dto.recentSearchesUpdatedAt > meta.recentSearchesUpdatedAt) {
+                    replaceSearches = true
+                    meta.recentSearchesUpdatedAt = dto.recentSearchesUpdatedAt
+                    metaChanged = true
+                } else if (meta.recentSearchesUpdatedAt > dto.recentSearchesUpdatedAt) {
+                    shouldPushBack = true
+                } else if (dto.recentSearchesUpdatedAt == 0L &&
+                    meta.recentSearchesUpdatedAt == 0L &&
+                    !dto.recentSearches.isNullOrEmpty()
+                ) {
+                    mergeLegacySearches = true
+                }
+
+                // 3. MyList CRDT LWW-Element-Set + Clear watermark
+                effListCleared = maxOf(meta.myListClearedAt, dto.myListClearedAt)
+                val localListDeletes = meta.deletedMyListIds ?: mutableMapOf()
+                val remoteListDeletes = dto.deletedMyListIds.orEmpty()
+                mergedListDeletes = mergeTombstones(localListDeletes, remoteListDeletes, effListCleared)
+                if (effListCleared != meta.myListClearedAt || mergedListDeletes != localListDeletes) {
+                    meta.myListClearedAt = effListCleared
+                    meta.deletedMyListIds = mergedListDeletes
+                    metaChanged = true
+                }
+                if (dto.myListUpdatedAt > meta.myListUpdatedAt) {
+                    meta.myListUpdatedAt = dto.myListUpdatedAt
+                    metaChanged = true
+                } else if (meta.myListUpdatedAt > dto.myListUpdatedAt ||
+                    meta.myListClearedAt > dto.myListClearedAt ||
+                    hasExtraTombstones(localListDeletes, remoteListDeletes)
+                ) {
+                    shouldPushBack = true
+                }
+
+                // 4. WatchHistory CRDT LWW-Element-Set + Clear watermark
+                effHistCleared = maxOf(meta.watchHistoryClearedAt, dto.watchHistoryClearedAt)
+                val localHistDeletes = meta.deletedHistoryIds ?: mutableMapOf()
+                val remoteHistDeletes = dto.deletedHistoryIds.orEmpty()
+                mergedHistDeletes = mergeTombstones(localHistDeletes, remoteHistDeletes, effHistCleared)
+                if (effHistCleared != meta.watchHistoryClearedAt || mergedHistDeletes != localHistDeletes) {
+                    meta.watchHistoryClearedAt = effHistCleared
+                    meta.deletedHistoryIds = mergedHistDeletes
+                    metaChanged = true
+                }
+                if (dto.watchHistoryUpdatedAt > meta.watchHistoryUpdatedAt) {
+                    meta.watchHistoryUpdatedAt = dto.watchHistoryUpdatedAt
+                    metaChanged = true
+                } else if (meta.watchHistoryUpdatedAt > dto.watchHistoryUpdatedAt ||
+                    meta.watchHistoryClearedAt > dto.watchHistoryClearedAt ||
+                    hasExtraTombstones(localHistDeletes, remoteHistDeletes)
+                ) {
+                    shouldPushBack = true
+                }
+
+                if (metaChanged) saveMetaLocked(meta)
+            }
+
+            if (applyProfile) {
+                dto.profile?.let { p ->
+                    if (allowProfileBlankOverwrite ||
+                        p.customName.isNotBlank() ||
+                        p.customTagline.isNotBlank() ||
+                        p.memberId.isNotBlank()
+                    ) {
+                        UserProfileManager.restoreProfile(
+                            UserProfile(
+                                customName = p.customName,
+                                customTagline = p.customTagline,
+                                avatarPresetIndex = p.avatarPresetIndex,
+                                memberId = p.memberId
+                            ),
+                            allowBlankOverwrite = allowProfileBlankOverwrite
+                        )
+                    }
+                }
+            }
+
+            MyListManager.applyCloudSync(
+                cloudIds = dto.myListIds.orEmpty(),
+                cloudUpdatedAtMs = dto.myListUpdatedAt,
+                effectiveClearedAtMs = effListCleared,
+                deletedIds = mergedListDeletes
+            )
+
+            WatchHistoryManager.applyCloudSync(
+                cloudEntries = dto.watchHistory.orEmpty(),
+                effectiveClearedAtMs = effHistCleared,
+                deletedIds = mergedHistDeletes,
+                sourcePlatform = dto.sourcePlatform
+            )
+
+            if (replaceSearches) {
+                SearchHistoryManager.replaceFromCloud(dto.recentSearches.orEmpty())
+            } else if (mergeLegacySearches) {
+                SearchHistoryManager.restoreFromBackup(dto.recentSearches, mergeMode = true)
+            }
+
+            if (shouldPushBack) {
+                syncDirty = true
+            }
+        } finally {
+            isApplyingRemote = false
+        }
+    }
+
+    suspend fun pushSnapshot(context: Context? = appContext) {
+        val ctx = context?.applicationContext ?: return
+        withTimeoutOrNull(10_000L) { managersReady.await() }
+        syncMutex.withLock {
+            pushSnapshotLocked(ctx)
+        }
+    }
+
+    private fun pushSnapshotLocked(ctx: Context) {
+        val creds = resolveSyncCredentials() ?: return
+        runCatching {
+            val deviceId = VoucherManager.getHashedDeviceId(ctx)
+            val bodyJson = gson.toJson(mapOf("payload" to buildSyncPayload()))
+            val reqBuilder = Request.Builder()
+                .url("$baseUrl/api/sync/${android.net.Uri.encode(creds.syncId)}")
+                .put(bodyJson.toRequestBody(jsonMediaType))
+                .header("X-Device-Id", deviceId)
+            if (creds.syncToken.isNotBlank()) {
+                reqBuilder.header("X-Sync-Token", creds.syncToken)
+            }
+            if (creds.adminToken.isNotBlank()) {
+                reqBuilder.header("Authorization", "Bearer ${creds.adminToken}")
+            }
+
+            SharedHttpClient.baseClient.newCall(reqBuilder.build()).execute().use { res ->
+                syncDirty = !res.isSuccessful
+            }
+        }.onFailure {
+            syncDirty = true
+            Log.w(TAG, "pushSnapshot failed: ${it.message}")
+        }
+    }
+
+    private fun resolveSyncCredentials(): SyncCredentials? {
+        if (!AccessGateManager.isUnlocked.value) return null
+        val (unlockType, storedCode) = AccessGateManager.getStoredUnlockCredential()
+        val (storedSyncId, storedSyncToken) = AccessGateManager.getStoredSyncCredentials()
+        val adminToken = AdminManager.getValidAdminToken().orEmpty()
+        return if (unlockType == AccessGateManager.UNLOCK_TYPE_PERMANENT) {
+            if (storedSyncId.isBlank()) null else SyncCredentials(storedSyncId, storedSyncToken, adminToken)
+        } else {
+            val code = storedSyncId.ifBlank { storedCode.trim().uppercase() }
+            if (code.isBlank()) null else SyncCredentials(code, storedSyncToken, "")
+        }
+    }
+
+    private fun nextTimestamp(existing: Long): Long =
+        maxOf(existing + 1L, System.currentTimeMillis())
+
+    private fun removeIgnoreCase(map: MutableMap<String, Long>, id: String) {
+        val keys = map.keys.filter { it.equals(id, ignoreCase = true) }
+        keys.forEach { map.remove(it) }
+    }
+
+    private fun mergeTombstones(
+        local: Map<String, Long>,
+        remote: Map<String, Long>,
+        clearedAtMs: Long
+    ): MutableMap<String, Long> {
+        val merged = mutableMapOf<String, Long>()
+        local.forEach { (k, v) -> if (v > clearedAtMs) merged[k] = v }
+        remote.forEach { (k, v) ->
+            if (v > clearedAtMs) {
+                val existingKey = merged.keys.firstOrNull { it.equals(k, ignoreCase = true) }
+                if (existingKey == null) {
+                    merged[k] = v
+                } else if (v > (merged[existingKey] ?: 0L)) {
+                    merged[existingKey] = v
+                }
+            }
+        }
+        pruneTombstones(merged, clearedAtMs)
+        return merged
+    }
+
+    private fun pruneTombstones(map: MutableMap<String, Long>, clearedAtMs: Long) {
+        val thirtyDaysAgo = System.currentTimeMillis() - (30L * 24 * 60 * 60 * 1000)
+        val cutoff = maxOf(clearedAtMs, thirtyDaysAgo)
+        map.entries.removeIf { it.value <= cutoff }
+        if (map.size > 100) {
+            val toDrop = map.entries.sortedBy { it.value }.take(map.size - 100).map { it.key }
+            toDrop.forEach { map.remove(it) }
+        }
+    }
+
+    private fun hasExtraTombstones(local: Map<String, Long>, remote: Map<String, Long>): Boolean {
+        return local.any { (k, v) ->
+            val remoteVal = remote.entries.firstOrNull { it.key.equals(k, ignoreCase = true) }?.value ?: 0L
+            v > remoteVal
+        }
+    }
+
+    private fun getMetaPrefs(): SharedPreferences? =
+        appContext?.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+
+    private fun loadMeta(): SyncMeta {
+        cachedMeta?.let { return it }
+        val json = getMetaPrefs()?.getString(KEY_META_JSON, null)
+        val parsed = runCatching {
+            if (json.isNullOrBlank()) SyncMeta() else gson.fromJson(json, SyncMeta::class.java) ?: SyncMeta()
+        }.getOrDefault(SyncMeta())
+        if (parsed.deletedMyListIds == null) parsed.deletedMyListIds = mutableMapOf()
+        if (parsed.deletedHistoryIds == null) parsed.deletedHistoryIds = mutableMapOf()
+        cachedMeta = parsed
+        return parsed
+    }
+
+    private fun saveMetaLocked(meta: SyncMeta) {
+        cachedMeta = meta
+        getMetaPrefs()?.edit()?.putString(KEY_META_JSON, gson.toJson(meta))?.apply()
+    }
+}

@@ -1,0 +1,193 @@
+<Page
+    x:Class="StreamHub.Windows.UI.Pages.AccessGatePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:StreamHub.Windows.UI.Controls"
+    Background="#FF14161D">
+
+    <Grid Padding="34,14,34,24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- StreamHub Animated Brand Header -->
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="12" Margin="0,0,0,18">
+            <controls:StreamHubBrandLogo
+                Width="38"
+                Height="38"
+                AnimateWaveforms="True"
+                ShowGlow="True" />
+            <TextBlock
+                Text="StreamHub"
+                FontSize="22"
+                FontWeight="Bold"
+                VerticalAlignment="Center"
+                Foreground="White" />
+        </StackPanel>
+
+        <!-- Dual-Column Steam-Style Body -->
+        <Grid Grid.Row="1" ColumnSpacing="32" VerticalAlignment="Center">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.25*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <!-- LEFT: Access Code / Phone-Bound or TG-Bot PC-Only Code -->
+            <StackPanel Grid.Column="0" Spacing="14" VerticalAlignment="Center">
+                <TextBlock
+                    Text="SIGN IN WITH ACCESS CODE"
+                    FontSize="11.5"
+                    FontWeight="Bold"
+                    CharacterSpacing="60"
+                    Foreground="#FF3B9EFF" />
+
+                <PasswordBox
+                    x:Name="CodeInputBox"
+                    Header="VIP Access Code"
+                    PlaceholderText="SH-XXXX-XXXX-XXXX"
+                    Background="#FF282B36"
+                    KeyDown="OnInputKeyDown" />
+
+                <TextBlock
+                    x:Name="StatusText"
+                    FontSize="12"
+                    Foreground="#FFFF6B6B"
+                    TextWrapping="Wrap"
+                    Visibility="Collapsed" />
+
+                <Button
+                    x:Name="UnlockButton"
+                    Content="Sign in"
+                    HorizontalAlignment="Stretch"
+                    Height="42"
+                    FontSize="14"
+                    FontWeight="SemiBold"
+                    Foreground="White"
+                    CornerRadius="4"
+                    Click="OnUnlockClicked">
+                    <Button.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#FFE50914" Offset="0" />
+                            <GradientStop Color="#FFB80710" Offset="1" />
+                        </LinearGradientBrush>
+                    </Button.Background>
+                </Button>
+
+                <TextBlock
+                    Text="Enter the VIP code already linked to your Android phone (1 Phone + 1 PC), or request a standalone 30-day PC pass from our Telegram bot if you don't use Android. Locked exclusively to this PC."
+                    TextWrapping="Wrap"
+                    FontSize="11.5"
+                    LineHeight="17"
+                    Foreground="#FF8D93A0" />
+            </StackPanel>
+
+            <!-- RIGHT: Steam-Style Auto-Refreshing QR Sign-In -->
+            <StackPanel Grid.Column="1" Width="210" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <TextBlock
+                    Text="OR SIGN IN WITH QR"
+                    FontSize="11.5"
+                    FontWeight="Bold"
+                    CharacterSpacing="60"
+                    HorizontalAlignment="Center"
+                    Foreground="#FF3B9EFF" />
+
+                <Border
+                    x:Name="QrSurfaceBorder"
+                    Width="182"
+                    Height="182"
+                    Padding="9"
+                    CornerRadius="10"
+                    Background="#FF222530"
+                    BorderBrush="#33FFFFFF"
+                    BorderThickness="1"
+                    HorizontalAlignment="Center">
+                    <Grid>
+                        <Image x:Name="QrCodeImage" Stretch="Uniform" Visibility="Collapsed" />
+
+                        <!-- Sleek Dark Placeholder When Connecting / Server Offline -->
+                        <StackPanel
+                            x:Name="QrPlaceholderPanel"
+                            Spacing="8"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center">
+                            <ProgressRing
+                                x:Name="QrLoadingRing"
+                                IsActive="True"
+                                Width="28"
+                                Height="28"
+                                Foreground="#FF3B9EFF"
+                                HorizontalAlignment="Center" />
+                            <TextBlock
+                                x:Name="QrPlaceholderText"
+                                Text="Loading QR..."
+                                FontSize="11"
+                                TextAlignment="Center"
+                                TextWrapping="Wrap"
+                                Foreground="#FF8D93A0" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <Border
+                    x:Name="ShortCodeBadge"
+                    Visibility="Collapsed"
+                    Padding="12,5"
+                    CornerRadius="8"
+                    Background="#FF1B2030"
+                    BorderBrush="#333B9EFF"
+                    BorderThickness="1"
+                    HorizontalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <TextBlock Text="CODE:" FontSize="10.5" FontWeight="Bold" Foreground="#FF8D93A0" VerticalAlignment="Center" />
+                        <TextBlock x:Name="ShortCodeText" Text="" FontFamily="Consolas" FontSize="13.5" FontWeight="Bold" CharacterSpacing="100" Foreground="White" IsTextSelectionEnabled="True" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Border>
+
+                <TextBlock
+                    x:Name="QrStatusText"
+                    Text="Use StreamHub Android app to sign in via QR or code"
+                    FontSize="11"
+                    TextAlignment="Center"
+                    TextWrapping="Wrap"
+                    Foreground="#FF8D93A0" />
+
+                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <TextBlock
+                        x:Name="QrRefreshCountdownText"
+                        Text="Refreshing QR in 240s"
+                        FontSize="10.5"
+                        VerticalAlignment="Center"
+                        Foreground="#FF646A78" />
+                    <Button
+                        Content="↻ Refresh"
+                        Padding="8,2"
+                        FontSize="10.5"
+                        CornerRadius="6"
+                        Background="#18FFFFFF"
+                        BorderThickness="0"
+                        Foreground="#FFB0B3C0"
+                        Click="OnManualRefreshQrClicked" />
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+
+        <!-- Steam-Style Clean Bottom Footer Links -->
+        <Grid Grid.Row="2" Margin="0,14,0,0">
+            <TextBlock
+                Text="30-day hardware pass · Auto-locks on expiry or revoke"
+                FontSize="11"
+                VerticalAlignment="Center"
+                Foreground="#FF646A78" />
+
+            <HyperlinkButton
+                Content="Don't have a code? Get one on Telegram"
+                FontSize="11"
+                Padding="4,2"
+                HorizontalAlignment="Right"
+                Foreground="#FF9AA0AD"
+                Click="OnGetCodeTelegramClicked" />
+        </Grid>
+    </Grid>
+</Page>

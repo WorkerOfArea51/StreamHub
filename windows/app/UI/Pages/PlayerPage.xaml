@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="StreamHub.Windows.UI.Pages.PlayerPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:player="using:StreamHub.Windows.UI.Player"
+    Background="#FF05060A">
+
+    <Grid RowDefinitions="*,Auto">
+        <!-- Row 0: Direct3D11 libmpv Video Stage + Cleanly Docked Overlay Side Drawer -->
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+            <Border
+                x:Name="VideoHostSurface"
+                Grid.Column="0"
+                Background="#FF05060A"
+                SizeChanged="OnVideoSurfaceResized"
+                PointerMoved="OnVideoSurfacePointerMoved"
+                PointerPressed="OnVideoSurfacePointerPressed"
+                PointerReleased="OnVideoSurfacePointerReleased"
+                DoubleTapped="OnVideoSurfaceDoubleTapped"
+                RightTapped="OnVideoSurfaceRightTapped"
+                PointerWheelChanged="OnVideoSurfacePointerWheelChanged">
+                <Grid>
+                    <!-- Android Cinema Ambient Backlight Halo (shines behind/around video letterbox/aspect stage) -->
+                    <Grid x:Name="AmbientAuraLayer" Visibility="Collapsed" IsHitTestVisible="False">
+                        <Border x:Name="AmbientRadialOverlay" />
+                        <Border x:Name="AmbientVerticalOverlay" />
+                    </Grid>
+                    <StackPanel
+                        x:Name="MissingMpvOverlay"
+                        Visibility="Collapsed"
+                        VerticalAlignment="Center"
+                        HorizontalAlignment="Center"
+                        Spacing="12"
+                        MaxWidth="520"
+                        Padding="24">
+                        <TextBlock Text="Native libmpv Engine Missing" FontSize="22" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" />
+                        <TextBlock x:Name="MissingMpvDetails" TextWrapping="Wrap" Foreground="{StaticResource ShTextSecondaryBrush}" TextAlignment="Center" />
+                    </StackPanel>
+
+                    <Border
+                        x:Name="PlaybackErrorOverlay"
+                        Visibility="Collapsed"
+                        VerticalAlignment="Center"
+                        HorizontalAlignment="Center"
+                        CornerRadius="18"
+                        Background="#EB12141E"
+                        BorderBrush="#44FF5252"
+                        BorderThickness="1.2"
+                        MaxWidth="460"
+                        Padding="24">
+                        <StackPanel Spacing="14" HorizontalAlignment="Center">
+                            <FontIcon Glyph="&#xE783;" FontSize="32" Foreground="#FFFF6B6B" HorizontalAlignment="Center" />
+                            <TextBlock Text="Stream Playback Interrupted" FontSize="19" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" />
+                            <TextBlock x:Name="PlaybackErrorText" TextWrapping="Wrap" Foreground="{StaticResource ShTextSecondaryBrush}" TextAlignment="Center" FontSize="13" />
+                            <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center">
+                                <Button Content="↻ Retry Stream" Background="{StaticResource ShPrimaryRedBrush}" Foreground="White" FontWeight="Bold" CornerRadius="10" Padding="18,9" Click="OnRetryStreamClicked" />
+                                <Button Content="← Go Back" Background="#20FFFFFF" Foreground="White" CornerRadius="10" Padding="16,9" Click="OnErrorBackClicked" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <player:PlayerSideDrawerControl
+                x:Name="SideDrawer"
+                Grid.Column="1"
+                Visibility="Collapsed" />
+        </Grid>
+
+        <!-- Row 1: Docked Bottom Control Bar in Windowed Mode (Hidden in Fullscreen where Floating Bar Takes Over) -->
+        <player:PlayerTransportBarControl
+            x:Name="DockedBottomBar"
+            Grid.Row="1" />
+    </Grid>
+</Page>

@@ -1,0 +1,89 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>StreamHub.Windows</RootNamespace>
+    <AssemblyName>StreamHub</AssemblyName>
+    <ApplicationIcon>Assets\StreamHub.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>4.8.458</Version>
+    <FileVersion>4.8.458.0</FileVersion>
+    <AssemblyVersion>4.8.458.0</AssemblyVersion>
+  </PropertyGroup>
+
+  <!-- Security-hardened Release optimization profile -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <Optimize>true</Optimize>
+    <TieredPGO>true</TieredPGO>
+    <PublishReadyToRun>true</PublishReadyToRun>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Manifest Include="$(ApplicationManifest)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250108002" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.1742" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.3.2" />
+    <PackageReference Include="QRCoder" Version="1.6.0" />
+  </ItemGroup>
+
+  <!-- Copy bundled native libmpv-2.dll and Android illustrated avatar PNGs -->
+  <ItemGroup>
+    <None Include="Native\libmpv-2.dll" Condition="Exists('Native\libmpv-2.dll')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>libmpv-2.dll</Link>
+    </None>
+    <Content Include="Assets\StreamHub.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\..\android\app\src\main\res\drawable\avatar_*.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>Assets\Avatars\%(Filename)%(Extension)</Link>
+    </Content>
+  </ItemGroup>
+
+  <!--
+    Compile-time TMDB Key Injection (Zero Hardcoded Credentials in Source).
+    Resolution precedence:
+      1. Environment variable (CI GitHub Secret: STREAMHUB_TMDB_API_KEY)
+      2. windows/secrets.props (gitignored)
+      3. Root local.properties (gitignored)
+  -->
+  <Target Name="GenerateBuildSecrets" BeforeTargets="BeforeBuild;MarkupCompilePass1;CoreCompile">
+    <PropertyGroup>
+      <_RootLocalProps>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\..\local.properties'))</_RootLocalProps>
+      <_WinSecretsProps>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\secrets.props'))</_WinSecretsProps>
+      <_PropsText Condition="Exists('$(_WinSecretsProps)')">$([System.IO.File]::ReadAllText('$(_WinSecretsProps)'))</_PropsText>
+      <_PropsText Condition="'$(_PropsText)' == '' And Exists('$(_RootLocalProps)')">$([System.IO.File]::ReadAllText('$(_RootLocalProps)'))</_PropsText>
+      <_TmdbFromFile Condition="'$(_PropsText)' != ''">$([System.Text.RegularExpressions.Regex]::Match('$(_PropsText)', '(?m)^\s*streamhub\.tmdb_api_key\s*=\s*([^\r\n#]+)').Groups[1].Value.Trim())</_TmdbFromFile>
+      <_TmdbKey Condition="'$(STREAMHUB_TMDB_API_KEY)' != ''">$(STREAMHUB_TMDB_API_KEY)</_TmdbKey>
+      <_TmdbKey Condition="'$(_TmdbKey)' == ''">$(_TmdbFromFile)</_TmdbKey>
+      <_GeneratedSecretsFile>$(IntermediateOutputPath)GeneratedSecrets.g.cs</_GeneratedSecretsFile>
+    </PropertyGroup>
+    <ItemGroup>
+      <_SecretLines Include="// &lt;auto-generated /&gt;" />
+      <_SecretLines Include="namespace StreamHub.Windows.Core.Secrets%3B" />
+      <_SecretLines Include="internal static class GeneratedSecrets" />
+      <_SecretLines Include="{" />
+      <_SecretLines Include="    internal const string TmdbApiKey = &quot;$(_TmdbKey.Replace('\', '\\').Replace('&quot;', '\&quot;'))&quot;%3B" />
+      <_SecretLines Include="}" />
+      <Compile Include="$(_GeneratedSecretsFile)" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_GeneratedSecretsFile)" Lines="@(_SecretLines)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+</Project>

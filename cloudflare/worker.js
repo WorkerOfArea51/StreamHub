@@ -23,6 +23,166 @@ const UPSTREAM_STREAMING_HOST = "midnighthawk.serv00.net";
 
 // 80% of 25 MiB KV limit = 20 MiB safe threshold (5 MiB runway to prevent truncation)
 const MAX_SHARD_BYTES = 20 * 1024 * 1024;
+const ADMIN_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SYNC_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+const TEXT_ENCODER = new TextEncoder();
+const RATE_LIMIT_MAP = new Map();
+let _voucherSchemaEnsured = false;
+
+async function ensureVoucherDualSlotSchema(db) {
+  if (!db || _voucherSchemaEnsured) return;
+  try {
+    const { results } = await db.prepare("PRAGMA table_info(vouchers)").all();
+    const cols = new Set((results || []).map((r) => String(r.name || "").toLowerCase()));
+    if (!cols.has("bound_pc_device_id")) {
+      await db.prepare("ALTER TABLE vouchers ADD COLUMN bound_pc_device_id TEXT DEFAULT ''").run();
+    }
+    if (!cols.has("pc_device_model")) {
+      await db.prepare("ALTER TABLE vouchers ADD COLUMN pc_device_model TEXT DEFAULT ''").run();
+    }
+    await db.prepare("CREATE INDEX IF NOT EXISTS idx_vouchers_pc_device ON vouchers(bound_pc_device_id)").run();
+    _voucherSchemaEnsured = true;
+  } catch (e) {
+    console.warn("[StreamHub Worker] ensureVoucherDualSlotSchema warning:", e);
+  }
+}
+
+function sanitizeError(err) {
+  console.error("[StreamHub Worker]", err);
+  return "Internal server error";
+}
+
+function getClientIp(request) {
+  return (request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown").split(",")[0].trim();
+}
+
+function isRateLimited(bucket, ip, maxRequests, windowMs) {
+  const now = Date.now();
+  if (RATE_LIMIT_MAP.size > 5000) {
+    for (const [k, v] of RATE_LIMIT_MAP) {
+      if (now >= v.resetAt) RATE_LIMIT_MAP.delete(k);
+    }
+  }
+  const key = `${bucket}:${ip}`;
+  const entry = RATE_LIMIT_MAP.get(key);
+  if (!entry || now >= entry.resetAt) {
+    RATE_LIMIT_MAP.set(key, { count: 1, resetAt: now + windowMs });
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > maxRequests;
+}
+
+function safeJsonParse(raw, fallback = null) {
+  if (!raw || typeof raw !== "string") return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function toBase64Url(bytes) {
+  let binary = "";
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  for (let i = 0; i < arr.length; i++) binary += String.fromCharCode(arr[i]);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64UrlToString(str) {
+  const padded = str.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((str.length + 3) % 4);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+async function sha256HexGlobal(str) {
+  const buf = await crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(str));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function timingSafeEqualStr(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const hashA = new Uint8Array(await crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(a)));
+  const hashB = new Uint8Array(await crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(b)));
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < 32; i++) diff |= hashA[i] ^ hashB[i];
+  return diff === 0;
+}
+
+async function verifyPbkdf2Hash(input, encodedHash) {
+  const parts = encodedHash.split("$");
+  if (parts.length !== 4 || parts[0] !== "pbkdf2_sha256") return false;
+  const iterations = parseInt(parts[1], 10);
+  const saltHex = parts[2];
+  const expectedHex = parts[3].toLowerCase();
+  if (!iterations || iterations < 10000 || !saltHex || !expectedHex) return false;
+  const saltBytes = new Uint8Array(saltHex.match(/.{1,2}/g).map((h) => parseInt(h, 16)));
+  const keyMaterial = await crypto.subtle.importKey("raw", TEXT_ENCODER.encode(input), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt: saltBytes, iterations, hash: "SHA-256" },
+    keyMaterial,
+    256
+  );
+  const actualHex = Array.from(new Uint8Array(bits)).map((b) => b.toString(16).padStart(2, "0")).join("");
+  return timingSafeEqualStr(actualHex, expectedHex);
+}
+
+async function verifyConfiguredSecret(input, { plain, sha256HexVal, pbkdf2Val }) {
+  const configured = Boolean((pbkdf2Val && pbkdf2Val.trim()) || (sha256HexVal && sha256HexVal.trim()) || (plain && plain.trim()));
+  if (!configured) return { configured: false, valid: false };
+  const clean = (input || "").trim();
+  if (!clean) return { configured: true, valid: false };
+  if (pbkdf2Val && pbkdf2Val.trim()) {
+    return { configured: true, valid: await verifyPbkdf2Hash(clean, pbkdf2Val.trim()) };
+  }
+  if (sha256HexVal && sha256HexVal.trim()) {
+    const inputDigest = await sha256HexGlobal(clean);
+    return { configured: true, valid: await timingSafeEqualStr(inputDigest, sha256HexVal.trim().toLowerCase()) };
+  }
+  return { configured: true, valid: await timingSafeEqualStr(clean, plain.trim()) };
+}
+
+async function hmacSignString(message, secret) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    TEXT_ENCODER.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, TEXT_ENCODER.encode(message));
+  return toBase64Url(new Uint8Array(sig));
+}
+
+async function issueSignedToken(payloadObj, secret) {
+  const bodyB64 = toBase64Url(TEXT_ENCODER.encode(JSON.stringify(payloadObj)));
+  const sigB64 = await hmacSignString(`sh1.${bodyB64}`, secret);
+  return `sh1.${bodyB64}.${sigB64}`;
+}
+
+async function verifySignedToken(token, secret, expectedType) {
+  if (!token || !secret || typeof token !== "string") return null;
+  const parts = token.trim().split(".");
+  if (parts.length !== 3 || parts[0] !== "sh1") return null;
+  const expectedSig = await hmacSignString(`sh1.${parts[1]}`, secret);
+  if (!(await timingSafeEqualStr(parts[2], expectedSig))) return null;
+  const payload = safeJsonParse(fromBase64UrlToString(parts[1]), null);
+  if (!payload || payload.typ !== expectedType) return null;
+  if (typeof payload.exp !== "number" || Date.now() >= payload.exp) return null;
+  return payload;
+}
+
+function getBearerToken(request) {
+  const auth = request.headers.get("Authorization") || "";
+  if (auth.toLowerCase().startsWith("bearer ")) return auth.slice(7).trim();
+  return "";
+}
+
+function escapeSqlLike(str) {
+  return str.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
+}
 
 /**
  * Shards an array of media items by category with an 80% (20 MB) ceiling per shard.
@@ -107,7 +267,7 @@ async function rebuildAndSaveKVShards(env, now = Date.now()) {
   const { results } = await env.DB.prepare(
     "SELECT data_json FROM shows ORDER BY updated_at DESC"
   ).all();
-  const allItems = (results || []).map((r) => JSON.parse(r.data_json));
+  const allItems = (results || []).map((r) => safeJsonParse(r.data_json, null)).filter(Boolean);
 
   if (!env.CATALOG_KV) {
     return { ok: true, total: allItems.length, shards: [] };
@@ -162,16 +322,153 @@ export default {
     const url = new URL(request.url);
     const { pathname } = url;
 
-    // CORS headers for all responses
+    const isPublicReadOrStream =
+      (request.method === "GET" || request.method === "HEAD") &&
+      (pathname === "/api/catalog" ||
+        pathname === "/api/catalog/version" ||
+        pathname === "/api/broadcasts/latest" ||
+        pathname === "/api/search/trending" ||
+        pathname.startsWith("/dl/") ||
+        pathname.startsWith("/stream/") ||
+        pathname.startsWith("/api/batch/") ||
+        pathname.startsWith("/api/file/") ||
+        pathname.startsWith("/api/movies"));
+
+    const allowedWebOrigin = env.ALLOWED_WEB_ORIGIN || "";
     const corsHeaders = {
-      "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, HEAD, POST, PUT, DELETE, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Range, Authorization, User-Agent",
+      "Access-Control-Allow-Headers": "Content-Type, Range, Authorization, User-Agent, X-Device-Id, X-Sync-Token, X-Voucher-Code",
       "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges, ETag",
+      ...(isPublicReadOrStream
+        ? { "Access-Control-Allow-Origin": "*" }
+        : allowedWebOrigin
+          ? { "Access-Control-Allow-Origin": allowedWebOrigin, Vary: "Origin" }
+          : {}),
     };
+
+    const jsonRes = (obj, status = 200, extraHeaders = {}) =>
+      new Response(JSON.stringify(obj), {
+        status,
+        headers: {
+          ...corsHeaders,
+          "Content-Type": "application/json",
+          "X-Content-Type-Options": "nosniff",
+          ...extraHeaders,
+        },
+      });
+
+    const isValidDeviceId = (id) => typeof id === "string" && /^[a-zA-Z0-9_-]{16,128}$/.test(id);
+
+    async function isDeviceRevoked(deviceId) {
+      if (!env.CATALOG_KV || !deviceId || deviceId === "*") return false;
+      try {
+        return Boolean(await env.CATALOG_KV.get("revoked_pc:" + deviceId));
+      } catch (_) {
+        return false;
+      }
+    }
+
+    async function requireAdminAuth() {
+      if (!env.AUTH_SIGNING_SECRET) {
+        return { ok: false, response: jsonRes({ error: "Server authentication not configured" }, 503) };
+      }
+      const bearer = getBearerToken(request);
+      const claims = await verifySignedToken(bearer, env.AUTH_SIGNING_SECRET, "admin");
+      if (!claims) {
+        return { ok: false, response: jsonRes({ error: "Unauthorized: Valid admin token required" }, 401) };
+      }
+      const reqDevId = (request.headers.get("X-Device-Id") || "").trim();
+      const targetDev = (typeof claims.did === "string" && claims.did !== "*") ? claims.did : reqDevId;
+      if (targetDev && await isDeviceRevoked(targetDev)) {
+        return { ok: false, response: jsonRes({ error: "SESSION_REVOKED" }, 403) };
+      }
+      return { ok: true, claims };
+    }
 
     if (request.method === "OPTIONS") {
       return new Response(null, { headers: corsHeaders });
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // 0. SERVER-SIDE AUTHENTICATION & SIGNED TOKEN ISSUANCE
+    // ─────────────────────────────────────────────────────────────
+    if ((pathname === "/api/auth/owner" || pathname === "/api/auth/unlock") && request.method === "POST") {
+      const ip = getClientIp(request);
+      if (isRateLimited("auth", ip, 10, 60_000)) {
+        return jsonRes({ ok: false, error: "RATE_LIMITED" }, 429);
+      }
+      if (!env.AUTH_SIGNING_SECRET) {
+        return jsonRes({ ok: false, error: "SERVER_AUTH_NOT_CONFIGURED" }, 503);
+      }
+      try {
+        const body = await request.json();
+        const input = (body.password || body.code || "").trim();
+        const rawDeviceId = (body.deviceId || "").trim();
+        const deviceId = rawDeviceId || "*";
+        if (!input) return jsonRes({ ok: false, error: "INVALID_CODE" }, 401);
+
+        const ownerCheck = await verifyConfiguredSecret(input, {
+          plain: env.OWNER_PASSWORD,
+          sha256HexVal: env.OWNER_PASSWORD_SHA256,
+          pbkdf2Val: env.OWNER_PASSWORD_HASH,
+        });
+
+        if (ownerCheck.valid) {
+          const now = Date.now();
+          const adminExp = now + ADMIN_TOKEN_TTL_MS;
+          const syncExp = now + SYNC_TOKEN_TTL_MS;
+          const syncId = "owner_" + (await sha256HexGlobal(`${env.AUTH_SIGNING_SECRET}:owner_sync`)).slice(0, 20);
+          const adminToken = await issueSignedToken({ typ: "admin", role: "OWNER", did: deviceId, iat: now, exp: adminExp }, env.AUTH_SIGNING_SECRET);
+          const syncToken = await issueSignedToken({ typ: "sync", sid: syncId, did: deviceId, iat: now, exp: syncExp }, env.AUTH_SIGNING_SECRET);
+          if (env.CATALOG_KV && rawDeviceId) {
+            await env.CATALOG_KV.delete("revoked_pc:" + rawDeviceId);
+          }
+          return jsonRes({
+            ok: true,
+            role: "OWNER",
+            unlockType: "PERMANENT",
+            isAdmin: true,
+            adminToken,
+            expiresAt: adminExp,
+            syncId,
+            syncToken,
+          }, 200, { "Cache-Control": "no-store" });
+        }
+
+        if (pathname === "/api/auth/unlock") {
+          const vipCheck = await verifyConfiguredSecret(input, {
+            plain: env.VIP_ACCESS_CODE,
+            sha256HexVal: env.VIP_ACCESS_CODE_SHA256,
+            pbkdf2Val: env.VIP_ACCESS_CODE_HASH,
+          });
+          if (vipCheck.valid) {
+            const now = Date.now();
+            const syncExp = now + SYNC_TOKEN_TTL_MS;
+            const syncId = "vip_perm_" + (await sha256HexGlobal(`${env.AUTH_SIGNING_SECRET}:vip_sync`)).slice(0, 20);
+            const syncToken = await issueSignedToken({ typ: "sync", sid: syncId, did: deviceId, iat: now, exp: syncExp }, env.AUTH_SIGNING_SECRET);
+            if (env.CATALOG_KV && rawDeviceId) {
+              await env.CATALOG_KV.delete("revoked_pc:" + rawDeviceId);
+            }
+            return jsonRes({
+              ok: true,
+              role: "VIP_PERMANENT",
+              unlockType: "PERMANENT",
+              isAdmin: false,
+              syncId,
+              syncToken,
+            }, 200, { "Cache-Control": "no-store" });
+          }
+          if (!ownerCheck.configured && !vipCheck.configured) {
+            return jsonRes({ ok: false, error: "SERVER_AUTH_NOT_CONFIGURED" }, 503);
+          }
+        } else if (!ownerCheck.configured) {
+          return jsonRes({ ok: false, error: "SERVER_AUTH_NOT_CONFIGURED" }, 503);
+        }
+
+        return jsonRes({ ok: false, error: "INVALID_CODE" }, 401);
+      } catch (err) {
+        return jsonRes({ ok: false, error: sanitizeError(err) }, 400);
+      }
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -184,20 +481,39 @@ export default {
       pathname.startsWith("/api/file/") ||
       pathname.startsWith("/api/movies")
     ) {
-      const upstreamUrl = new URL(request.url);
-      upstreamUrl.host = env.UPSTREAM_HOST || UPSTREAM_STREAMING_HOST;
-      upstreamUrl.protocol = "https:";
+      const targetHost = env.UPSTREAM_HOST || UPSTREAM_STREAMING_HOST;
+      let currentUrl = new URL(request.url);
+      currentUrl.host = targetHost;
+      currentUrl.protocol = "https:";
 
-      const forwardHeaders = new Headers(request.headers);
-      forwardHeaders.set("Host", upstreamUrl.host);
+      const forwardHeaders = new Headers();
+      for (const h of ["range", "if-range", "accept", "accept-encoding"]) {
+        const val = request.headers.get(h);
+        if (val) forwardHeaders.set(h, val);
+      }
+      forwardHeaders.set("Host", targetHost);
       forwardHeaders.set("User-Agent", "StreamHub/4.8 (Android; Cloudflare-Worker-Proxy)");
 
       try {
-        const upstreamResponse = await fetch(upstreamUrl.toString(), {
-          method: request.method,
-          headers: forwardHeaders,
-          redirect: "follow",
-        });
+        let upstreamResponse = null;
+        for (let hop = 0; hop < 4; hop++) {
+          upstreamResponse = await fetch(currentUrl.toString(), {
+            method: request.method,
+            headers: forwardHeaders,
+            redirect: "manual",
+          });
+          if (upstreamResponse.status >= 300 && upstreamResponse.status < 400) {
+            const loc = upstreamResponse.headers.get("Location");
+            if (!loc) break;
+            const nextUrl = new URL(loc, currentUrl);
+            if (nextUrl.protocol !== "https:" || nextUrl.host.toLowerCase() !== targetHost.toLowerCase()) {
+              return jsonRes({ error: "Blocked unsafe upstream redirect" }, 502);
+            }
+            currentUrl = nextUrl;
+            continue;
+          }
+          break;
+        }
 
         const responseHeaders = new Headers(upstreamResponse.headers);
         for (const [key, value] of Object.entries(corsHeaders)) {
@@ -211,10 +527,7 @@ export default {
           headers: responseHeaders,
         });
       } catch (err) {
-        return new Response(JSON.stringify({ error: "Streaming proxy error", message: err.message }), {
-          status: 502,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonRes({ error: "Streaming proxy error", message: sanitizeError(err) }, 502);
       }
     }
 
@@ -223,29 +536,28 @@ export default {
     // Splits all D1 shows into category shards with 80% ceiling.
     // ─────────────────────────────────────────────────────────────
     if (pathname === "/api/rebuild-shards" && (request.method === "GET" || request.method === "POST")) {
-      const key = url.searchParams.get("key") || request.headers.get("X-Migration-Key");
-      if (key !== "streamhub_migrate_2026") {
-        return new Response(JSON.stringify({ error: "Unauthorized: Invalid key" }), {
-          status: 401,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+      let authorized = false;
+      const bearer = getBearerToken(request);
+      if (bearer && env.AUTH_SIGNING_SECRET) {
+        const claims = await verifySignedToken(bearer, env.AUTH_SIGNING_SECRET, "admin");
+        if (claims) authorized = true;
+      }
+      if (!authorized && bearer && env.MIGRATION_SECRET) {
+        authorized = await timingSafeEqualStr(bearer, env.MIGRATION_SECRET);
+      }
+      if (!authorized) {
+        return jsonRes({ error: "Unauthorized: Bearer admin or migration secret required" }, 401);
       }
 
       try {
         const result = await rebuildAndSaveKVShards(env);
-        return new Response(JSON.stringify({
+        return jsonRes({
           ok: true,
           message: "Successfully partitioned catalog into 80%-capped category shards!",
           manifest: result.manifest,
-        }, null, 2), {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       } catch (err) {
-        return new Response(JSON.stringify({ ok: false, error: err.message }), {
-          status: 500,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonRes({ ok: false, error: sanitizeError(err) }, 500);
       }
     }
 
@@ -346,10 +658,7 @@ export default {
             });
           }
         } catch (err) {
-          return new Response(JSON.stringify({ error: err.message }), {
-            status: 500,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+          return jsonRes({ error: sanitizeError(err) }, 500);
         }
       }
 
@@ -401,13 +710,12 @@ export default {
 
     // PUT /api/catalog/item (Creator Studio: Save/Update show)
     if (pathname === "/api/catalog/item" && request.method === "PUT") {
+      const auth = await requireAdminAuth();
+      if (!auth.ok) return auth.response;
       try {
         const item = await request.json();
-        if (!item || !item.id) {
-          return new Response(JSON.stringify({ error: "Missing item id" }), {
-            status: 400,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+        if (!item || !item.id || typeof item.id !== "string" || item.id.length > 160 || item.id.includes("..")) {
+          return jsonRes({ error: "Invalid or missing item id" }, 400);
         }
 
         const now = Date.now();
@@ -443,16 +751,18 @@ export default {
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
       } catch (err) {
-        return new Response(JSON.stringify({ error: err.message }), {
-          status: 500,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonRes({ error: sanitizeError(err) }, 500);
       }
     }
 
     // DELETE /api/catalog/item/:id (Creator Studio: Delete show)
     if (pathname.startsWith("/api/catalog/item/") && request.method === "DELETE") {
-      const id = pathname.substring("/api/catalog/item/".length);
+      const auth = await requireAdminAuth();
+      if (!auth.ok) return auth.response;
+      const id = decodeURIComponent(pathname.substring("/api/catalog/item/".length));
+      if (!id || id.length > 160 || id.includes("..")) {
+        return jsonRes({ error: "Invalid item id" }, 400);
+      }
       try {
         const now = Date.now();
 
@@ -464,28 +774,26 @@ export default {
         // 2. Rebuild KV category shards
         const result = await rebuildAndSaveKVShards(env, now);
 
-        return new Response(JSON.stringify({ ok: true, count: result.total || 0 }), {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonRes({ ok: true, count: result.total || 0 });
       } catch (err) {
-        return new Response(JSON.stringify({ error: err.message }), {
-          status: 500,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonRes({ error: sanitizeError(err) }, 500);
       }
     }
 
     // POST /api/catalog/import (Batch import shows)
     if (pathname === "/api/catalog/import" && request.method === "POST") {
+      const auth = await requireAdminAuth();
+      if (!auth.ok) return auth.response;
       try {
         const body = await request.json();
         const incomingItems = Array.isArray(body) ? body : (body.items || []);
-        if (!incomingItems.length) {
-          return new Response(JSON.stringify({ error: "Empty items list" }), {
-            status: 400,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+        if (!incomingItems.length || incomingItems.length > 1000) {
+          return jsonRes({ error: "Invalid items count (expected 1..1000)" }, 400);
+        }
+        for (const item of incomingItems) {
+          if (!item || typeof item.id !== "string" || !item.id.trim()) {
+            return jsonRes({ error: "Every imported item must have a non-empty string id" }, 400);
+          }
         }
 
         const now = Date.now();
@@ -522,37 +830,21 @@ export default {
         // 2. Rebuild KV category shards
         const result = await rebuildAndSaveKVShards(env, now);
 
-        return new Response(
-          JSON.stringify({ ok: true, imported: incomingItems.length, total: result.total || 0 }),
-          {
-            status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          }
-        );
+        return jsonRes({ ok: true, imported: incomingItems.length, total: result.total || 0 });
       } catch (err) {
-        return new Response(JSON.stringify({ error: err.message }), {
-          status: 500,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonRes({ error: sanitizeError(err) }, 500);
       }
     }
 
     // POST /api/catalog/refresh (Force rebuild KV shards directly from D1)
     if (pathname === "/api/catalog/refresh" && request.method === "POST") {
+      const auth = await requireAdminAuth();
+      if (!auth.ok) return auth.response;
       try {
         const result = await rebuildAndSaveKVShards(env);
-        return new Response(
-          JSON.stringify({ ok: true, message: "KV category shards rebuilt from D1", result }),
-          {
-            status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          }
-        );
+        return jsonRes({ ok: true, message: "KV category shards rebuilt from D1", result });
       } catch (err) {
-        return new Response(JSON.stringify({ error: err.message }), {
-          status: 500,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonRes({ error: sanitizeError(err) }, 500);
       }
     }
 
@@ -596,9 +888,16 @@ export default {
 
     // POST /api/broadcasts (Publish announcement)
     if (pathname === "/api/broadcasts" && request.method === "POST") {
+      const auth = await requireAdminAuth();
+      if (!auth.ok) return auth.response;
       try {
         const body = await request.json();
         const { title, message, expiryHours, category, actionType, actionTarget, actionLabel } = body;
+        const cleanType = (actionType || "NONE").trim().toUpperCase();
+        const cleanTarget = (actionTarget || "").trim();
+        if (cleanType === "LINK" && cleanTarget && !cleanTarget.toLowerCase().startsWith("https://")) {
+          return jsonRes({ error: "Broadcast LINK target must use https://" }, 400);
+        }
         const now = Date.now();
         const hours = Math.max(1, Math.min(168, expiryHours || 24));
         const expiresAt = now + hours * 3600_000;
@@ -611,8 +910,8 @@ export default {
           expiresAt: expiresAt,
           sender: "Owner Admin",
           category: category || "INFO",
-          actionType: actionType || "NONE",
-          actionTarget: actionTarget || "",
+          actionType: cleanType,
+          actionTarget: cleanTarget,
           actionLabel: actionLabel || "",
         };
 
@@ -643,20 +942,16 @@ export default {
           });
         }
 
-        return new Response(JSON.stringify({ ok: true, broadcast: bcast }), {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonRes({ ok: true, broadcast: bcast });
       } catch (err) {
-        return new Response(JSON.stringify({ error: err.message }), {
-          status: 500,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonRes({ error: sanitizeError(err) }, 500);
       }
     }
 
     // DELETE /api/broadcasts
     if (pathname === "/api/broadcasts" && request.method === "DELETE") {
+      const auth = await requireAdminAuth();
+      if (!auth.ok) return auth.response;
       if (env.DB) {
         try {
           await env.DB.prepare("UPDATE broadcasts SET is_active = 0").run();
@@ -665,10 +960,7 @@ export default {
       if (env.CATALOG_KV) {
         await env.CATALOG_KV.delete("broadcast:latest");
       }
-      return new Response(JSON.stringify({ ok: true }), {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return jsonRes({ ok: true });
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -712,32 +1004,31 @@ export default {
       return [];
     }
 
+    if (pathname.startsWith("/api/vouchers") && env.DB) {
+      await ensureVoucherDualSlotSchema(env.DB);
+    }
+
     // GET /api/vouchers (Admin: List all vouchers)
     if (pathname === "/api/vouchers" && request.method === "GET") {
+      const auth = await requireAdminAuth();
+      if (!auth.ok) return auth.response;
       try {
         const vouchers = await getOrBuildVouchersIndex(env);
-        return new Response(JSON.stringify({ ok: true, vouchers }), {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonRes({ ok: true, vouchers });
       } catch (err) {
-        return new Response(JSON.stringify({ error: err.message }), {
-          status: 500,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonRes({ error: sanitizeError(err) }, 500);
       }
     }
 
     // POST /api/vouchers (Admin: Create voucher)
     if (pathname === "/api/vouchers" && request.method === "POST") {
+      const auth = await requireAdminAuth();
+      if (!auth.ok) return auth.response;
       try {
         const body = await request.json();
         const code = (body.code || "").trim().toUpperCase();
         if (!code) {
-          return new Response(JSON.stringify({ error: "Missing voucher code" }), {
-            status: 400,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+          return jsonRes({ error: "Missing voucher code" }, 400);
         }
         const now = Date.now();
         const voucher = {
@@ -750,16 +1041,19 @@ export default {
           durationDays: body.durationDays || 30,
           boundDeviceId: "",
           deviceModel: "",
+          boundPcDeviceId: "",
+          pcDeviceModel: "",
         };
 
         // 1. Write to D1
         if (env.DB) {
           await env.DB.prepare(`
             INSERT OR REPLACE INTO vouchers
-            (code, bound_device_id, label, status, duration_days, created_at, activated_at, expires_at, device_model, data_json)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (code, bound_device_id, bound_pc_device_id, label, status, duration_days, created_at, activated_at, expires_at, device_model, pc_device_model, data_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `).bind(
             code,
+            "",
             "",
             voucher.label,
             "AVAILABLE",
@@ -767,6 +1061,7 @@ export default {
             now,
             0,
             0,
+            "",
             "",
             JSON.stringify(voucher)
           ).run();
@@ -782,20 +1077,16 @@ export default {
           } catch (_) {}
         }
 
-        return new Response(JSON.stringify({ ok: true, voucher }), {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonRes({ ok: true, voucher });
       } catch (err) {
-        return new Response(JSON.stringify({ error: err.message }), {
-          status: 500,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonRes({ error: sanitizeError(err) }, 500);
       }
     }
 
     // POST /api/vouchers/batch (Admin: Batch import vouchers)
     if (pathname === "/api/vouchers/batch" && request.method === "POST") {
+      const auth = await requireAdminAuth();
+      if (!auth.ok) return auth.response;
       try {
         const body = await request.json();
         const vouchers = Array.isArray(body) ? body : (body.vouchers || []);
@@ -815,17 +1106,20 @@ export default {
             durationDays: Number(v.durationDays) || 30,
             boundDeviceId: (v.boundDeviceId || "").trim(),
             deviceModel: (v.deviceModel || "").trim(),
+            boundPcDeviceId: (v.boundPcDeviceId || "").trim(),
+            pcDeviceModel: (v.pcDeviceModel || "").trim(),
           };
 
           if (env.DB) {
             d1Statements.push(
               env.DB.prepare(`
                 INSERT OR REPLACE INTO vouchers
-                (code, bound_device_id, label, status, duration_days, created_at, activated_at, expires_at, device_model, data_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (code, bound_device_id, bound_pc_device_id, label, status, duration_days, created_at, activated_at, expires_at, device_model, pc_device_model, data_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
               `).bind(
                 cleanVoucher.code,
                 cleanVoucher.boundDeviceId,
+                cleanVoucher.boundPcDeviceId,
                 cleanVoucher.label,
                 cleanVoucher.status,
                 cleanVoucher.durationDays,
@@ -833,6 +1127,7 @@ export default {
                 cleanVoucher.activatedAt,
                 cleanVoucher.expiresAt,
                 cleanVoucher.deviceModel,
+                cleanVoucher.pcDeviceModel,
                 JSON.stringify(cleanVoucher)
               )
             );
@@ -842,6 +1137,9 @@ export default {
             await env.CATALOG_KV.put("voucher:code:" + code, JSON.stringify(cleanVoucher));
             if (cleanVoucher.boundDeviceId) {
               await env.CATALOG_KV.put("voucher:device:" + cleanVoucher.boundDeviceId, JSON.stringify(cleanVoucher));
+            }
+            if (cleanVoucher.boundPcDeviceId) {
+              await env.CATALOG_KV.put("voucher:device:" + cleanVoucher.boundPcDeviceId, JSON.stringify(cleanVoucher));
             }
           }
           count++;
@@ -860,55 +1158,50 @@ export default {
           } catch (_) {}
         }
 
-        return new Response(JSON.stringify({ ok: true, imported: count }), {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonRes({ ok: true, imported: count });
       } catch (err) {
-        return new Response(JSON.stringify({ error: err.message }), {
-          status: 500,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonRes({ error: sanitizeError(err) }, 500);
       }
     }
 
-    // POST /api/vouchers/redeem (Device: Redeem code & bind hardware)
+    // POST /api/vouchers/redeem (Device: Redeem code & bind hardware — supports Dual-Slot Phone + PC)
     if (pathname === "/api/vouchers/redeem" && request.method === "POST") {
+      if (isRateLimited("voucher_redeem", getClientIp(request), 12, 60_000)) {
+        return jsonRes({ result: "ERROR", error: "Too many attempts. Please wait a minute." }, 429);
+      }
       try {
         const body = await request.json();
         const code = (body.code || "").trim().toUpperCase();
         const deviceId = (body.deviceId || "").trim();
         const deviceModel = (body.deviceModel || "").trim();
+        const platform = (body.platform || "ANDROID").trim().toUpperCase();
+        const isWindows = platform === "WINDOWS" || platform === "PC";
 
-        if (!code || !deviceId) {
-          return new Response(JSON.stringify({ result: "INVALID_CODE" }), {
-            status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+        if (!code || !isValidDeviceId(deviceId)) {
+          return jsonRes({ result: "INVALID_CODE" });
         }
 
         let voucher = null;
-        if (env.CATALOG_KV) {
-          const raw = await env.CATALOG_KV.get("voucher:code:" + code);
-          if (raw) {
-            try { voucher = JSON.parse(raw); } catch (_) {}
-          }
-        }
-        if (!voucher && env.DB) {
+        if (env.DB) {
           try {
             const row = await env.DB.prepare("SELECT data_json FROM vouchers WHERE code = ?").bind(code).first();
-            if (row && row.data_json) voucher = JSON.parse(row.data_json);
+            if (row && row.data_json) voucher = safeJsonParse(row.data_json, null);
           } catch (_) {}
+        }
+        if (!voucher && env.CATALOG_KV) {
+          const raw = await env.CATALOG_KV.get("voucher:code:" + code);
+          voucher = safeJsonParse(raw, null);
         }
 
         if (!voucher) {
-          return new Response(JSON.stringify({ result: "INVALID_CODE" }), {
-            status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+          return jsonRes({ result: "INVALID_CODE" });
         }
 
         const now = Date.now();
+        const issueVoucherSyncToken = async () =>
+          env.AUTH_SIGNING_SECRET
+            ? await issueSignedToken({ typ: "sync", sid: code, did: deviceId, iat: now, exp: now + SYNC_TOKEN_TTL_MS }, env.AUTH_SIGNING_SECRET)
+            : "";
 
         if (voucher.status === "AVAILABLE") {
           const durationMs = (voucher.durationDays || 30) * 24 * 60 * 60 * 1000;
@@ -917,41 +1210,54 @@ export default {
             status: "ACTIVE",
             activatedAt: now,
             expiresAt: now + durationMs,
-            boundDeviceId: deviceId,
-            deviceModel: deviceModel,
+            boundDeviceId: isWindows ? (voucher.boundDeviceId || "") : deviceId,
+            deviceModel: isWindows ? (voucher.deviceModel || "") : deviceModel,
+            boundPcDeviceId: isWindows ? deviceId : (voucher.boundPcDeviceId || ""),
+            pcDeviceModel: isWindows ? deviceModel : (voucher.pcDeviceModel || ""),
           };
 
-          // 1. Update D1
           if (env.DB) {
-            await env.DB.prepare(`
+            const dbRes = await env.DB.prepare(`
               UPDATE vouchers 
-              SET bound_device_id = ?, status = 'ACTIVE', activated_at = ?, expires_at = ?, device_model = ?, data_json = ?
-              WHERE code = ?
-            `).bind(deviceId, now, now + durationMs, deviceModel, JSON.stringify(updated), code).run();
+              SET bound_device_id = ?, bound_pc_device_id = ?, status = 'ACTIVE', activated_at = ?, expires_at = ?, device_model = ?, pc_device_model = ?, data_json = ?
+              WHERE code = ? AND status = 'AVAILABLE'
+            `).bind(
+              updated.boundDeviceId,
+              updated.boundPcDeviceId,
+              now,
+              now + durationMs,
+              updated.deviceModel,
+              updated.pcDeviceModel,
+              JSON.stringify(updated),
+              code
+            ).run();
+            if ((dbRes?.meta?.changes ?? 0) === 0) {
+              return jsonRes({ result: "BOUND_TO_ANOTHER_DEVICE" });
+            }
           }
 
-          // 2. Update KV
           if (env.CATALOG_KV) {
+            await env.CATALOG_KV.delete("revoked_pc:" + deviceId);
             await env.CATALOG_KV.put("voucher:code:" + code, JSON.stringify(updated));
             await env.CATALOG_KV.put("voucher:device:" + deviceId, JSON.stringify(updated));
-            try {
-              const currentList = await getOrBuildVouchersIndex(env);
-              const updatedList = currentList.map((v) => (v.code === code ? updated : v));
-              await env.CATALOG_KV.put("vouchers:all", JSON.stringify(updatedList));
-            } catch (_) {}
+            if (!env.DB) {
+              try {
+                const currentList = await getOrBuildVouchersIndex(env);
+                const updatedList = currentList.map((v) => (v.code === code ? updated : v));
+                await env.CATALOG_KV.put("vouchers:all", JSON.stringify(updatedList));
+              } catch (_) {}
+            }
           }
 
-          return new Response(
-            JSON.stringify({
-              result: "SUCCESS",
-              daysRemaining: voucher.durationDays || 30,
-              isReactivation: false,
-            }),
-            {
-              status: 200,
-              headers: { ...corsHeaders, "Content-Type": "application/json" },
-            }
-          );
+          const syncToken = await issueVoucherSyncToken();
+          return jsonRes({
+            result: "SUCCESS",
+            daysRemaining: voucher.durationDays || 30,
+            expiresAt: updated.expiresAt,
+            isReactivation: false,
+            syncId: code,
+            syncToken,
+          }, 200, { "Cache-Control": "no-store" });
         } else if (voucher.status === "ACTIVE") {
           if (now >= voucher.expiresAt) {
             if (env.DB) {
@@ -960,89 +1266,116 @@ export default {
             if (env.CATALOG_KV) {
               await env.CATALOG_KV.delete("voucher:code:" + code);
               await env.CATALOG_KV.delete("voucher:device:" + deviceId);
+              if (voucher.boundDeviceId) await env.CATALOG_KV.delete("voucher:device:" + voucher.boundDeviceId);
+              if (voucher.boundPcDeviceId) await env.CATALOG_KV.delete("voucher:device:" + voucher.boundPcDeviceId);
               try {
                 const currentList = await getOrBuildVouchersIndex(env);
                 const updatedList = currentList.filter((v) => v.code !== code);
                 await env.CATALOG_KV.put("vouchers:all", JSON.stringify(updatedList));
               } catch (_) {}
             }
-            return new Response(JSON.stringify({ result: "EXPIRED" }), {
-              status: 200,
-              headers: { ...corsHeaders, "Content-Type": "application/json" },
-            });
+            return jsonRes({ result: "EXPIRED" });
           }
-          if (voucher.boundDeviceId === deviceId) {
-            const daysRemaining = Math.max(
-              1,
-              Math.ceil((voucher.expiresAt - now) / (24 * 60 * 60 * 1000))
-            );
-            if (env.CATALOG_KV) {
-              await env.CATALOG_KV.put("voucher:device:" + deviceId, JSON.stringify(voucher));
-            }
-            return new Response(
-              JSON.stringify({
-                result: "SUCCESS",
-                daysRemaining: daysRemaining,
-                isReactivation: true,
-              }),
-              {
-                status: 200,
-                headers: { ...corsHeaders, "Content-Type": "application/json" },
+
+          const currentSlotId = isWindows ? (voucher.boundPcDeviceId || "") : (voucher.boundDeviceId || "");
+          if (currentSlotId === deviceId || !currentSlotId) {
+            const isNewSlotLink = !currentSlotId;
+            const updated = {
+              ...voucher,
+              boundDeviceId: isWindows ? (voucher.boundDeviceId || "") : deviceId,
+              deviceModel: isWindows ? (voucher.deviceModel || "") : (deviceModel || voucher.deviceModel || ""),
+              boundPcDeviceId: isWindows ? deviceId : (voucher.boundPcDeviceId || ""),
+              pcDeviceModel: isWindows ? (deviceModel || voucher.pcDeviceModel || "") : (voucher.pcDeviceModel || ""),
+            };
+
+            if (isNewSlotLink) {
+              if (env.DB) {
+                const dbRes = await env.DB.prepare(`
+                  UPDATE vouchers SET bound_device_id = ?, bound_pc_device_id = ?, device_model = ?, pc_device_model = ?, data_json = ?
+                  WHERE code = ? AND status = 'ACTIVE'
+                `).bind(
+                  updated.boundDeviceId,
+                  updated.boundPcDeviceId,
+                  updated.deviceModel,
+                  updated.pcDeviceModel,
+                  JSON.stringify(updated),
+                  code
+                ).run();
+                if ((dbRes?.meta?.changes ?? 0) === 0) {
+                  return jsonRes({ result: "BOUND_TO_ANOTHER_DEVICE" });
+                }
               }
-            );
+              if (env.CATALOG_KV) {
+                await env.CATALOG_KV.delete("revoked_pc:" + deviceId);
+                await env.CATALOG_KV.put("voucher:code:" + code, JSON.stringify(updated));
+                if (updated.boundDeviceId) await env.CATALOG_KV.put("voucher:device:" + updated.boundDeviceId, JSON.stringify(updated));
+                if (updated.boundPcDeviceId) await env.CATALOG_KV.put("voucher:device:" + updated.boundPcDeviceId, JSON.stringify(updated));
+                if (!env.DB) {
+                  try {
+                    const currentList = await getOrBuildVouchersIndex(env);
+                    const updatedList = currentList.map((v) => (v.code === code ? updated : v));
+                    await env.CATALOG_KV.put("vouchers:all", JSON.stringify(updatedList));
+                  } catch (_) {}
+                }
+              }
+            } else if (env.CATALOG_KV) {
+              await env.CATALOG_KV.delete("revoked_pc:" + deviceId);
+              await env.CATALOG_KV.put("voucher:device:" + deviceId, JSON.stringify(updated));
+            }
+
+            const daysRemaining = Math.max(1, Math.ceil((voucher.expiresAt - now) / (24 * 60 * 60 * 1000)));
+            const syncToken = await issueVoucherSyncToken();
+            return jsonRes({
+              result: "SUCCESS",
+              daysRemaining: daysRemaining,
+              expiresAt: voucher.expiresAt,
+              isReactivation: true,
+              syncId: code,
+              syncToken,
+            }, 200, { "Cache-Control": "no-store" });
           } else {
-            return new Response(JSON.stringify({ result: "BOUND_TO_ANOTHER_DEVICE" }), {
-              status: 200,
-              headers: { ...corsHeaders, "Content-Type": "application/json" },
-            });
+            return jsonRes({ result: "BOUND_TO_ANOTHER_DEVICE" });
           }
         } else {
-          return new Response(JSON.stringify({ result: "EXPIRED" }), {
-            status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+          return jsonRes({ result: "EXPIRED" });
         }
       } catch (err) {
-        return new Response(JSON.stringify({ result: "ERROR", error: err.message }), {
-          status: 500,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonRes({ result: "ERROR", error: sanitizeError(err) }, 500);
       }
     }
 
     // GET /api/vouchers/check/:deviceId (Device: Check active voucher status on startup)
     if (pathname.startsWith("/api/vouchers/check/") && request.method === "GET") {
+      if (isRateLimited("voucher_check", getClientIp(request), 30, 60_000)) {
+        return jsonRes({ status: "VERIFICATION_FAILED", reason: "Rate limited" }, 429);
+      }
       try {
-        const deviceId = pathname.substring("/api/vouchers/check/".length);
-        if (!deviceId) {
-          return new Response(JSON.stringify({ status: "REVOKED" }), {
-            status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+        const deviceId = decodeURIComponent(pathname.substring("/api/vouchers/check/".length)).trim();
+        if (!isValidDeviceId(deviceId)) {
+          return jsonRes({ status: "REVOKED" }, 200, { "Cache-Control": "no-store" });
+        }
+
+        if (await isDeviceRevoked(deviceId)) {
+          return jsonRes({ status: "REVOKED" }, 200, { "Cache-Control": "no-store" });
         }
 
         let voucher = null;
-        if (env.CATALOG_KV) {
-          const raw = await env.CATALOG_KV.get("voucher:device:" + deviceId);
-          if (raw) {
-            try { voucher = JSON.parse(raw); } catch (_) {}
-          }
-        }
-
-        if (!voucher && env.DB) {
+        if (env.DB) {
           try {
+            const likeArg = `%"boundPcDeviceId":"${escapeSqlLike(deviceId)}"%`;
             const row = await env.DB.prepare(
-              "SELECT data_json FROM vouchers WHERE bound_device_id = ? AND status = 'ACTIVE'"
-            ).bind(deviceId).first();
-            if (row && row.data_json) voucher = JSON.parse(row.data_json);
+              "SELECT data_json FROM vouchers WHERE (bound_device_id = ? OR bound_pc_device_id = ? OR data_json LIKE ? ESCAPE '\\') AND status = 'ACTIVE'"
+            ).bind(deviceId, deviceId, likeArg).first();
+            if (row && row.data_json) voucher = safeJsonParse(row.data_json, null);
           } catch (_) {}
+        }
+        if (!voucher && env.CATALOG_KV) {
+          const raw = await env.CATALOG_KV.get("voucher:device:" + deviceId);
+          voucher = safeJsonParse(raw, null);
         }
 
         if (!voucher) {
-          return new Response(JSON.stringify({ status: "REVOKED" }), {
-            status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+          return jsonRes({ status: "REVOKED" });
         }
 
         const now = Date.now();
@@ -1052,45 +1385,65 @@ export default {
           }
           if (env.CATALOG_KV) {
             await env.CATALOG_KV.delete("voucher:device:" + deviceId);
+            if (voucher.boundDeviceId) await env.CATALOG_KV.delete("voucher:device:" + voucher.boundDeviceId);
+            if (voucher.boundPcDeviceId) await env.CATALOG_KV.delete("voucher:device:" + voucher.boundPcDeviceId);
             await env.CATALOG_KV.delete("voucher:code:" + voucher.code);
           }
-          return new Response(JSON.stringify({ status: "REVOKED" }), {
-            status: 200,
-            headers: { ...corsHeaders, "Content-Type": "application/json" },
-          });
+          return jsonRes({ status: "REVOKED" });
         }
 
-        return new Response(JSON.stringify({ status: "ACTIVE", voucher }), {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        const syncHeader = (request.headers.get("X-Sync-Token") || "").trim();
+        const codeHeader = (request.headers.get("X-Voucher-Code") || "").trim().toUpperCase();
+        let hasPossessionProof = Boolean(codeHeader && voucher.code && codeHeader === voucher.code.toUpperCase());
+        if (!hasPossessionProof && env.AUTH_SIGNING_SECRET && syncHeader) {
+          const syncClaims = await verifySignedToken(syncHeader, env.AUTH_SIGNING_SECRET, "sync");
+          if (syncClaims && syncClaims.sid === voucher.code && (syncClaims.did === deviceId || syncClaims.did === "*")) {
+            hasPossessionProof = true;
+          }
+        }
+
+        const syncToken = (hasPossessionProof && env.AUTH_SIGNING_SECRET)
+          ? await issueSignedToken({ typ: "sync", sid: voucher.code, did: deviceId, iat: now, exp: now + SYNC_TOKEN_TTL_MS }, env.AUTH_SIGNING_SECRET)
+          : "";
+        const rawCode = String(voucher.code || "");
+        const maskedCode = rawCode.length > 6 ? `${rawCode.slice(0, 4)}****${rawCode.slice(-2)}` : "SH-****";
+        const sanitizedVoucher = {
+          code: hasPossessionProof ? voucher.code : maskedCode,
+          label: hasPossessionProof ? (voucher.label || "") : "",
+          status: voucher.status,
+          durationDays: voucher.durationDays || 30,
+          createdAt: voucher.createdAt || 0,
+          activatedAt: voucher.activatedAt || 0,
+          expiresAt: voucher.expiresAt || 0,
+        };
+        return jsonRes({ status: "ACTIVE", voucher: sanitizedVoucher, syncToken }, 200, { "Cache-Control": "no-store" });
       } catch (err) {
-        return new Response(JSON.stringify({ status: "VERIFICATION_FAILED", reason: err.message }), {
-          status: 500,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonRes({ status: "VERIFICATION_FAILED", reason: sanitizeError(err) }, 500);
       }
     }
 
     // DELETE /api/vouchers/:code (Admin: Delete voucher)
     if (pathname.startsWith("/api/vouchers/") && request.method === "DELETE") {
+      const auth = await requireAdminAuth();
+      if (!auth.ok) return auth.response;
       try {
-        const code = pathname.substring("/api/vouchers/".length).trim().toUpperCase();
+        const code = decodeURIComponent(pathname.substring("/api/vouchers/".length)).trim().toUpperCase();
 
+        let d1Voucher = null;
         if (env.DB) {
+          try {
+            const row = await env.DB.prepare("SELECT data_json FROM vouchers WHERE code = ?").bind(code).first();
+            if (row && row.data_json) d1Voucher = safeJsonParse(row.data_json, null);
+          } catch (_) {}
           await env.DB.prepare("DELETE FROM vouchers WHERE code = ?").bind(code).run();
         }
 
         if (env.CATALOG_KV) {
-          const raw = await env.CATALOG_KV.get("voucher:code:" + code);
-          if (raw) {
-            try {
-              const voucher = JSON.parse(raw);
-              if (voucher.boundDeviceId) {
-                await env.CATALOG_KV.delete("voucher:device:" + voucher.boundDeviceId);
-              }
-            } catch (_) {}
-          }
+          const kvVoucher = safeJsonParse(await env.CATALOG_KV.get("voucher:code:" + code), null);
+          const boundPhone = (kvVoucher && kvVoucher.boundDeviceId) || (d1Voucher && d1Voucher.boundDeviceId);
+          const boundPc = (kvVoucher && kvVoucher.boundPcDeviceId) || (d1Voucher && d1Voucher.boundPcDeviceId);
+          if (boundPhone) await env.CATALOG_KV.delete("voucher:device:" + boundPhone);
+          if (boundPc) await env.CATALOG_KV.delete("voucher:device:" + boundPc);
           await env.CATALOG_KV.delete("voucher:code:" + code);
           try {
             const currentList = await getOrBuildVouchersIndex(env);
@@ -1099,15 +1452,629 @@ export default {
           } catch (_) {}
         }
 
-        return new Response(JSON.stringify({ ok: true }), {
+        return jsonRes({ ok: true });
+      } catch (err) {
+        return jsonRes({ error: sanitizeError(err) }, 500);
+      }
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // 6. STEAM-STYLE QR PAIRING & CLOUD SYNC (/api/pair & /api/sync)
+    // ─────────────────────────────────────────────────────────────
+
+    const sha256Hex = sha256HexGlobal;
+
+    function randomTokenHex(bytesLen = 16) {
+      const arr = new Uint8Array(bytesLen);
+      crypto.getRandomValues(arr);
+      return Array.from(arr).map((b) => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    function randomShortCode() {
+      const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+      const arr = new Uint8Array(6);
+      crypto.getRandomValues(arr);
+      return Array.from(arr).map((b) => alphabet[b % alphabet.length]).join("");
+    }
+
+    const MAX_SYNC_BYTES = 128 * 1024; // 128 KB hard cap per user sync bundle
+
+    // POST /api/pair/create (PC: Generates ephemeral 5-minute pairing QR + short code)
+    if (pathname === "/api/pair/create" && request.method === "POST") {
+      if (isRateLimited("pair_create", getClientIp(request), 10, 60_000)) {
+        return jsonRes({ error: "RATE_LIMITED" }, 429);
+      }
+      try {
+        if (!env.CATALOG_KV) {
+          return jsonRes({ error: "KV storage unavailable" }, 503);
+        }
+        const body = await request.json();
+        const pcDeviceId = (body.pcDeviceId || "").trim();
+        const pcDeviceModel = (body.pcDeviceModel || "Windows PC").trim();
+        if (!pcDeviceId) {
+          return jsonRes({ error: "Missing pcDeviceId" }, 400);
+        }
+
+        const token = randomTokenHex(16);
+        const pollSecret = randomTokenHex(16);
+        const shortCode = randomShortCode();
+
+        const session = {
+          token,
+          pollSecret,
+          shortCode,
+          pcDeviceId,
+          pcDeviceModel,
+          status: "PENDING",
+          createdAt: Date.now(),
+        };
+
+        await env.CATALOG_KV.put("pair:token:" + token, JSON.stringify(session), { expirationTtl: 300 });
+        await env.CATALOG_KV.put("pair:code:" + shortCode, token, { expirationTtl: 300 });
+
+        return jsonRes({
+          ok: true,
+          token,
+          pollSecret,
+          shortCode,
+          expiresInSec: 300,
+          qrPayload: `streamhub://pair?t=${token}`,
+        });
+      } catch (err) {
+        return jsonRes({ error: sanitizeError(err) }, 500);
+      }
+    }
+
+    // GET /api/pair/resolve?code=A7K9M2 (Phone: Resolves short 6-char code to token)
+    if (pathname === "/api/pair/resolve" && request.method === "GET") {
+      if (isRateLimited("pair_resolve", getClientIp(request), 12, 60_000)) {
+        return jsonRes({ ok: false, error: "RATE_LIMITED" }, 429);
+      }
+      try {
+        const code = (url.searchParams.get("code") || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+        if (!code || !env.CATALOG_KV) {
+          return jsonRes({ ok: false, error: "INVALID_CODE" }, 400);
+        }
+        const token = await env.CATALOG_KV.get("pair:code:" + code);
+        if (!token) {
+          return jsonRes({ ok: false, error: "PAIR_SESSION_EXPIRED" }, 404);
+        }
+        return jsonRes({ ok: true, token });
+      } catch (err) {
+        return jsonRes({ ok: false, error: sanitizeError(err) }, 500);
+      }
+    }
+
+    // POST /api/pair/approve (Phone: Scans QR or enters 6-char code to link & sync PC)
+    if (pathname === "/api/pair/approve" && request.method === "POST") {
+      if (isRateLimited("pair_approve", getClientIp(request), 12, 60_000)) {
+        return jsonRes({ ok: false, error: "RATE_LIMITED" }, 429);
+      }
+      try {
+        if (!env.CATALOG_KV) {
+          return jsonRes({ ok: false, error: "KV storage unavailable" }, 503);
+        }
+        const body = await request.json();
+        let token = (body.token || "").trim();
+        const shortCode = (body.shortCode || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+        const phoneDeviceId = (body.phoneDeviceId || "").trim();
+        const phoneModel = (body.phoneModel || "Android Phone").trim();
+        const unlockType = (body.unlockType || "").trim().toUpperCase();
+        const voucherCode = (body.voucherCode || "").trim().toUpperCase();
+        const syncPayload = body.syncPayload || null;
+
+        if (!token && shortCode) {
+          token = (await env.CATALOG_KV.get("pair:code:" + shortCode)) || "";
+        }
+        if (!token || !phoneDeviceId) {
+          return jsonRes({ ok: false, error: "INVALID_OR_EXPIRED_SESSION" }, 400);
+        }
+
+        const rawSession = await env.CATALOG_KV.get("pair:token:" + token);
+        if (!rawSession) {
+          return jsonRes({ ok: false, error: "PAIR_SESSION_EXPIRED" }, 404);
+        }
+
+        const session = safeJsonParse(rawSession, null);
+        if (!session || session.status !== "PENDING") {
+          return jsonRes({ ok: false, error: "PAIR_SESSION_ALREADY_USED" }, 409);
+        }
+
+        let grant = null;
+        let syncId = "";
+        let linkedRole = "";
+        const now = Date.now();
+
+        if (unlockType === "VOUCHER") {
+          if (!voucherCode) {
+            return jsonRes({ ok: false, error: "MISSING_VOUCHER_CODE" }, 403);
+          }
+          if (env.AUTH_SIGNING_SECRET) {
+            const syncHeader = (request.headers.get("X-Sync-Token") || "").trim();
+            const syncClaims = await verifySignedToken(syncHeader, env.AUTH_SIGNING_SECRET, "sync");
+            if (!syncClaims || syncClaims.sid !== voucherCode || (syncClaims.did !== phoneDeviceId && syncClaims.did !== "*")) {
+              return jsonRes({ ok: false, error: "UNAUTHORIZED_VOUCHER_PROOF" }, 403);
+            }
+          }
+          let voucher = null;
+          if (env.DB) {
+            const row = await env.DB.prepare("SELECT data_json FROM vouchers WHERE code = ?").bind(voucherCode).first();
+            if (row && row.data_json) voucher = safeJsonParse(row.data_json, null);
+          }
+          if (!voucher) {
+            voucher = safeJsonParse(await env.CATALOG_KV.get("voucher:code:" + voucherCode), null);
+          }
+
+          if (!voucher || voucher.status !== "ACTIVE" || now >= voucher.expiresAt) {
+            return jsonRes({ ok: false, error: "VOUCHER_INACTIVE_OR_EXPIRED" }, 403);
+          }
+          if (voucher.boundDeviceId !== phoneDeviceId) {
+            return jsonRes({ ok: false, error: "PHONE_NOT_BOUND_TO_VOUCHER" }, 403);
+          }
+          if (voucher.boundPcDeviceId && voucher.boundPcDeviceId !== session.pcDeviceId) {
+            return jsonRes({ ok: false, error: "BOUND_TO_ANOTHER_PC" }, 403);
+          }
+
+          const updatedVoucher = {
+            ...voucher,
+            boundDeviceId: voucher.boundDeviceId || phoneDeviceId,
+            deviceModel: voucher.deviceModel || phoneModel,
+            boundPcDeviceId: session.pcDeviceId,
+            pcDeviceModel: session.pcDeviceModel,
+          };
+
+          if (env.DB) {
+            await env.DB.prepare(
+              "UPDATE vouchers SET bound_device_id = ?, bound_pc_device_id = ?, device_model = ?, pc_device_model = ?, data_json = ? WHERE code = ?"
+            ).bind(
+              updatedVoucher.boundDeviceId,
+              updatedVoucher.boundPcDeviceId,
+              updatedVoucher.deviceModel,
+              updatedVoucher.pcDeviceModel,
+              JSON.stringify(updatedVoucher),
+              voucherCode
+            ).run();
+          }
+          await env.CATALOG_KV.put("voucher:code:" + voucherCode, JSON.stringify(updatedVoucher));
+          await env.CATALOG_KV.put("voucher:device:" + updatedVoucher.boundDeviceId, JSON.stringify(updatedVoucher));
+          await env.CATALOG_KV.put("voucher:device:" + session.pcDeviceId, JSON.stringify(updatedVoucher));
+
+          const daysRemaining = Math.max(1, Math.ceil((voucher.expiresAt - now) / (24 * 60 * 60 * 1000)));
+          syncId = voucherCode;
+          linkedRole = "VIP_VOUCHER";
+          const pcSyncToken = env.AUTH_SIGNING_SECRET
+            ? await issueSignedToken({ typ: "sync", sid: syncId, did: session.pcDeviceId, iat: now, exp: now + SYNC_TOKEN_TTL_MS }, env.AUTH_SIGNING_SECRET)
+            : "";
+          grant = {
+            unlockType: "VOUCHER",
+            voucherCode: voucherCode,
+            expiresAt: voucher.expiresAt,
+            daysRemaining,
+            isAdmin: false,
+            syncId,
+            syncToken: pcSyncToken,
+          };
+        } else if (unlockType === "PERMANENT") {
+          if (!env.AUTH_SIGNING_SECRET) {
+            return jsonRes({ ok: false, error: "SERVER_AUTH_NOT_CONFIGURED" }, 503);
+          }
+          const adminClaims = await verifySignedToken(getBearerToken(request), env.AUTH_SIGNING_SECRET, "admin");
+          const syncHeader = (request.headers.get("X-Sync-Token") || "").trim();
+          const syncClaims = await verifySignedToken(syncHeader, env.AUTH_SIGNING_SECRET, "sync");
+
+          const isOwner = Boolean(adminClaims);
+          const isVip = !isOwner && Boolean(syncClaims && syncClaims.did === phoneDeviceId && typeof syncClaims.sid === "string" && syncClaims.sid.startsWith("vip_perm_"));
+          if (!isOwner && !isVip) {
+            return jsonRes({ ok: false, error: "UNAUTHORIZED_PERMANENT_PROOF" }, 403);
+          }
+
+          syncId = isOwner
+            ? "owner_" + (await sha256HexGlobal(`${env.AUTH_SIGNING_SECRET}:owner_sync`)).slice(0, 20)
+            : syncClaims.sid;
+          linkedRole = isOwner ? "OWNER" : "VIP_PERMANENT";
+          const pcSyncToken = await issueSignedToken(
+            { typ: "sync", sid: syncId, did: session.pcDeviceId, iat: now, exp: now + SYNC_TOKEN_TTL_MS },
+            env.AUTH_SIGNING_SECRET
+          );
+          const pcAdminToken = isOwner
+            ? await issueSignedToken({ typ: "admin", role: "OWNER", did: session.pcDeviceId, iat: now, exp: now + ADMIN_TOKEN_TTL_MS }, env.AUTH_SIGNING_SECRET)
+            : "";
+
+          grant = {
+            unlockType: "PERMANENT",
+            voucherCode: "",
+            expiresAt: 0,
+            daysRemaining: -1,
+            isAdmin: isOwner,
+            syncId,
+            syncToken: pcSyncToken,
+            adminToken: pcAdminToken,
+          };
+        } else {
+          return jsonRes({ ok: false, error: "UNSUPPORTED_UNLOCK_TYPE" }, 400);
+        }
+
+        // Persist size-capped cloud sync profile/history/mylist snapshot
+        if (syncPayload && syncId) {
+          const syncEnvelope = {
+            updatedAt: now,
+            devices: [phoneDeviceId, session.pcDeviceId],
+            payload: syncPayload,
+          };
+          const serialized = JSON.stringify(syncEnvelope);
+          if (TEXT_ENCODER.encode(serialized).length <= MAX_SYNC_BYTES) {
+            await env.CATALOG_KV.put("user_sync:" + syncId, serialized);
+          }
+        }
+
+        const approvedSession = {
+          ...session,
+          status: "APPROVED",
+          approvedAt: now,
+          grant,
+          syncPayload,
+        };
+        await env.CATALOG_KV.put("pair:token:" + token, JSON.stringify(approvedSession), { expirationTtl: 120 });
+
+        if (env.CATALOG_KV && syncId && session.pcDeviceId) {
+          await env.CATALOG_KV.delete("revoked_pc:" + session.pcDeviceId);
+          const linkedKey = "linked_pcs:" + syncId;
+          const existingList = safeJsonParse(await env.CATALOG_KV.get(linkedKey), []);
+          const safeList = Array.isArray(existingList) ? existingList : [];
+          const prev = safeList.find((x) => x && x.pcDeviceId === session.pcDeviceId);
+          const updatedEntry = {
+            pcDeviceId: session.pcDeviceId,
+            pcDeviceModel: session.pcDeviceModel || "Windows PC",
+            unlockType,
+            role: linkedRole || (unlockType === "VOUCHER" ? "VIP_VOUCHER" : "VIP_PERMANENT"),
+            phoneDeviceId,
+            phoneModel,
+            linkedAt: prev?.linkedAt || now,
+            lastActiveAt: now,
+          };
+          const merged = [updatedEntry, ...safeList.filter((x) => x && x.pcDeviceId !== session.pcDeviceId)].slice(0, 10);
+          await env.CATALOG_KV.put(linkedKey, JSON.stringify(merged));
+        }
+
+        return jsonRes({ ok: true, pcDeviceModel: session.pcDeviceModel, syncId });
+      } catch (err) {
+        return jsonRes({ ok: false, error: sanitizeError(err) }, 500);
+      }
+    }
+
+    // GET /api/pair/poll?t=<token>&s=<pollSecret> (PC: Polls for Mobile QR Approval)
+    if (pathname === "/api/pair/poll" && request.method === "GET") {
+      try {
+        if (!env.CATALOG_KV) {
+          return jsonRes({ status: "EXPIRED" });
+        }
+        const token = (url.searchParams.get("t") || "").trim();
+        const secret = (url.searchParams.get("s") || "").trim();
+        if (!token || !secret) {
+          return jsonRes({ status: "EXPIRED" });
+        }
+
+        const raw = await env.CATALOG_KV.get("pair:token:" + token);
+        if (!raw) {
+          return jsonRes({ status: "EXPIRED" });
+        }
+
+        const session = safeJsonParse(raw, null);
+        if (!session || !(await timingSafeEqualStr(session.pollSecret || "", secret))) {
+          return jsonRes({ status: "UNAUTHORIZED" }, 403);
+        }
+
+        if (session.status !== "APPROVED") {
+          return jsonRes({ status: "PENDING" });
+        }
+
+        // One-time atomic consume: delete ephemeral session immediately
+        await env.CATALOG_KV.delete("pair:token:" + token);
+        if (session.shortCode) await env.CATALOG_KV.delete("pair:code:" + session.shortCode);
+
+        return jsonRes({
+          status: "APPROVED",
+          grant: session.grant,
+          syncPayload: session.syncPayload || null,
+        });
+      } catch (err) {
+        return jsonRes({ status: "ERROR", error: sanitizeError(err) }, 500);
+      }
+    }
+
+    // Helper: authorize Linked PC Session management via Owner Bearer token or X-Sync-Token
+    async function resolveLinkedSyncContext() {
+      if (!env.AUTH_SIGNING_SECRET) return null;
+      const bearer = getBearerToken(request);
+      const syncHeader = (request.headers.get("X-Sync-Token") || "").trim();
+      const reqDevId = (request.headers.get("X-Device-Id") || "").trim();
+      if (bearer) {
+        const adminClaims = await verifySignedToken(bearer, env.AUTH_SIGNING_SECRET, "admin");
+        if (adminClaims) {
+          const checkDev = (typeof adminClaims.did === "string" && adminClaims.did !== "*") ? adminClaims.did : reqDevId;
+          if (checkDev && await isDeviceRevoked(checkDev)) return null;
+          const ownerSyncId = "owner_" + (await sha256HexGlobal(`${env.AUTH_SIGNING_SECRET}:owner_sync`)).slice(0, 20);
+          return { syncId: ownerSyncId, isOwner: true };
+        }
+      }
+      if (syncHeader) {
+        const syncClaims = await verifySignedToken(syncHeader, env.AUTH_SIGNING_SECRET, "sync");
+        if (syncClaims && typeof syncClaims.sid === "string" && syncClaims.sid) {
+          const checkDev = (typeof syncClaims.did === "string" && syncClaims.did !== "*") ? syncClaims.did : reqDevId;
+          if (checkDev && await isDeviceRevoked(checkDev)) return null;
+          return { syncId: syncClaims.sid, isOwner: syncClaims.sid.startsWith("owner_") };
+        }
+      }
+      return null;
+    }
+
+    // GET /api/pair/sessions (Lists linked Windows PCs for this account / voucher)
+    if (pathname === "/api/pair/sessions" && request.method === "GET") {
+      try {
+        if (!env.CATALOG_KV) return jsonRes({ ok: true, sessions: [] });
+        const ctxAuth = await resolveLinkedSyncContext();
+        if (!ctxAuth) return jsonRes({ ok: false, error: "UNAUTHORIZED" }, 401);
+
+        const rawList = safeJsonParse(await env.CATALOG_KV.get("linked_pcs:" + ctxAuth.syncId), []);
+        const sessions = (Array.isArray(rawList) ? rawList : [])
+          .filter((x) => x && x.pcDeviceId)
+          .sort((a, b) => (b.lastActiveAt || 0) - (a.lastActiveAt || 0));
+        return jsonRes({ ok: true, syncId: ctxAuth.syncId, sessions });
+      } catch (err) {
+        return jsonRes({ ok: false, error: sanitizeError(err) }, 500);
+      }
+    }
+
+    // DELETE /api/pair/sessions/:pcDeviceId (Terminate one linked PC or "all" PCs)
+    if (pathname.startsWith("/api/pair/sessions/") && request.method === "DELETE") {
+      try {
+        if (!env.CATALOG_KV) return jsonRes({ ok: false, error: "KV_UNAVAILABLE" }, 500);
+        const ctxAuth = await resolveLinkedSyncContext();
+        if (!ctxAuth) return jsonRes({ ok: false, error: "UNAUTHORIZED" }, 401);
+
+        const targetId = decodeURIComponent(pathname.substring("/api/pair/sessions/".length)).trim();
+        if (!targetId) return jsonRes({ ok: false, error: "MISSING_DEVICE_ID" }, 400);
+
+        const linkedKey = "linked_pcs:" + ctxAuth.syncId;
+        const existingList = safeJsonParse(await env.CATALOG_KV.get(linkedKey), []);
+        const safeList = Array.isArray(existingList) ? existingList : [];
+
+        const revokeAll = targetId.toLowerCase() === "all";
+        const toRevoke = revokeAll
+          ? safeList.map((x) => x && x.pcDeviceId).filter(Boolean)
+          : [targetId];
+
+        for (const revId of toRevoke) {
+          await env.CATALOG_KV.put("revoked_pc:" + revId, "1", { expirationTtl: Math.floor(SYNC_TOKEN_TTL_MS / 1000) });
+          if (ctxAuth.syncId.startsWith("SH-")) {
+            await env.CATALOG_KV.delete("voucher:device:" + revId);
+          }
+        }
+
+        const remaining = revokeAll
+          ? []
+          : safeList.filter((x) => x && x.pcDeviceId !== targetId);
+        await env.CATALOG_KV.put(linkedKey, JSON.stringify(remaining));
+
+        if (ctxAuth.syncId.startsWith("SH-")) {
+          const vCode = ctxAuth.syncId.toUpperCase();
+          let voucher = null;
+          if (env.DB) {
+            const row = await env.DB.prepare("SELECT data_json FROM vouchers WHERE code = ?").bind(vCode).first();
+            if (row && row.data_json) voucher = safeJsonParse(row.data_json, null);
+          }
+          if (!voucher) {
+            voucher = safeJsonParse(await env.CATALOG_KV.get("voucher:code:" + vCode), null);
+          }
+          if (voucher && (revokeAll || voucher.boundPcDeviceId === targetId)) {
+            const updatedVoucher = { ...voucher, boundPcDeviceId: "", pcDeviceModel: "" };
+            if (env.DB) {
+              await env.DB.prepare("UPDATE vouchers SET bound_pc_device_id = NULL, pc_device_model = NULL, data_json = ? WHERE code = ?")
+                .bind(JSON.stringify(updatedVoucher), vCode).run();
+            }
+            await env.CATALOG_KV.put("voucher:code:" + vCode, JSON.stringify(updatedVoucher));
+            if (updatedVoucher.boundDeviceId) {
+              await env.CATALOG_KV.put("voucher:device:" + updatedVoucher.boundDeviceId, JSON.stringify(updatedVoucher));
+            }
+          }
+        }
+
+        return jsonRes({ ok: true, revokedCount: toRevoke.length, remainingCount: remaining.length });
+      } catch (err) {
+        return jsonRes({ ok: false, error: sanitizeError(err) }, 500);
+      }
+    }
+
+    // GET /api/pair/session-check?deviceId=... (PC checks if terminated from Android & updates lastActiveAt)
+    if (pathname === "/api/pair/session-check" && request.method === "GET") {
+      try {
+        if (!env.CATALOG_KV) return jsonRes({ active: true, status: "ACTIVE" });
+        const devId = (url.searchParams.get("deviceId") || "").trim();
+        if (!devId) return jsonRes({ active: true, status: "ACTIVE" });
+
+        const revoked = await env.CATALOG_KV.get("revoked_pc:" + devId);
+        if (revoked) {
+          return jsonRes({ active: false, status: "REVOKED" });
+        }
+
+        const ctxAuth = await resolveLinkedSyncContext();
+        if (ctxAuth) {
+          const linkedKey = "linked_pcs:" + ctxAuth.syncId;
+          const existingList = safeJsonParse(await env.CATALOG_KV.get(linkedKey), []);
+          if (Array.isArray(existingList)) {
+            const idx = existingList.findIndex((x) => x && x.pcDeviceId === devId);
+            if (idx >= 0 && Date.now() - (existingList[idx].lastActiveAt || 0) > 30 * 60_000) {
+              existingList[idx] = { ...existingList[idx], lastActiveAt: Date.now() };
+              await env.CATALOG_KV.put(linkedKey, JSON.stringify(existingList));
+            }
+          }
+        }
+
+        return jsonRes({ active: true, status: "ACTIVE" });
+      } catch (_) {
+        return jsonRes({ active: true, status: "ACTIVE" });
+      }
+    }
+
+    // GET /api/search/trending (Global dynamic top 10 community searches — shared across ALL Phone & PC devices)
+    if (pathname === "/api/search/trending" && request.method === "GET") {
+      try {
+        if (env.CATALOG_KV) {
+          const cached = await env.CATALOG_KV.get("search:trending:top10");
+          if (cached) {
+            return new Response(cached, {
+              status: 200,
+              headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "public, max-age=120" },
+            });
+          }
+        }
+
+        let terms = [];
+        if (env.DB) {
+          await env.DB.prepare(
+            "CREATE TABLE IF NOT EXISTS search_trends (term TEXT PRIMARY KEY, hits INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL)"
+          ).run();
+          const { results } = await env.DB.prepare(
+            "SELECT term, hits FROM search_trends ORDER BY hits DESC, updated_at DESC LIMIT 10"
+          ).all();
+          if (Array.isArray(results)) {
+            terms = results.map((r) => r.term).filter(Boolean);
+          }
+        }
+
+        const payload = JSON.stringify({ ok: true, terms });
+        if (env.CATALOG_KV && terms.length > 0) {
+          await env.CATALOG_KV.put("search:trending:top10", payload, { expirationTtl: 300 });
+        }
+        return new Response(payload, {
           status: 200,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
         });
+      } catch (_) {
+        return jsonRes({ ok: true, terms: [] });
+      }
+    }
+
+    // POST /api/search/track (Records search terms in D1 SQLite — 100k free writes/day, 0 KV burn)
+    if (pathname === "/api/search/track" && request.method === "POST") {
+      if (isRateLimited("search_track", getClientIp(request), 30, 60_000)) {
+        return jsonRes({ ok: true, skipped: true });
+      }
+      try {
+        const body = await request.json();
+        const rawTerm = (body.query || "").trim().replace(/\s+/g, " ");
+        if (rawTerm.length < 2 || rawTerm.length > 80 || rawTerm.startsWith("#")) {
+          return jsonRes({ ok: true, skipped: true });
+        }
+
+        if (env.DB) {
+          const now = Date.now();
+          await env.DB.prepare(
+            "CREATE TABLE IF NOT EXISTS search_trends (term TEXT PRIMARY KEY, hits INTEGER NOT NULL DEFAULT 1, updated_at INTEGER NOT NULL)"
+          ).run();
+          await env.DB.prepare(
+            "INSERT INTO search_trends (term, hits, updated_at) VALUES (?, 1, ?) ON CONFLICT(term) DO UPDATE SET hits = hits + 1, updated_at = excluded.updated_at"
+          ).bind(rawTerm, now).run();
+        }
+        return jsonRes({ ok: true });
       } catch (err) {
-        return new Response(JSON.stringify({ error: err.message }), {
-          status: 500,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return jsonRes({ ok: false, error: sanitizeError(err) }, 200);
+      }
+    }
+
+    // GET & PUT /api/sync/:syncId (Synced Profile, My List, History & Recent Searches between Bound Phone & PC)
+    if (pathname.startsWith("/api/sync/")) {
+      if (!env.CATALOG_KV) {
+        return jsonRes({ error: "KV storage unavailable" }, 503);
+      }
+      const syncId = decodeURIComponent(pathname.substring("/api/sync/".length)).trim();
+      const deviceId = (request.headers.get("X-Device-Id") || "").trim();
+      const syncToken = (request.headers.get("X-Sync-Token") || "").trim();
+      const bearer = getBearerToken(request);
+
+      if (!syncId || !isValidDeviceId(deviceId)) {
+        return jsonRes({ error: "Missing or invalid syncId/deviceId" }, 400);
+      }
+      if (!syncId.startsWith("owner_") && !syncId.startsWith("vip_perm_") && !syncId.startsWith("SH-")) {
+        return jsonRes({ error: "Invalid syncId" }, 403);
+      }
+
+      const now = Date.now();
+      const revoked = await env.CATALOG_KV.get("revoked_pc:" + deviceId);
+      if (revoked) {
+        return jsonRes({ error: "SESSION_REVOKED" }, 403);
+      }
+
+      let isAuthorized = false;
+
+      if (env.AUTH_SIGNING_SECRET) {
+        const syncClaims = await verifySignedToken(syncToken, env.AUTH_SIGNING_SECRET, "sync");
+        if (syncClaims && syncClaims.sid === syncId && (syncClaims.did === deviceId || syncClaims.did === "*")) {
+          isAuthorized = true;
+        }
+        if (!isAuthorized && syncId.startsWith("owner_") && bearer) {
+          const adminClaims = await verifySignedToken(bearer, env.AUTH_SIGNING_SECRET, "admin");
+          if (adminClaims) isAuthorized = true;
+        }
+      }
+
+      if (syncId.startsWith("SH-")) {
+        let voucher = null;
+        if (env.DB) {
+          const row = await env.DB.prepare("SELECT data_json FROM vouchers WHERE code = ?").bind(syncId.toUpperCase()).first();
+          if (row && row.data_json) voucher = safeJsonParse(row.data_json, null);
+        }
+        if (!voucher) {
+          voucher = safeJsonParse(await env.CATALOG_KV.get("voucher:code:" + syncId.toUpperCase()), null);
+        }
+        const voucherValid = Boolean(
+          voucher &&
+          voucher.status === "ACTIVE" &&
+          (!voucher.expiresAt || now < voucher.expiresAt) &&
+          (voucher.boundDeviceId === deviceId || voucher.boundPcDeviceId === deviceId)
+        );
+        if (!voucherValid) {
+          isAuthorized = false;
+        } else if (!env.AUTH_SIGNING_SECRET) {
+          isAuthorized = true;
+        }
+      }
+
+      if (!isAuthorized) {
+        return jsonRes({ error: "Unauthorized sync session" }, 403);
+      }
+
+      if (request.method === "GET") {
+        const raw = await env.CATALOG_KV.get("user_sync:" + syncId);
+        if (!raw) {
+          return jsonRes({ ok: true, payload: null });
+        }
+        const envData = safeJsonParse(raw, null);
+        if (!envData) {
+          return jsonRes({ ok: true, payload: null });
+        }
+        return jsonRes({ ok: true, updatedAt: envData.updatedAt, payload: envData.payload });
+      }
+
+      if (request.method === "PUT") {
+        const body = await request.json();
+        const existingRaw = await env.CATALOG_KV.get("user_sync:" + syncId);
+        let devices = [deviceId];
+        const existing = safeJsonParse(existingRaw, null);
+        if (existing && Array.isArray(existing.devices) && existing.devices.length > 0) {
+          devices = Array.from(new Set([...existing.devices, deviceId]));
+        }
+        const syncEnvelope = {
+          updatedAt: Date.now(),
+          devices,
+          payload: body.payload || body,
+        };
+        const serialized = JSON.stringify(syncEnvelope);
+        if (TEXT_ENCODER.encode(serialized).length > MAX_SYNC_BYTES) {
+          return jsonRes({ error: "Sync payload exceeds 128 KB limit" }, 413);
+        }
+        await env.CATALOG_KV.put("user_sync:" + syncId, serialized);
+        return jsonRes({ ok: true, updatedAt: syncEnvelope.updatedAt });
       }
     }
 
@@ -1116,7 +2083,7 @@ export default {
       JSON.stringify({
         status: "healthy",
         service: "StreamHub Edge Proxy & Hybrid D1/KV Sharded Catalog Server",
-        version: "4.8.452",
+        version: "4.8.458",
         database: env.DB ? "D1 Connected" : "KV Fallback",
       }),
       {

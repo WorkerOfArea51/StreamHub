@@ -1,0 +1,990 @@
+<Page
+    x:Class="StreamHub.Windows.UI.Pages.DownloadsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:StreamHub.Windows.UI.Controls"
+    NavigationCacheMode="Enabled"
+    Background="Transparent">
+
+    <Page.Resources>
+        <Style x:Key="ShM3eFlyoutPresenterStyle" TargetType="FlyoutPresenter">
+            <Setter Property="Background" Value="#FF161724" />
+            <Setter Property="BorderBrush" Value="#28FFFFFF" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="16" />
+            <Setter Property="Padding" Value="6" />
+            <Setter Property="MinWidth" Value="215" />
+            <Setter Property="MaxHeight" Value="360" />
+        </Style>
+    </Page.Resources>
+
+    <Grid RowDefinitions="Auto, *">
+        <!-- 1. Pinned Sticky Top Command Bar (Bell FIRST among nav squircles; no redundant Back/Downloads/Settings icons) -->
+        <Border
+            x:Name="StickyTopBar"
+            Grid.Row="0"
+            Padding="28,14,28,14"
+            Background="#CC0B0C12"
+            BorderBrush="#16FFFFFF"
+            BorderThickness="0,0,0,1">
+            <Grid ColumnDefinitions="*, Auto" ColumnSpacing="16">
+                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock
+                        Text="OFFLINE DOWNLOADS"
+                        FontSize="11"
+                        FontWeight="ExtraBold"
+                        CharacterSpacing="130"
+                        Foreground="{StaticResource ShPrimaryRedBrush}" />
+                    <Grid ColumnDefinitions="Auto, *" ColumnSpacing="12">
+                        <TextBlock
+                            Grid.Column="0"
+                            Text="Good stories. No signal."
+                            FontSize="24"
+                            FontWeight="ExtraBold"
+                            Foreground="White" />
+                        <TextBlock
+                            Grid.Column="1"
+                            Text="Your anime, movies and series. Anywhere."
+                            FontSize="12.5"
+                            Foreground="{StaticResource ShTextSecondaryBrush}"
+                            VerticalAlignment="Bottom"
+                            Margin="0,0,0,3"
+                            TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button
+                        Style="{StaticResource ShPillButtonStyle}"
+                        Padding="12,8"
+                        CornerRadius="12"
+                        Background="#FF151620"
+                        BorderBrush="#20FFFFFF"
+                        ToolTipService.ToolTip="Open Downloads Folder in Windows Explorer"
+                        Click="OnOpenFolderClicked">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xED25;" FontSize="13.5" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                            <TextBlock Text="Open Folder" FontSize="12" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button
+                        x:Name="ClearCompletedBtn"
+                        Style="{StaticResource ShPreserveColorButtonStyle}"
+                        Content="Clear Completed"
+                        Padding="12,8"
+                        CornerRadius="12"
+                        FontSize="12"
+                        FontWeight="Bold"
+                        Background="#24E50914"
+                        BorderBrush="#55E50914"
+                        Foreground="#FFFF8A91"
+                        Visibility="Collapsed"
+                        Click="OnClearCompletedClicked" />
+
+                    <Border Width="1" Height="22" Background="#1CFFFFFF" Margin="3,0" VerticalAlignment="Center" />
+
+                    <!-- Notifications Bell (ALWAYS FIRST in nav across all screens) -->
+                    <Button
+                        x:Name="NotificationBellBtn"
+                        Style="{StaticResource ShPillButtonStyle}"
+                        Width="40"
+                        Height="40"
+                        Padding="0"
+                        CornerRadius="12"
+                        Background="#FF151620"
+                        BorderBrush="#20FFFFFF"
+                        ToolTipService.ToolTip="Notifications"
+                        Click="OnOpenNotificationsClicked">
+                        <Grid Width="40" Height="40">
+                            <FontIcon Glyph="&#xEA8F;" FontSize="15" Foreground="{StaticResource ShTextSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Border
+                                x:Name="NotificationBadgePill"
+                                MinWidth="16"
+                                Height="16"
+                                Padding="3,0"
+                                CornerRadius="8"
+                                Background="#16A34A"
+                                BorderBrush="#0A0A0F"
+                                BorderThickness="1.5"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Top"
+                                Margin="0,2,2,0"
+                                Visibility="Collapsed">
+                                <TextBlock
+                                    x:Name="NotificationBadgeText"
+                                    FontSize="10"
+                                    FontWeight="Bold"
+                                    Foreground="White"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                    </Button>
+
+                    <!-- Home (F1) -->
+                    <Button
+                        Style="{StaticResource ShPillButtonStyle}"
+                        Width="40"
+                        Height="40"
+                        Padding="0"
+                        CornerRadius="12"
+                        Background="#FF151620"
+                        BorderBrush="#20FFFFFF"
+                        ToolTipService.ToolTip="Home Catalog (F1)"
+                        Click="OnOpenHomeClicked">
+                        <FontIcon Glyph="&#xE80F;" FontSize="15" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                    </Button>
+
+                    <!-- Search (Ctrl+F) -->
+                    <Button
+                        Style="{StaticResource ShPillButtonStyle}"
+                        Width="40"
+                        Height="40"
+                        Padding="0"
+                        CornerRadius="12"
+                        Background="#FF151620"
+                        BorderBrush="#20FFFFFF"
+                        ToolTipService.ToolTip="Search &amp; Explore (Ctrl+F)"
+                        Click="OnOpenSearchClicked">
+                        <FontIcon Glyph="&#xE721;" FontSize="15" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                    </Button>
+
+                    <!-- My List (F2) -->
+                    <Button
+                        Style="{StaticResource ShPillButtonStyle}"
+                        Width="40"
+                        Height="40"
+                        Padding="0"
+                        CornerRadius="12"
+                        Background="#FF151620"
+                        BorderBrush="#20FFFFFF"
+                        ToolTipService.ToolTip="My List &amp; Favorites (F2)"
+                        Click="OnOpenMyListClicked">
+                        <FontIcon Glyph="&#xEB51;" FontSize="15" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 2. Main Scrollable Workspace -->
+        <ScrollViewer
+            x:Name="MainScrollViewer"
+            Grid.Row="1"
+            Padding="28,20,28,40"
+            HorizontalScrollBarVisibility="Disabled"
+            HorizontalScrollMode="Disabled">
+            <StackPanel Spacing="18" HorizontalAlignment="Stretch">
+
+                <!-- Top Bento Dashboard: Left (Storage Gauge + Switch Drive) | Right (Quick Policies + Transfer Queue) -->
+                <Grid x:Name="BentoDashboardGrid" ColumnSpacing="14" RowSpacing="14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="BentoLeftCol" Width="7*" />
+                        <ColumnDefinition x:Name="BentoRightCol" Width="5*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left: M3E PC Drive Storage Gauge Card (26dp radius) -->
+                    <Border
+                        x:Name="BentoLeftCard"
+                        Grid.Column="0"
+                        Padding="20"
+                        CornerRadius="26"
+                        Background="#FF141520"
+                        BorderBrush="#1AFFFFFF"
+                        BorderThickness="1">
+                        <StackPanel Spacing="12">
+                            <Grid ColumnDefinitions="*, Auto" ColumnSpacing="10">
+                                <Grid Grid.Column="0" ColumnDefinitions="Auto, *" ColumnSpacing="11">
+                                    <Border
+                                        Grid.Column="0"
+                                        Width="38"
+                                        Height="38"
+                                        CornerRadius="12"
+                                        Background="#22E50914"
+                                        BorderBrush="#40E50914"
+                                        BorderThickness="1"
+                                        VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xEDA2;" FontSize="17" Foreground="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="10">
+                                            <TextBlock x:Name="DriveLabelText" FontSize="15" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" />
+                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                <Ellipse x:Name="ActivePulseDot" Width="7" Height="7" Fill="#FFBCDBAA" />
+                                                <TextBlock x:Name="ActiveStatusText" Text="Active" FontSize="12" FontWeight="SemiBold" Foreground="#FFBCDBAA" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <TextBlock x:Name="DrivePathText" FontFamily="Consolas" FontSize="11.5" Foreground="{StaticResource ShTextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                    <Button
+                                        Style="{StaticResource ShPillButtonStyle}"
+                                        Padding="10,6"
+                                        CornerRadius="10"
+                                        Background="#12FFFFFF"
+                                        BorderBrush="#22FFFFFF"
+                                        ToolTipService.ToolTip="View Cache &amp; Storage Breakdown"
+                                        Click="OnOpenStorageClicked">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <TextBlock Text="Storage" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                                            <FontIcon Glyph="&#xE76C;" FontSize="9.5" Foreground="{StaticResource ShTextSecondaryBrush}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Style="{StaticResource ShPillButtonStyle}" Padding="11,6" CornerRadius="10" Background="#FF1E2030" BorderBrush="#28FFFFFF">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Text="Switch Drive" FontSize="12" FontWeight="SemiBold" />
+                                            <FontIcon Glyph="&#xE70D;" FontSize="9" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <Button.Flyout>
+                                            <Flyout
+                                                x:Name="DrivePickerFlyout"
+                                                Placement="BottomEdgeAlignedRight"
+                                                FlyoutPresenterStyle="{StaticResource ShM3eFlyoutPresenterStyle}"
+                                                Opening="OnDriveFlyoutOpening">
+                                                <StackPanel x:Name="DrivePickerPanel" Spacing="2" MinWidth="248" />
+                                            </Flyout>
+                                        </Button.Flyout>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid ColumnDefinitions="*, Auto">
+                                <TextBlock Grid.Column="0" x:Name="UsedSizeText" Text="0.0 MB" FontSize="30" FontWeight="ExtraBold" Foreground="White" />
+                                <TextBlock Grid.Column="1" x:Name="FilesCountText" Text="0 files" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource ShTextSecondaryBrush}" VerticalAlignment="Bottom" Margin="0,0,0,4" />
+                            </Grid>
+
+                            <ProgressBar
+                                x:Name="DriveUsageBar"
+                                Minimum="0"
+                                Maximum="100"
+                                Value="0"
+                                Height="7"
+                                Foreground="{StaticResource ShPrimaryRedBrush}"
+                                Background="#1CFFFFFF" />
+
+                            <Grid ColumnDefinitions="*, Auto" ColumnSpacing="10">
+                                <TextBlock Grid.Column="0" x:Name="DriveFreeText" FontSize="12" Foreground="{StaticResource ShTextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <Border Grid.Column="1" Padding="9,3" CornerRadius="10" Background="#16F59E0B" BorderBrush="#33F59E0B" BorderThickness="1">
+                                    <TextBlock Text="Permanent deletion · Bypasses Recycle Bin" FontSize="11" FontWeight="SemiBold" Foreground="#FFFCD34D" />
+                                </Border>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Right: 3 Quick Policies + PC Transfer Queue Controls -->
+                    <Grid x:Name="BentoRightPanel" Grid.Column="1" RowSpacing="10" VerticalAlignment="Stretch">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- 3 M3E Policy Squircles -->
+                        <Grid Grid.Row="0" ColumnSpacing="9">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Button Style="{StaticResource ShPillButtonStyle}" Grid.Column="0" Height="82" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Padding="14,12" CornerRadius="18" Background="#FF141520" BorderBrush="#1AFFFFFF" BorderThickness="1">
+                                <Grid RowDefinitions="Auto, *">
+                                    <TextBlock Grid.Row="0" Text="Auto-resume" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                                    <Grid Grid.Row="1" ColumnDefinitions="*, Auto" VerticalAlignment="Bottom">
+                                        <TextBlock Grid.Column="0" x:Name="AutoResumeValueText" Text="On" FontSize="14" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" />
+                                        <FontIcon Grid.Column="1" Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                                    </Grid>
+                                </Grid>
+                                <Button.Flyout>
+                                    <Flyout
+                                        x:Name="ResumeFlyout"
+                                        Placement="BottomEdgeAlignedLeft"
+                                        FlyoutPresenterStyle="{StaticResource ShM3eFlyoutPresenterStyle}"
+                                        Opening="OnPolicyFlyoutOpening">
+                                        <StackPanel x:Name="ResumeFlyoutPanel" Spacing="2" MinWidth="200" />
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+
+                            <Button Style="{StaticResource ShPillButtonStyle}" Grid.Column="1" Height="82" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Padding="14,12" CornerRadius="18" Background="#FF141520" BorderBrush="#1AFFFFFF" BorderThickness="1">
+                                <Grid RowDefinitions="Auto, *">
+                                    <TextBlock Grid.Row="0" Text="LAN / Wi-Fi only" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                                    <Grid Grid.Row="1" ColumnDefinitions="*, Auto" VerticalAlignment="Bottom">
+                                        <TextBlock Grid.Column="0" x:Name="WifiOnlyValueText" Text="Off" FontSize="14" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" />
+                                        <FontIcon Grid.Column="1" Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                                    </Grid>
+                                </Grid>
+                                <Button.Flyout>
+                                    <Flyout
+                                        x:Name="WifiFlyout"
+                                        Placement="BottomEdgeAlignedLeft"
+                                        FlyoutPresenterStyle="{StaticResource ShM3eFlyoutPresenterStyle}"
+                                        Opening="OnPolicyFlyoutOpening">
+                                        <StackPanel x:Name="WifiFlyoutPanel" Spacing="2" MinWidth="220" />
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+
+                            <Button Style="{StaticResource ShPillButtonStyle}" Grid.Column="2" Height="82" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Padding="14,12" CornerRadius="18" Background="#FF141520" BorderBrush="#1AFFFFFF" BorderThickness="1">
+                                <Grid RowDefinitions="Auto, *">
+                                    <TextBlock Grid.Row="0" Text="Auto-delete" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                                    <Grid Grid.Row="1" ColumnDefinitions="*, Auto" VerticalAlignment="Bottom">
+                                        <TextBlock Grid.Column="0" x:Name="TtlValueText" Text="30d" FontSize="14" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" />
+                                        <FontIcon Grid.Column="1" Glyph="&#xE70D;" FontSize="10" VerticalAlignment="Center" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                                    </Grid>
+                                </Grid>
+                                <Button.Flyout>
+                                    <Flyout
+                                        x:Name="TtlFlyout"
+                                        Placement="BottomEdgeAlignedRight"
+                                        FlyoutPresenterStyle="{StaticResource ShM3eFlyoutPresenterStyle}"
+                                        Opening="OnPolicyFlyoutOpening">
+                                        <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="290">
+                                            <StackPanel x:Name="TtlFlyoutPanel" Spacing="2" MinWidth="210" />
+                                        </ScrollViewer>
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+                        </Grid>
+
+                        <!-- PC Transfer Queue Strip -->
+                        <Border
+                            Grid.Row="1"
+                            Padding="16,12"
+                            CornerRadius="18"
+                            Background="#FF141520"
+                            BorderBrush="#1AFFFFFF"
+                            BorderThickness="1">
+                            <Grid ColumnDefinitions="*, Auto" ColumnSpacing="10">
+                                <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="TRANSFER QUEUE" FontSize="10" FontWeight="ExtraBold" CharacterSpacing="100" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                                    <TextBlock x:Name="QueueSummaryText" Text="Transfer queue idle · All downloads ready" FontSize="12" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Button
+                                        x:Name="PauseAllBtn"
+                                        Style="{StaticResource ShPreserveColorButtonStyle}"
+                                        Content="⏸ Pause All"
+                                        Padding="11,6"
+                                        CornerRadius="10"
+                                        FontSize="11.5"
+                                        FontWeight="Bold"
+                                        Background="#22F59E0B"
+                                        BorderBrush="#44F59E0B"
+                                        Foreground="#FFFDE047"
+                                        Visibility="Collapsed"
+                                        Click="OnPauseAllClicked" />
+                                    <Button
+                                        x:Name="ResumeAllBtn"
+                                        Style="{StaticResource ShPreserveColorButtonStyle}"
+                                        Content="▶ Resume All"
+                                        Padding="11,6"
+                                        CornerRadius="10"
+                                        FontSize="11.5"
+                                        FontWeight="Bold"
+                                        Background="#24E50914"
+                                        BorderBrush="#4CE50914"
+                                        Foreground="#FFFF8A91"
+                                        Visibility="Collapsed"
+                                        Click="OnResumeAllClicked" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </Grid>
+                </Grid>
+
+                <!-- Search + Status Filter Chips + Sort Row -->
+                <StackPanel Spacing="10">
+                    <Grid ColumnDefinitions="*, Auto" ColumnSpacing="12">
+                        <!-- M3E Asymmetric Search Box (22,22,22,10) w/ '/' focus & arrow suggestions -->
+                        <Border
+                            Grid.Column="0"
+                            Height="44"
+                            CornerRadius="22,22,22,10"
+                            Background="#FF141520"
+                            BorderBrush="#22FFFFFF"
+                            BorderThickness="1"
+                            Padding="15,0">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE721;" FontSize="14" Foreground="{StaticResource ShPrimaryRedBrush}" VerticalAlignment="Center" />
+                                <TextBox
+                                    x:Name="SearchBox"
+                                    Grid.Column="1"
+                                    PlaceholderText="Filter offline movies, shows or episodes... (Press / to focus, ↑/↓ suggestions)"
+                                    Background="Transparent"
+                                    BorderThickness="0"
+                                    VerticalAlignment="Center"
+                                    TextChanged="OnSearchChanged"
+                                    KeyDown="OnSearchBoxKeyDown" />
+                                <Border
+                                    Grid.Column="2"
+                                    Padding="7,2"
+                                    CornerRadius="6"
+                                    Background="#12FFFFFF"
+                                    BorderBrush="#20FFFFFF"
+                                    BorderThickness="1"
+                                    VerticalAlignment="Center"
+                                    IsHitTestVisible="False">
+                                    <TextBlock Text="/" FontSize="11" FontWeight="Bold" Foreground="#88FFFFFF" />
+                                </Border>
+                                <Button
+                                    x:Name="ClearSearchBtn"
+                                    Grid.Column="3"
+                                    Content="✕"
+                                    Width="26"
+                                    Height="26"
+                                    Padding="0"
+                                    CornerRadius="8"
+                                    Background="#1FFFFFFF"
+                                    BorderThickness="0"
+                                    Visibility="Collapsed"
+                                    Click="OnClearSearchClicked" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Status Filters & Sort -->
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Border Padding="4" CornerRadius="14" Background="#FF141520" BorderBrush="#1AFFFFFF" BorderThickness="1">
+                                <StackPanel Orientation="Horizontal" Spacing="3">
+                                    <Button x:Name="FltAllBtn" Style="{StaticResource ShPreserveColorButtonStyle}" Content="All" Tag="ALL" Padding="12,6" CornerRadius="10" FontSize="12" Click="OnFilterClicked" />
+                                    <Button x:Name="FltActiveBtn" Style="{StaticResource ShPreserveColorButtonStyle}" Content="Active &amp; Queued" Tag="ACTIVE" Padding="12,6" CornerRadius="10" FontSize="12" Click="OnFilterClicked" />
+                                    <Button x:Name="FltReadyBtn" Style="{StaticResource ShPreserveColorButtonStyle}" Content="Offline Ready" Tag="READY" Padding="12,6" CornerRadius="10" FontSize="12" Click="OnFilterClicked" />
+                                    <Button x:Name="FltUnwatchedBtn" Style="{StaticResource ShPreserveColorButtonStyle}" Content="Unwatched" Tag="UNWATCHED" Padding="12,6" CornerRadius="10" FontSize="12" Click="OnFilterClicked" />
+                                </StackPanel>
+                            </Border>
+
+                            <Button
+                                x:Name="SortBtn"
+                                Style="{StaticResource ShPillButtonStyle}"
+                                Height="40"
+                                Padding="13,0"
+                                CornerRadius="14"
+                                Background="#FF141520"
+                                BorderBrush="#1AFFFFFF"
+                                Click="OnSortCycleClicked">
+                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                    <FontIcon Glyph="&#xE8CB;" FontSize="12.5" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                                    <TextBlock x:Name="SortLabelText" Text="Sort: Active First" FontSize="12" FontWeight="SemiBold" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Real-Time Autocomplete Suggestions Strip (↑ / ↓ + Enter selectable) -->
+                    <ScrollViewer
+                        x:Name="AutocompleteScroll"
+                        HorizontalScrollBarVisibility="Hidden"
+                        HorizontalScrollMode="Enabled"
+                        VerticalScrollMode="Disabled"
+                        VerticalScrollBarVisibility="Hidden"
+                        Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="Suggestions:" FontSize="11.5" FontWeight="SemiBold" Foreground="#88FFFFFF" VerticalAlignment="Center" />
+                            <ItemsControl x:Name="AutocompleteControl">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal" Spacing="8" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Button
+                                            Style="{StaticResource ShPreserveColorButtonStyle}"
+                                            Content="{Binding Label}"
+                                            Tag="{Binding Label}"
+                                            Padding="12,5"
+                                            CornerRadius="9"
+                                            FontSize="12"
+                                            FontWeight="SemiBold"
+                                            Background="{Binding Bg}"
+                                            Foreground="{Binding Fg}"
+                                            BorderBrush="{Binding Border}"
+                                            BorderThickness="1"
+                                            Click="OnAutocompleteClicked" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </ScrollViewer>
+                </StackPanel>
+
+                <!-- Android-Aligned M3E Empty State -->
+                <Border x:Name="EmptyStateCard" Padding="42,46" CornerRadius="26" Background="#FF12131C" BorderBrush="#14FFFFFF" BorderThickness="1" Visibility="Collapsed">
+                    <StackPanel Spacing="12" HorizontalAlignment="Center" MaxWidth="460">
+                        <!-- Geometric M3E Illustration w/ 14deg rotated play badge & orbital dot -->
+                        <Grid Width="220" Height="164" HorizontalAlignment="Center">
+                            <Border
+                                Width="168"
+                                Height="124"
+                                CornerRadius="24"
+                                Background="#FF181A27"
+                                BorderBrush="#22FFFFFF"
+                                BorderThickness="1"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Padding="18">
+                                <StackPanel Spacing="10" VerticalAlignment="Center">
+                                    <Border Height="9" Width="96" CornerRadius="5" Background="#1FFFFFFF" HorizontalAlignment="Left" />
+                                    <Border Height="9" Width="64" CornerRadius="5" Background="#12FFFFFF" HorizontalAlignment="Left" />
+                                    <Border Height="34" CornerRadius="10" Background="#0EFFFFFF" BorderBrush="#16FFFFFF" BorderThickness="1" Padding="10,0">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <Ellipse Width="12" Height="12" Fill="#28FFFFFF" />
+                                            <Border Height="7" Width="64" CornerRadius="4" Background="#1FFFFFFF" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+
+                            <!-- 14-degree Rotated Primary Play Badge -->
+                            <Border
+                                Width="42"
+                                Height="42"
+                                CornerRadius="13"
+                                Background="{StaticResource ShPrimaryRedBrush}"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Top"
+                                Margin="0,6,14,0">
+                                <Border.RenderTransform>
+                                    <CompositeTransform Rotation="14" CenterX="21" CenterY="21" />
+                                </Border.RenderTransform>
+                                <FontIcon Glyph="&#xE768;" FontSize="16" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+
+                            <!-- Orbital Primary Dot -->
+                            <Ellipse Width="12" Height="12" Fill="{StaticResource ShPrimaryRedBrush}" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="14,0,0,10" />
+                        </Grid>
+
+                        <TextBlock x:Name="EmptyTitleText" Text="No offline downloads yet" FontSize="21" FontWeight="ExtraBold" Foreground="White" HorizontalAlignment="Center" />
+                        <TextBlock x:Name="EmptySubtitleText" Text="Download any movie or series episode from its Details page to watch offline on any PC drive." FontSize="13" Foreground="{StaticResource ShTextSecondaryBrush}" TextAlignment="Center" TextWrapping="Wrap" />
+                        <Button
+                            x:Name="EmptyActionBtn"
+                            Style="{StaticResource ShPrimaryButtonStyle}"
+                            Content="→  Find something to download"
+                            Margin="0,8,0,0"
+                            Height="48"
+                            Padding="24,0"
+                            CornerRadius="22,22,22,10"
+                            FontSize="13.5"
+                            FontWeight="Bold"
+                            HorizontalAlignment="Center"
+                            Click="OnEmptyActionClicked" />
+                    </StackPanel>
+                </Border>
+
+                <!-- Adaptive Downloads List: Standalone Cards (Single Item) & Series Accordion Cards (Multi-Episode) -->
+                <ItemsControl x:Name="GroupsControl">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="0,0,0,12">
+                                <!-- Variant A: Standalone Single Item Card (Movies / Single Downloaded File) -->
+                                <Border
+                                    Padding="16"
+                                    CornerRadius="22"
+                                    Background="#FF141520"
+                                    BorderBrush="#1EFFFFFF"
+                                    BorderThickness="1"
+                                    Visibility="{Binding StandaloneVisibility}">
+                                    <StackPanel Spacing="10">
+                                        <Grid ColumnSpacing="14">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="108" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <Border Grid.Column="0" Width="108" Height="68" CornerRadius="12" Background="#FF1D2030">
+                                                <Grid>
+                                                    <Image controls:ImgCache.Url="{Binding PosterUrl}" Stretch="UniformToFill" />
+                                                    <Border Background="#44000000" Visibility="{Binding StandaloneRow.PlayVisibility}">
+                                                        <Border Width="34" Height="34" CornerRadius="17" Background="#DCE50914" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                            <FontIcon Glyph="&#xE768;" FontSize="13" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Border>
+                                                    </Border>
+                                                </Grid>
+                                            </Border>
+
+                                            <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                                <Grid ColumnDefinitions="*, Auto" ColumnSpacing="8">
+                                                    <TextBlock Grid.Column="0" Text="{Binding MediaTitle}" FontSize="15.5" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" />
+                                                    <Border Grid.Column="1" Padding="7,2" CornerRadius="6" Background="#1CFFFFFF" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding StandaloneRow.EpisodeBadge}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                                                    </Border>
+                                                </Grid>
+                                                <TextBlock Text="{Binding StandaloneRow.EpisodeTitle}" FontSize="12.5" Foreground="{StaticResource ShTextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
+                                                    <TextBlock Text="{Binding StandaloneRow.StatusDetail}" FontSize="11.5" FontWeight="SemiBold" Foreground="{Binding StandaloneRow.StatusColor}" />
+                                                    <Border Padding="6,1" CornerRadius="5" Background="#2410B981" Visibility="{Binding StandaloneRow.WatchedVisibility}">
+                                                        <TextBlock Text="✓ Watched" FontSize="10" FontWeight="Bold" Foreground="#FF4ADE80" />
+                                                    </Border>
+                                                    <Border Padding="6,1" CornerRadius="5" Background="#1CFFFFFF" Visibility="{Binding StandaloneRow.TtlVisibility}">
+                                                        <TextBlock Text="{Binding StandaloneRow.TtlLabel}" FontSize="10" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                                                    </Border>
+                                                </StackPanel>
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <Button
+                                                    Style="{StaticResource ShPillButtonStyle}"
+                                                    Content="{Binding StandaloneRow.WatchToggleLabel}"
+                                                    Tag="{Binding StandaloneRow.KeyToken}"
+                                                    Padding="10,6"
+                                                    CornerRadius="9"
+                                                    FontSize="11.5"
+                                                    Background="#18FFFFFF"
+                                                    Visibility="{Binding StandaloneRow.PlayVisibility}"
+                                                    Click="OnToggleWatchedClicked" />
+                                                <Button
+                                                    Style="{StaticResource ShPillButtonStyle}"
+                                                    Tag="{Binding StandaloneRow.KeyToken}"
+                                                    Width="34"
+                                                    Height="32"
+                                                    Padding="0"
+                                                    CornerRadius="9"
+                                                    Background="#18FFFFFF"
+                                                    ToolTipService.ToolTip="Reveal file in Windows Explorer"
+                                                    Visibility="{Binding StandaloneRow.PlayVisibility}"
+                                                    Click="OnRevealFileClicked">
+                                                    <FontIcon Glyph="&#xED25;" FontSize="13" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                                                </Button>
+                                                <Button
+                                                    Style="{StaticResource ShPrimaryButtonStyle}"
+                                                    Content="▶ Play Offline"
+                                                    Tag="{Binding StandaloneRow.KeyToken}"
+                                                    Padding="13,7"
+                                                    CornerRadius="10"
+                                                    FontSize="12"
+                                                    FontWeight="Bold"
+                                                    Visibility="{Binding StandaloneRow.PlayVisibility}"
+                                                    Click="OnPlayEpisodeClicked" />
+                                                <Button
+                                                    Style="{StaticResource ShPillButtonStyle}"
+                                                    Content="⏸ Pause"
+                                                    Tag="{Binding StandaloneRow.KeyToken}"
+                                                    Padding="11,6"
+                                                    CornerRadius="9"
+                                                    FontSize="11.5"
+                                                    Background="#22F59E0B"
+                                                    BorderBrush="#44F59E0B"
+                                                    Visibility="{Binding StandaloneRow.PauseVisibility}"
+                                                    Click="OnPauseEpisodeClicked" />
+                                                <Button
+                                                    Style="{StaticResource ShPreserveColorButtonStyle}"
+                                                    Content="{Binding StandaloneRow.ResumeLabel}"
+                                                    Tag="{Binding StandaloneRow.KeyToken}"
+                                                    Padding="11,6"
+                                                    CornerRadius="9"
+                                                    FontSize="11.5"
+                                                    Background="#283B82F6"
+                                                    Foreground="#FF93C5FD"
+                                                    Visibility="{Binding StandaloneRow.ResumeVisibility}"
+                                                    Click="OnResumeEpisodeClicked" />
+                                                <Button
+                                                    Style="{StaticResource ShPreserveColorButtonStyle}"
+                                                    Content="🗑"
+                                                    Tag="{Binding StandaloneRow.KeyToken}"
+                                                    Width="34"
+                                                    Height="32"
+                                                    Padding="0"
+                                                    CornerRadius="9"
+                                                    Background="#24E50914"
+                                                    BorderBrush="#44E50914"
+                                                    Foreground="#FFFF9A9A"
+                                                    ToolTipService.ToolTip="Delete permanently (bypasses Recycle Bin)"
+                                                    Click="OnDeleteEpisodeClicked" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <ProgressBar
+                                            Minimum="0"
+                                            Maximum="100"
+                                            Value="{Binding StandaloneRow.ProgressPercent}"
+                                            Height="4"
+                                            Foreground="{StaticResource ShPrimaryRedBrush}"
+                                            Background="#1CFFFFFF"
+                                            Visibility="{Binding StandaloneRow.ProgressBarVisibility}" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Variant B: Multi-Episode Series Group Card w/ Accordion Drawer + Batch Selection -->
+                                <Border
+                                    Padding="16"
+                                    CornerRadius="24"
+                                    Background="#FF141520"
+                                    BorderBrush="#1EFFFFFF"
+                                    BorderThickness="1"
+                                    Visibility="{Binding SeriesVisibility}">
+                                    <StackPanel Spacing="12">
+                                        <!-- Parent Series Header -->
+                                        <Grid ColumnSpacing="14">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="96" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <Button
+                                                Style="{StaticResource ShPillButtonStyle}"
+                                                Grid.Column="0"
+                                                Content="{Binding ExpandGlyph}"
+                                                Tag="{Binding MediaId}"
+                                                Width="32"
+                                                Height="32"
+                                                Padding="0"
+                                                CornerRadius="10"
+                                                Background="#18FFFFFF"
+                                                VerticalAlignment="Center"
+                                                Click="OnToggleGroupExpandClicked" />
+
+                                            <Border Grid.Column="1" Width="96" Height="64" CornerRadius="11" Background="#FF1D2030">
+                                                <Grid>
+                                                    <Image controls:ImgCache.Url="{Binding PosterUrl}" Stretch="UniformToFill" />
+                                                    <Border Background="#38000000" Visibility="{Binding PlayVisibility}">
+                                                        <Border Width="32" Height="32" CornerRadius="16" Background="#DCE50914" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                            <FontIcon Glyph="&#xE768;" FontSize="12" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Border>
+                                                    </Border>
+                                                </Grid>
+                                            </Border>
+
+                                            <StackPanel Grid.Column="2" Spacing="3" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding MediaTitle}" FontSize="15.5" FontWeight="Bold" Foreground="White" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding SummaryLabel}" FontSize="12.5" FontWeight="SemiBold" Foreground="{Binding SummaryBrush}" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                                <Button
+                                                    Style="{StaticResource ShPrimaryButtonStyle}"
+                                                    Content="▶ Play Offline"
+                                                    Tag="{Binding MediaId}"
+                                                    Padding="13,7"
+                                                    CornerRadius="10"
+                                                    FontSize="12"
+                                                    FontWeight="Bold"
+                                                    Visibility="{Binding PlayVisibility}"
+                                                    Click="OnPlayGroupClicked" />
+                                                <Button
+                                                    Style="{StaticResource ShPreserveColorButtonStyle}"
+                                                    Content="🗑 Delete All"
+                                                    Tag="{Binding MediaId}"
+                                                    Padding="12,7"
+                                                    CornerRadius="10"
+                                                    Background="#24E50914"
+                                                    BorderBrush="#44E50914"
+                                                    Foreground="#FFFF9A9A"
+                                                    FontSize="12"
+                                                    Click="OnDeleteGroupClicked" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <!-- Accordion Drawer (Sub-header Batch Selection Toolbar + Episode Rows) -->
+                                        <Border
+                                            Padding="12"
+                                            CornerRadius="16"
+                                            Background="#FF181A28"
+                                            BorderBrush="#14FFFFFF"
+                                            BorderThickness="1"
+                                            Visibility="{Binding EpisodesVisibility}">
+                                            <StackPanel Spacing="8">
+                                                <!-- Batch Selection Sub-Header -->
+                                                <Grid Visibility="{Binding SelectionOffVisibility}" Margin="4,0,4,2">
+                                                    <TextBlock Text="{Binding DrawerHeaderLabel}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource ShTextSecondaryBrush}" VerticalAlignment="Center" />
+                                                    <Button
+                                                        Style="{StaticResource ShPillButtonStyle}"
+                                                        Content="✓ Select"
+                                                        Tag="{Binding MediaId}"
+                                                        Padding="10,4"
+                                                        CornerRadius="8"
+                                                        FontSize="11.5"
+                                                        FontWeight="Bold"
+                                                        Background="#22FFFFFF"
+                                                        HorizontalAlignment="Right"
+                                                        Click="OnEnterSelectionClicked" />
+                                                </Grid>
+
+                                                <Grid Visibility="{Binding SelectionOnVisibility}" Margin="4,0,4,2">
+                                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                        <Button
+                                                            Style="{StaticResource ShPillButtonStyle}"
+                                                            Content="{Binding SelectAllLabel}"
+                                                            Tag="{Binding MediaId}"
+                                                            Padding="10,4"
+                                                            CornerRadius="8"
+                                                            FontSize="11.5"
+                                                            FontWeight="SemiBold"
+                                                            Background="#22FFFFFF"
+                                                            Click="OnToggleSelectAllClicked" />
+                                                        <TextBlock Text="{Binding SelectionCountLabel}" FontSize="11.5" Foreground="{StaticResource ShTextSecondaryBrush}" VerticalAlignment="Center" />
+                                                    </StackPanel>
+
+                                                    <StackPanel Orientation="Horizontal" Spacing="7" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                        <Button
+                                                            Style="{StaticResource ShPreserveColorButtonStyle}"
+                                                            Content="{Binding DeleteSelectedLabel}"
+                                                            Tag="{Binding MediaId}"
+                                                            Padding="10,4"
+                                                            CornerRadius="8"
+                                                            FontSize="11.5"
+                                                            FontWeight="Bold"
+                                                            Background="#30E50914"
+                                                            BorderBrush="#55E50914"
+                                                            Foreground="#FFFF8A91"
+                                                            Visibility="{Binding DeleteSelectedVisibility}"
+                                                            Click="OnDeleteSelectedClicked" />
+                                                        <Button
+                                                            Style="{StaticResource ShPillButtonStyle}"
+                                                            Content="Done"
+                                                            Tag="{Binding MediaId}"
+                                                            Padding="10,4"
+                                                            CornerRadius="8"
+                                                            FontSize="11.5"
+                                                            Background="#1FFFFFFF"
+                                                            Click="OnExitSelectionClicked" />
+                                                    </StackPanel>
+                                                </Grid>
+
+                                                <ItemsControl ItemsSource="{Binding Episodes}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Border Margin="0,3,0,0" Padding="11,9" CornerRadius="12" Background="#0FFFFFFF" BorderBrush="#16FFFFFF" BorderThickness="1">
+                                                                <StackPanel Spacing="6">
+                                                                    <Grid ColumnSpacing="10">
+                                                                        <Grid.ColumnDefinitions>
+                                                                            <ColumnDefinition Width="Auto" />
+                                                                            <ColumnDefinition Width="Auto" />
+                                                                            <ColumnDefinition Width="*" />
+                                                                            <ColumnDefinition Width="Auto" />
+                                                                        </Grid.ColumnDefinitions>
+
+                                                                        <CheckBox
+                                                                            Grid.Column="0"
+                                                                            IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                                            Tag="{Binding KeyToken}"
+                                                                            MinWidth="24"
+                                                                            VerticalAlignment="Center"
+                                                                            Visibility="{Binding SelectionCheckVisibility}"
+                                                                            Checked="OnEpisodeSelectChanged"
+                                                                            Unchecked="OnEpisodeSelectChanged" />
+
+                                                                        <Border Grid.Column="1" Padding="7,3" CornerRadius="7" Background="#2000FF9D" VerticalAlignment="Center">
+                                                                            <TextBlock Text="{Binding EpisodeBadge}" FontSize="11" FontWeight="Bold" Foreground="{StaticResource ShEmeraldNeonBrush}" />
+                                                                        </Border>
+
+                                                                        <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
+                                                                            <Grid ColumnDefinitions="*, Auto" ColumnSpacing="8">
+                                                                                <TextBlock Grid.Column="0" Text="{Binding EpisodeTitle}" FontSize="13.5" FontWeight="SemiBold" Foreground="White" TextTrimming="CharacterEllipsis" />
+                                                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                                                    <Border Padding="5,1" CornerRadius="4" Background="#2410B981" Visibility="{Binding WatchedVisibility}">
+                                                                                        <TextBlock Text="✓ Watched" FontSize="9.5" FontWeight="Bold" Foreground="#FF4ADE80" />
+                                                                                    </Border>
+                                                                                    <Border Padding="5,1" CornerRadius="4" Background="#20FFFFFF" Visibility="{Binding TtlVisibility}">
+                                                                                        <TextBlock Text="{Binding TtlLabel}" FontSize="9.5" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                                                                                    </Border>
+                                                                                </StackPanel>
+                                                                            </Grid>
+                                                                            <TextBlock Text="{Binding StatusDetail}" FontSize="11.5" Foreground="{Binding StatusColor}" TextTrimming="CharacterEllipsis" />
+                                                                        </StackPanel>
+
+                                                                        <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Visibility="{Binding RowActionsVisibility}">
+                                                                            <Button
+                                                                                Style="{StaticResource ShPillButtonStyle}"
+                                                                                Content="{Binding WatchToggleLabel}"
+                                                                                Tag="{Binding KeyToken}"
+                                                                                Padding="9,5"
+                                                                                CornerRadius="8"
+                                                                                FontSize="11"
+                                                                                Background="#1CFFFFFF"
+                                                                                Visibility="{Binding PlayVisibility}"
+                                                                                Click="OnToggleWatchedClicked" />
+                                                                            <Button
+                                                                                Style="{StaticResource ShPillButtonStyle}"
+                                                                                Tag="{Binding KeyToken}"
+                                                                                Width="30"
+                                                                                Height="28"
+                                                                                Padding="0"
+                                                                                CornerRadius="8"
+                                                                                Background="#1CFFFFFF"
+                                                                                ToolTipService.ToolTip="Reveal file in Windows Explorer"
+                                                                                Visibility="{Binding PlayVisibility}"
+                                                                                Click="OnRevealFileClicked">
+                                                                                <FontIcon Glyph="&#xED25;" FontSize="12" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                                                                            </Button>
+                                                                            <Button
+                                                                                Style="{StaticResource ShPillButtonStyle}"
+                                                                                Content="▶ Play"
+                                                                                Tag="{Binding KeyToken}"
+                                                                                Padding="10,5"
+                                                                                CornerRadius="8"
+                                                                                FontSize="11.5"
+                                                                                Background="#28FFFFFF"
+                                                                                Visibility="{Binding PlayVisibility}"
+                                                                                Click="OnPlayEpisodeClicked" />
+                                                                            <Button
+                                                                                Style="{StaticResource ShPillButtonStyle}"
+                                                                                Content="⏸ Pause"
+                                                                                Tag="{Binding KeyToken}"
+                                                                                Padding="10,5"
+                                                                                CornerRadius="8"
+                                                                                FontSize="11.5"
+                                                                                Background="#22F59E0B"
+                                                                                Visibility="{Binding PauseVisibility}"
+                                                                                Click="OnPauseEpisodeClicked" />
+                                                                            <Button
+                                                                                Style="{StaticResource ShPreserveColorButtonStyle}"
+                                                                                Content="{Binding ResumeLabel}"
+                                                                                Tag="{Binding KeyToken}"
+                                                                                Padding="10,5"
+                                                                                CornerRadius="8"
+                                                                                FontSize="11.5"
+                                                                                Background="#263B82F6"
+                                                                                Visibility="{Binding ResumeVisibility}"
+                                                                                Click="OnResumeEpisodeClicked" />
+                                                                            <Button
+                                                                                Style="{StaticResource ShPreserveColorButtonStyle}"
+                                                                                Content="✕"
+                                                                                Tag="{Binding KeyToken}"
+                                                                                Width="30"
+                                                                                Height="28"
+                                                                                Padding="0"
+                                                                                CornerRadius="8"
+                                                                                FontSize="11"
+                                                                                Background="#28E50914"
+                                                                                Foreground="#FFFF9A9A"
+                                                                                ToolTipService.ToolTip="Delete permanently (bypasses Recycle Bin)"
+                                                                                Click="OnDeleteEpisodeClicked" />
+                                                                        </StackPanel>
+                                                                    </Grid>
+
+                                                                    <ProgressBar
+                                                                        Minimum="0"
+                                                                        Maximum="100"
+                                                                        Value="{Binding ProgressPercent}"
+                                                                        Height="4"
+                                                                        Foreground="{StaticResource ShPrimaryRedBrush}"
+                                                                        Background="#20FFFFFF"
+                                                                        Visibility="{Binding ProgressBarVisibility}" />
+                                                                </StackPanel>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Page>

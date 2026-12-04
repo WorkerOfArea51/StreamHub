@@ -26,4 +26,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "StreamHub"
-include(":app")
+include(":android:app")
+project(":android:app").projectDir = file("android/app")

@@ -17,11 +17,27 @@ keystore.properties
 
 # Generated files
 bin/
+obj/
 gen/
 out/
 build/
 .gradle/
 .kotlin/
+.vs/
+x64/
+x86/
+
+# Windows / Visual Studio / WinUI 3
+*.user
+*.suo
+*.msix
+*.msixbundle
+*.appx
+*.cer
+*.pfx
+*.pdb
+windows/secrets.props
+windows/app/Native/*.dll
 
 # Android Studio / IntelliJ IDEA
 .idea/
@@ -65,3 +81,4 @@ AUDIT_REPORT.md
 scratch/
 design_concepts/
 Launch_StreamHub_Emulator.bat
+Launch_StreamHub_PC.bat

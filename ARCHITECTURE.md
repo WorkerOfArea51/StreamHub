@@ -1,149 +1,102 @@
 # 🏛️ StreamHub Master Architecture & System Blueprint
 
-Welcome to the architectural blueprint of **StreamHub** — an ultra-high-performance, zero-cost Android media streaming ecosystem built with Kotlin, Jetpack Compose, Media3 (ExoPlayer), and Cloudflare Edge Workers.
-
-This document is written in **plain English** so that anyone — whether you are an experienced software architect, an open-source contributor, or someone reading code for the very first time — can easily understand how StreamHub works from top to bottom.
+Welcome to the architectural blueprint of **StreamHub** — a high-performance, zero-cost **Android & Windows PC** media streaming ecosystem built with Kotlin + Jetpack Compose + Media3 (Android), C# .NET 8 + WinUI 3 + `libmpv` (Windows), and Cloudflare Edge Workers (D1 + KV).
 
 ---
 
 ## 🗺️ High-Level System Overview
 
-At the highest level, StreamHub operates like a modern cinema on your phone:
-
 ```mermaid
 flowchart TD
-    subgraph Cloud["☁️ The Cloud (Cloudflare Edge & Serv00)"]
-        CF_Worker["⚡ Cloudflare Anycast Worker<br><b>stream-proxy</b>"]
-        CF_D1[("🗄️ Cloudflare D1 SQLite<br>5 GB Master Relational DB")]
-        CF_KV[("📦 Cloudflare Auto-Sharded KV<br>80% Capped Category Shards")]
-        VPS["🖥️ Storage Server (Serv00)<br>High-speed video file storage"]
-        
+    subgraph Cloud["☁️ Cloudflare Edge & Upstream Storage"]
+        CF_Worker["⚡ Cloudflare Anycast Worker\nstream-proxy"]
+        CF_D1[("🗄️ Cloudflare D1 SQLite\nMaster Relational DB")]
+        CF_KV[("📦 Cloudflare Auto-Sharded KV\n80% Capped Category Shards")]
+        VPS["🖥️ Upstream Storage Server\nHigh-speed video file storage"]
+
         CF_Worker <-->|Master SQL queries| CF_D1
-        CF_Worker <-->|Fast 15ms reads| CF_KV
+        CF_Worker <-->|Fast 15ms ETag reads| CF_KV
         CF_Worker <-->|Proxy Range requests| VPS
     end
 
-    subgraph App["📱 StreamHub Android App"]
-        DataLayer["📚 Data Layer<br>CatalogRepository, OkHttp, Room Cache"]
-        PlayerLayer["🎬 Player Layer<br>ExoPlayer, SmartMatroskaExtractor, StreamCacheManager"]
-        UILayer["🎨 UI Layer (Jetpack Compose)<br>Home, Player, Details, Creator Studio"]
+    subgraph AndroidApp["📱 StreamHub Android (android/app/)"]
+        A_Data["📚 data/\nCatalogRepository, OkHttp, VoucherManager"]
+        A_Player["🎬 player/\nExoPlayer, SmartMatroskaExtractor, StreamCacheManager"]
+        A_UI["🎨 ui/\nJetpack Compose Material 3 Screens"]
 
-        DataLayer -->|Supplies Shows & Links| UILayer
-        UILayer -->|User clicks Play| PlayerLayer
-        PlayerLayer <-->|Streams video chunks| CF_Worker
+        A_Data --> A_UI
+        A_UI --> A_Player
+        A_Player <-->|HTTP Range Chunks| CF_Worker
     end
 
-    CF_Worker -->|15ms ETag Catalog JSON| DataLayer
+    subgraph WindowsApp["🖥️ StreamHub Windows PC (windows/app/)"]
+        W_Core["🔐 Core/ & Data/\nDPAPI Vault, HighThroughputHttpClient, CatalogRepository"]
+        W_Player["🎬 Player/ & NativeOS/\nDirect3D11 libmpv, HWND Host, SMTC, Gamepad"]
+        W_UI["🎨 UI/\nWinUI 3 Pages, MiniPlayer, Dialogs"]
+
+        W_Core --> W_UI
+        W_UI --> W_Player
+        W_Player <-->|HTTP Range Chunks| CF_Worker
+    end
+
+    CF_Worker -->|15ms ETag Catalog JSON + Dual-Slot Vouchers| A_Data
+    CF_Worker -->|15ms ETag Catalog JSON + Dual-Slot Vouchers| W_Core
 ```
 
 ---
 
-## 🧱 The 3 Pillars of the Android App
+## 🧱 Android Architecture (`android/app/src/main/java/com/streamhub/app/`)
 
-StreamHub follows a strict **Layer Separation** architecture. Each layer has one dedicated responsibility and never interferes with the others:
+StreamHub enforces strict **Layer Separation** — `data/` never imports Jetpack Compose UI:
 
-```
-app/src/main/java/com/streamhub/app/
-│
-├── 📚 data/          # THE LIBRARY: Fetches, caches, and organizes information
-├── 🎬 player/        # THE PROJECTOR: Streams, demuxes, decodes, and buffers video
-└── 🎨 ui/            # THE SCREEN: Draws what you see and handles your touches
-```
-
-### 1. 📚 The Data Layer (`app/.../data/`)
-- **What it is**: The librarian of the app.
-- **What it does**: 
-  - Talks to the Cloudflare Edge Worker to fetch the list of 554+ movies, anime, and series.
-  - Checks if the catalog has updated using fast **HTTP 304 ETag validation** (~15ms response).
-  - Caches the entire catalog on disk so the app opens instantly even when offline.
-  - Stores your watch history, saved bookmarks ("My List"), and single-device VIP vouchers.
-- **Rule**: Never touches or imports UI layouts (`androidx.compose.*`).
-
-### 2. 🎬 The Player Layer (`app/.../player/`)
-- **What it is**: The high-performance streaming engine.
-- **What it does**:
-  - Powers video playback using AndroidX Media3 (ExoPlayer).
-  - Uses `SmartMatroskaExtractor` to decode MKV video files and resolve seek indexes (Cues) instantly with zero frame drops.
-  - Features **2 MB TCP window scaling** via `HighThroughputSocketFactory`, allowing 2.5–4.8 MB/s streaming over high-latency international routes.
-  - Automatically manages multi-gigabyte disk and RAM caches (`StreamCacheManager`), purging watched chunks and retaining forward buffer runway.
-- **Rule**: Strictly bound to `player.playWhenReady` for zero play/pause state inversion.
-
-### 3. 🎨 The UI Layer (`app/.../ui/`)
-- **What it is**: The presentation layer built with 100% Jetpack Compose (Material 3).
-- **What it does**:
-  - Draws the Home Screen, Video Player HUD, Details Screen, Creator Studio, and Settings.
-  - Runs with 120fps fluid spring animations and adaptive edge-to-edge layouts.
-  - Purely reacts to immutable UI state flows (`StateFlow<T>`) emitted by ViewModels.
+1. **`data/` — The Data Layer**:
+   - Talks to the Cloudflare Edge Worker (`CatalogEdgeClient`) using HTTP 304 ETag validation (~15ms) and caches the catalog locally.
+   - Manages Watch History, My List, Downloads (`DownloadManager` + `HttpRangeResumeEngine`), `StorageCacheManager`, and `VoucherManager` / `AdminManager`.
+2. **`player/` — The Player Layer**:
+   - Powers playback via AndroidX Media3 ExoPlayer, `SmartMatroskaExtractor` (head/tail MKV Cues resolution), `HighThroughputSocketFactory` (2 MB TCP receive window), and `StreamCacheManager`.
+   - Binds play/pause intent strictly to `player.playWhenReady`.
+3. **`ui/` — The Compose Presentation Layer**:
+   - Decomposed into feature-isolated screens (`home`, `player`, `details`, `mylist`, `downloads`, `search`, `broadcast`, `storage`, `history`, `profile`, `settings`, `about`, `splash`) and `Creator Studio` / `Studio Tools` dialogs.
 
 ---
 
-## 📱 Feature-by-Feature Screen Map
+## 🖥️ Windows PC Architecture (`windows/app/`)
 
-Each screen in StreamHub is organized into its own dedicated package for maximum modularity and clarity:
-
-| Feature / Screen | Package Location | What It Does in Plain English |
-| :--- | :--- | :--- |
-| **🏠 Home Screen** | `ui/screens/home/` | Displays the sliding hero banner, category filter pills (ALL, MOVIES, ANIME, SERIES), and horizontal scrolling shelves (Trending, Anime, Blockbusters). Saves your scroll position permanently. |
-| **🎬 Video Player** | `ui/screens/player/` | Full-screen video player with swipe controls (brightness, volume, 200% voice boost), chapter seekbar, picture-in-picture, audio/subtitle switcher, and Stats for Nerds. |
-| **🍿 Details Screen** | `ui/screens/details/` | Show information page: backdrop banner, synopsis, cast voice actors, seasons, episodes, and franchise chronological timeline shelf. |
-| **📑 My List Screen** | `ui/screens/mylist/` | Bookmarked catalog hub: personalized collections, category filters, completion badges, and instant resume points. |
-| **📥 Downloads** | `ui/screens/downloads/` | High-throughput offline media downloader with batch episode selection, paused/resumed queue, and disk management. |
-| **🔍 Search Screen** | `ui/screens/search/` | Instant real-time search across titles, genres, studios, and actors with filter chips and search history. |
-| **📢 Broadcast Announcements** | `ui/screens/broadcast/` | Global push notifications and in-app system banner alerts management studio for admins and creators. |
-| **💾 Storage & Cache** | `ui/screens/storage/` | Real-time storage gauge (downloads, ExoPlayer video stream cache, Coil image cache), granular cleaner, and cache retention policies. |
-| **🕒 Watch History** | `ui/screens/history/` | Chronological viewing history with progress indicator bars, instant resume playback, and batch/individual clear tools. |
-| **👤 Profile & Pulse** | `ui/screens/profile/` | Personal Hub: user avatar customization (20 original illustrated presets or custom photo), viewing analytics (hours, streak, Taste DNA), admin unlock, and member ID. |
-| **⚙️ Settings & Preferences** | `ui/screens/settings/` | mpvEx-parity settings hub: video buffer preferences, subtitle typography customization (colors, fonts, sizes), 7 theme accents (AMOLED black), gestures, and audio boost. |
-| **ℹ️ About StreamHub** | `ui/screens/about/` | Application credits, high-performance ExoPlayer architecture details, ARM64 build diagnostics, and official Telegram bot / GitHub repository links. |
-| **✨ Splash Screen** | `ui/screens/splash/` | 120fps opening animation with animated SVG waveforms, ambient radial neon glow, and warm catalog pre-read gate. |
+1. **`Core/` — Security & Config**:
+   - Pure C# domain models, `BackendConfig`, `WindowsVaultStorage` (Windows DPAPI `DataProtectionScope.CurrentUser`), `WindowsDeviceIdentity`, `AccessGateService`, and build-time `GeneratedSecrets.g.cs`.
+2. **`Data/` — Networking & Repositories**:
+   - `HighThroughputHttpClient` (2 MB TCP receive buffers + stall eviction), `CloudflareCatalogClient`, `CatalogRepository`, `DownloadManagerService`, `WatchHistoryService`, and `MyListService`.
+3. **`Player/` — Direct3D11 `libmpv` Engine**:
+   - P/Invoke bindings to `libmpv-2.dll` (`vo=gpu-next`, `gpu-api=d3d11`, `hwdec=auto-safe`, `demuxer-max-bytes=256MB`), native `libass` anime subtitles, instant audio switching, and 200% volume boost.
+4. **`Input/` & `NativeOS/` — Desktop & Hardware Integration**:
+   - `KeyboardShortcutRouter`, `GamepadController` (`Windows.Gaming.Input`), `WindowBackdropHelper` (Mica/Acrylic + borderless fullscreen + Win32 child `HWND`), and `MediaTransportService` (Windows SMTC hardware keys).
+5. **`UI/` — WinUI 3 Pages & Controls**:
+   - Modular pages (`AccessGatePage`, `MainShellPage`, `HomePage`, `DetailsPage`, `PlayerPage`, `MiniPlayerWindow`, `DownloadsPage`, `MyListPage`, `HistoryPage`, `SettingsPage`, etc.) and safe `DialogHostHelper`.
 
 ---
 
-## ⚡ How Video Streaming Works (The Journey of a Video Chunk)
-
-When you tap on any movie or episode, here is the exact journey data takes in under 1 second:
+## ⚡ Streaming & Dual-Slot Security Design
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor User as 👤 User
-    participant UI as 🎨 PlayerScreen (UI)
-    participant Engine as 🎬 ExoPlayer & Extractor
+    participant UI as 🎨 Player UI (Android / Windows)
+    participant Engine as 🎬 ExoPlayer / libmpv
     participant Worker as ⚡ Cloudflare Worker
-    participant Storage as 🖥️ Serv00 Storage
+    participant Storage as 🖥️ Upstream Storage
 
-    User->>UI: Taps "Watch Now" (e.g. Episode 1)
-    UI->>Engine: Prepare stream URL with saved watch position
-    Engine->>Worker: HTTP Range request (bytes=0-2097151) [2 MB chunk]
-    Worker->>Storage: Proxies request with 2 MB TCP window scaling
-    Storage-->>Worker: Sends raw video bytes
-    Worker-->>Engine: Returns bytes with 15ms Anycast latency
-    Engine->>Engine: SmartMatroskaExtractor decodes audio/video frames
-    Engine->>UI: Renders first keyframe on screen
-    Note over UI: Playback begins smoothly in < 1 second!
+    User->>UI: Taps "Watch Now"
+    UI->>Engine: Prepare stream URL with saved resume position
+    Engine->>Worker: HTTP Range request (2 MB TCP window)
+    Worker->>Storage: Proxies Range request
+    Storage-->>Worker: Streams raw video bytes
+    Worker-->>Engine: Returns bytes via Cloudflare Anycast
+    Engine->>UI: Renders keyframe in < 1 second
 ```
 
----
-
-## 🔒 Security & Privacy Guarantees
-
-StreamHub is designed so that the public open-source repository can be browsed safely by anyone without compromising production security:
-
-1. **Zero Secrets in Code**: All API keys, master passwords, and release keystores live strictly in GitHub Secrets and local uncommitted `local.properties`.
-2. **Bytecode Scrambling (R8 Minification)**: Production APKs are minified and obfuscated with R8, scrambling classes and variables into unreadable identifiers.
-3. **Debug Logs Stripped**: All `Log.d`, `Log.v`, and `Log.i` statements are erased from bytecode during compilation, preventing stream URLs or device IDs from leaking.
-4. **Cloudflare Edge Write Protection**: All database modification endpoints (`PUT`, `DELETE`, `POST`) require secret Admin Password authorization at the Cloudflare edge.
-5. **Hardware-Locked VIP Vouchers**: VIP codes are cryptographically bound to the user's device hardware hash, preventing code sharing across multiple devices.
-
----
-
-## 📖 Glossary for Beginners
-
-- **ExoPlayer / Media3**: Google's official media playback library for Android.
-- **Jetpack Compose**: Android's modern declarative UI toolkit (writing UI with Kotlin functions instead of old XML files).
-- **Cloudflare Worker**: A serverless program running across 300+ edge data centers with 10–15ms response times.
-- **Cloudflare D1**: Serverless relational SQLite database (5 GB storage) acting as the permanent master source of truth.
-- **Cloudflare KV**: High-speed edge cache holding category-sharded catalog snapshots capped at 80% (20 MB) with zero truncation risk.
-- **Matroska / MKV**: A flexible video container file format that can hold multiple audio languages, subtitles, and chapter markers in a single file.
-- **Cues Index**: An internal index at the end of an MKV file that tells the player where each timestamp lives in bytes, enabling instant seeking.
-- **ETag / HTTP 304**: A smart web caching system. If the catalog hasn't changed since your last visit, Cloudflare says *"304 Not Modified"* and sends 0 bytes, saving battery and data.
+### Security & Privacy Guarantees
+1. **Zero Secrets in Source**: API keys are injected at build time (`local.properties` / `windows/secrets.props` / GitHub Secrets); Owner & VIP credentials live exclusively in Cloudflare Worker Secrets.
+2. **Server-Issued Signed Tokens**: `/api/auth/owner` and `/api/vouchers/redeem` issue HMAC-signed Bearer `adminToken` and `syncToken` payloads.
+3. **Dual-Slot Phone + PC VIP Vouchers**: Each `SH-XXXX-YYYY-ZZZZ` code supports 1 Android slot (`bound_device_id`) and 1 Windows PC slot (`bound_pc_device_id`) on a shared 30-day pass, rejecting additional unauthorized devices with `BOUND_TO_ANOTHER_DEVICE`.
+4. **Release Hardening**: Android release builds use R8 minification and log stripping; Windows release builds strip debug symbols and strip `SecureLogger` calls via `[Conditional("DEBUG")]`.

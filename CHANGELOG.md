@@ -1,6 +1,20 @@
 # StreamHub Official Changelog & Release History 🚀
 
-All notable architectural milestones, performance optimizations, and visual updates for the **StreamHub** Android ecosystem are documented in this file.
+All notable architectural milestones, performance optimizations, and visual updates for the **StreamHub (Android & Windows PC)** ecosystem are documented in this file.
+
+---
+
+### What's New in StreamHub v4.8.458 (Android + Windows PC) 🚀
+
+- 🖥️ **Windows PC Native Client (`windows/app/`) & Dual-Platform CI**:
+  - Added full native C# (.NET 8) + WinUI 3 desktop client with `StreamHub.ico` branding, Direct3D11 `libmpv-2.dll` (`vo=gpu-next`, `hwdec=auto-safe`), Win32 child `HWND` host (`WindowBackdropHelper`), detachable `MiniPlayerWindow`, SMTC media transport keys, and XInput/Gamepad navigation.
+  - Hardened all dialog hosts (`DialogHostHelper.TryShowAsync`), `async void` event handlers, and `DownloadManagerService` (45s per-read timeout, `DriveInfo` pre-check, HTTP 416 handling, DOS-safe filenames, debounced registry saves).
+  - Updated [`.github/workflows/release.yml`](.github/workflows/release.yml) to build and publish **both** signed Android APKs (`StreamHub-arm64-release.apk`, `StreamHub-arm32-release.apk`) and `StreamHub-Windows-x64.zip` (bundled with `libmpv-2.dll`).
+- 📱 **Android Stabilization & Lifecycle Hardening (`android/app/`)**:
+  - Re-homed Android Gradle module cleanly to `android/app/` alongside `windows/app/`.
+  - Hardened `DownloadManager`, `HttpRangeResumeEngine`, `StorageCacheManager`, lifecycle-guarded navigation (`safeNavigate`/`safePopBack` on `Lifecycle.State.RESUMED`), home scroll preservation, and `PlayerScreen` / `PlayerSubtitlesEngine` stability.
+- ☁️ **Cloudflare Worker Dual-Slot Vouchers & D1 Auto-Migration (`cloudflare/worker.js`, `cloudflare/schema.sql`)**:
+  - Added dual-slot Phone + PC hardware binding (`bound_pc_device_id`, `pc_device_model`) and `ensureVoucherDualSlotSchema(env.DB)` auto-migration on `/api/vouchers*` endpoints.
 
 ---
 

@@ -1,0 +1,250 @@
+<Page
+    x:Class="StreamHub.Windows.UI.Pages.MyProfilePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="{StaticResource ShBgDarkBrush}">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled">
+        <StackPanel Padding="32,18,32,40" Spacing="20" HorizontalAlignment="Stretch">
+
+            <!-- Top Bar: Back · My Profile · Edit profile pill -->
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
+                <Button
+                    Style="{StaticResource ShPillButtonStyle}"
+                    Width="40"
+                    Height="40"
+                    Padding="0"
+                    CornerRadius="20"
+                    Background="#18FFFFFF"
+                    BorderBrush="#24FFFFFF"
+                    ToolTipService.ToolTip="Back (Esc)"
+                    Click="OnBackClicked">
+                    <FontIcon Glyph="&#xE72B;" FontSize="15" />
+                </Button>
+
+                <TextBlock
+                    Grid.Column="1"
+                    Text="My Profile"
+                    FontSize="24"
+                    FontWeight="Bold"
+                    Foreground="{StaticResource ShTextPrimaryBrush}"
+                    VerticalAlignment="Center" />
+
+                <Button
+                    Grid.Column="2"
+                    Click="OnEditProfileClicked"
+                    Padding="14,8"
+                    CornerRadius="16"
+                    Background="#1B1D29"
+                    BorderBrush="#2C3042"
+                    BorderThickness="1">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE70F;" FontSize="13" Foreground="{StaticResource ShPrimaryRedBrush}" />
+                        <TextBlock Text="Edit profile" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <!-- Hero Profile Card -->
+            <Border CornerRadius="22" Background="#14161F" BorderBrush="#22FFFFFF" BorderThickness="1">
+                <Grid>
+                    <Image x:Name="CustomBgImage" Stretch="UniformToFill" Opacity="0.32" Visibility="Collapsed" />
+                    <Grid Padding="24" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="20">
+                        <Border
+                            x:Name="AvatarBadge"
+                            Width="76"
+                            Height="76"
+                            CornerRadius="38"
+                            Background="#4A0D12"
+                            BorderBrush="#E50914"
+                            BorderThickness="2"
+                            VerticalAlignment="Center">
+                            <Grid>
+                                <Ellipse x:Name="AvatarEllipse" Width="72" Height="72" Visibility="Collapsed">
+                                    <Ellipse.Fill>
+                                        <ImageBrush x:Name="AvatarImageBrush" Stretch="UniformToFill" />
+                                    </Ellipse.Fill>
+                                </Ellipse>
+                                <FontIcon x:Name="AvatarGlyph" Glyph="&#xE7C1;" FontSize="30" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Grid>
+                        </Border>
+
+                        <StackPanel Grid.Column="1" Spacing="5" VerticalAlignment="Center">
+                            <TextBlock x:Name="DisplayNameText" Text="StreamHub Member" FontSize="22" FontWeight="Bold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                            <TextBlock x:Name="TaglineText" Text="Your cinema universe on desktop" FontSize="13" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                            <Button
+                                Click="OnCopyIdClicked"
+                                Margin="0,4,0,0"
+                                Padding="12,5"
+                                CornerRadius="10"
+                                Background="#1FFFFFFF"
+                                BorderBrush="#28FFFFFF"
+                                BorderThickness="1">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock x:Name="MemberIdPillText" Text="ID: SH-0001" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                    <FontIcon Glyph="&#xE8C8;" FontSize="11" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+
+                        <Border
+                            Grid.Column="2"
+                            Padding="14,7"
+                            CornerRadius="14"
+                            Background="#33F59E0B"
+                            BorderBrush="#66F59E0B"
+                            BorderThickness="1"
+                            VerticalAlignment="Top">
+                            <TextBlock x:Name="TierBadgeText" Text="&#x2726; OWNER" FontSize="12" FontWeight="Bold" Foreground="#FBBF24" />
+                        </Border>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- OVERVIEW 2x3 Metric Grid -->
+            <StackPanel Spacing="10">
+                <TextBlock Text="OVERVIEW" FontSize="11" FontWeight="Bold" CharacterSpacing="140" Foreground="{StaticResource ShTextSecondaryBrush}" Margin="4,0,0,0" />
+
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="14" RowDefinitions="Auto,Auto,Auto" RowSpacing="14">
+                    <!-- 1. In progress -->
+                    <Button Grid.Row="0" Grid.Column="0" Click="OnHistoryMetricClicked" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="20,18" CornerRadius="18" Background="#14161F" BorderBrush="#20FFFFFF" BorderThickness="1">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Spacing="4">
+                                <TextBlock x:Name="InProgressCountText" Text="0" FontSize="26" FontWeight="Bold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                <TextBlock Text="In progress" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                <TextBlock Text="Ready to resume" FontSize="12" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                            </StackPanel>
+                            <Border Grid.Column="1" Width="44" Height="44" CornerRadius="22" Background="#2238BDF8" VerticalAlignment="Top">
+                                <FontIcon Glyph="&#xE768;" FontSize="16" Foreground="#38BDF8" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                    </Button>
+
+                    <!-- 2. Completed -->
+                    <Button Grid.Row="0" Grid.Column="1" Click="OnHistoryMetricClicked" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="20,18" CornerRadius="18" Background="#14161F" BorderBrush="#20FFFFFF" BorderThickness="1">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Spacing="4">
+                                <TextBlock x:Name="CompletedCountText" Text="0" FontSize="26" FontWeight="Bold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                <TextBlock Text="Completed" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                <TextBlock Text="Marked as watched" FontSize="12" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                            </StackPanel>
+                            <Border Grid.Column="1" Width="44" Height="44" CornerRadius="22" Background="#2210B981" VerticalAlignment="Top">
+                                <FontIcon Glyph="&#xEB52;" FontSize="16" Foreground="#10B981" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                    </Button>
+
+                    <!-- 3. Library -->
+                    <Button Grid.Row="1" Grid.Column="0" Click="OnLibraryMetricClicked" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="20,18" CornerRadius="18" Background="#14161F" BorderBrush="#20FFFFFF" BorderThickness="1">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Spacing="4">
+                                <TextBlock x:Name="LibraryCountText" Text="0" FontSize="26" FontWeight="Bold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                <TextBlock Text="Library" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                <TextBlock Text="Saved titles" FontSize="12" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                            </StackPanel>
+                            <Border Grid.Column="1" Width="44" Height="44" CornerRadius="22" Background="#22A855F7" VerticalAlignment="Top">
+                                <FontIcon Glyph="&#xE8A4;" FontSize="16" Foreground="#A855F7" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                    </Button>
+
+                    <!-- 4. Tracked time -->
+                    <Border Grid.Row="1" Grid.Column="1" Padding="20,18" CornerRadius="18" Background="#14161F" BorderBrush="#20FFFFFF" BorderThickness="1">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Spacing="4">
+                                <TextBlock x:Name="TrackedTimeText" Text="0.0h" FontSize="26" FontWeight="Bold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                <TextBlock Text="Tracked time" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                <TextBlock Text="From playback progress" FontSize="12" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                            </StackPanel>
+                            <Border Grid.Column="1" Width="44" Height="44" CornerRadius="22" Background="#22F59E0B" VerticalAlignment="Top">
+                                <FontIcon Glyph="&#xE734;" FontSize="16" Foreground="#F59E0B" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                    </Border>
+
+                    <!-- 5. This week -->
+                    <Button Grid.Row="2" Grid.Column="0" Click="OnHistoryMetricClicked" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="20,18" CornerRadius="18" Background="#14161F" BorderBrush="#20FFFFFF" BorderThickness="1">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Spacing="4">
+                                <TextBlock x:Name="ThisWeekCountText" Text="0" FontSize="26" FontWeight="Bold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                <TextBlock Text="This week" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                <TextBlock Text="Recent activity" FontSize="12" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                            </StackPanel>
+                            <Border Grid.Column="1" Width="44" Height="44" CornerRadius="22" Background="#22EC4899" VerticalAlignment="Top">
+                                <FontIcon Glyph="&#xEA8F;" FontSize="16" Foreground="#EC4899" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                    </Button>
+
+                    <!-- 6. Streak -->
+                    <Border Grid.Row="2" Grid.Column="1" Padding="20,18" CornerRadius="18" Background="#14161F" BorderBrush="#20FFFFFF" BorderThickness="1">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Spacing="4">
+                                <TextBlock x:Name="StreakText" Text="0d" FontSize="26" FontWeight="Bold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                <TextBlock Text="Streak" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                <TextBlock x:Name="StreakSubtitleText" Text="Start watching today" FontSize="12" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                            </StackPanel>
+                            <Border Grid.Column="1" Width="44" Height="44" CornerRadius="22" Background="#22FF5722" VerticalAlignment="Top">
+                                <FontIcon Glyph="&#xE945;" FontSize="16" Foreground="#FF5722" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                        </Grid>
+                    </Border>
+                </Grid>
+            </StackPanel>
+
+            <!-- TASTE PROFILE -->
+            <StackPanel Spacing="10">
+                <TextBlock Text="TASTE PROFILE" FontSize="11" FontWeight="Bold" CharacterSpacing="140" Foreground="{StaticResource ShTextSecondaryBrush}" Margin="4,0,0,0" />
+
+                <Border Padding="22" CornerRadius="20" Background="#14161F" BorderBrush="#22FFFFFF" BorderThickness="1">
+                    <StackPanel Spacing="16">
+                        <StackPanel Orientation="Horizontal" Spacing="14">
+                            <Border Width="44" Height="44" CornerRadius="22" Background="#22E50914">
+                                <FontIcon Glyph="&#xE734;" FontSize="18" Foreground="#E50914" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Border>
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="Taste DNA" FontSize="11" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                                <TextBlock x:Name="TasteDnaText" Text="Genre Explorer" FontSize="18" FontWeight="Bold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                                <TextBlock Text="Based on saved titles, watch history &amp; catalog types." FontSize="12" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="Media Catalog Distribution" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource ShTextPrimaryBrush}" />
+                            <TextBlock x:Name="LeaningLabelText" Grid.Column="1" Text="Balanced mix" FontSize="12" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                        </Grid>
+
+                        <Border Height="8" CornerRadius="4" Background="#1E202B">
+                            <Grid x:Name="DistributionBarGrid">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition x:Name="MovieDistCol" Width="1*" />
+                                    <ColumnDefinition x:Name="AnimeDistCol" Width="1*" />
+                                    <ColumnDefinition x:Name="SeriesDistCol" Width="1*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Background="#38BDF8" CornerRadius="4,0,0,4" />
+                                <Border Grid.Column="1" Background="#E50914" />
+                                <Border Grid.Column="2" Background="#10B981" CornerRadius="0,4,4,0" />
+                            </Grid>
+                        </Border>
+
+                        <Grid ColumnDefinitions="*,*,*">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Ellipse Width="8" Height="8" Fill="#38BDF8" VerticalAlignment="Center" />
+                                <TextBlock x:Name="MoviesPctText" Text="Movies 0%" FontSize="12" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                <Ellipse Width="8" Height="8" Fill="#E50914" VerticalAlignment="Center" />
+                                <TextBlock x:Name="AnimePctText" Text="Anime 0%" FontSize="12" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                                <Ellipse Width="8" Height="8" Fill="#10B981" VerticalAlignment="Center" />
+                                <TextBlock x:Name="SeriesPctText" Text="Series 0%" FontSize="12" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                            </StackPanel>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+        </StackPanel>
+    </ScrollViewer>
+</Page>

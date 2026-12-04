@@ -1,0 +1,736 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading.Tasks;
+using StreamHub.Windows.Core.Models;
+using StreamHub.Windows.Core.Security;
+using StreamHub.Windows.Data.Api;
+
+namespace StreamHub.Windows.Data.User;
+
+/// <summary>
+/// Manages synced User Profile, My List, and Watch History continuity between Phone &amp; PC.
+/// </summary>
+public sealed class ProfileAndSyncService
+{
+    private static readonly string StoreFile = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "StreamHub",
+        "profile_sync.json");
+
+    private static readonly string MetaFile = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "StreamHub",
+        "profile_sync_meta.json");
+
+    private sealed class ProfileSyncMeta
+    {
+        public long ProfileUpdatedAt { get; set; }
+        public long MyListUpdatedAt { get; set; }
+        public long WatchHistoryUpdatedAt { get; set; }
+        public long RecentSearchesUpdatedAt { get; set; }
+        public long MyListClearedAt { get; set; }
+        public long WatchHistoryClearedAt { get; set; }
+        public Dictionary<string, long> DeletedMyListIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, long> DeletedHistoryIds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private readonly object _lock = new();
+    private readonly System.Threading.SemaphoreSlim _syncOpGate = new(1, 1);
+    private readonly System.Threading.Timer _debouncedPushTimer;
+    private readonly PairingAndSyncClient _client;
+    private readonly AccessGateService _accessGate;
+    private readonly MyListService _myList;
+    private readonly WatchHistoryService _history;
+    private readonly StorageAndPrefsService _storage;
+
+    private ProfileSyncMeta _meta = new();
+    private volatile bool _isApplyingRemote;
+    private volatile bool _syncDirty;
+    private long _lastSyncedPayloadUtcMs;
+
+    public SyncedUserProfile CurrentProfile { get; private set; } = new();
+    public event Action? ProfileUpdated;
+
+    public ProfileAndSyncService(
+        PairingAndSyncClient client,
+        AccessGateService accessGate,
+        MyListService myList,
+        WatchHistoryService history,
+        StorageAndPrefsService storage)
+    {
+        _client = client;
+        _accessGate = accessGate;
+        _myList = myList;
+        _history = history;
+        _storage = storage;
+        _debouncedPushTimer = new System.Threading.Timer(
+            _ => _ = PushSnapshotAsync(),
+            null,
+            System.Threading.Timeout.Infinite,
+            System.Threading.Timeout.Infinite);
+        Load();
+        LoadMeta();
+
+        _myList.LocalMyListMutated += OnLocalMyListMutated;
+        _history.LocalHistoryMutated += OnLocalHistoryMutated;
+        _storage.LocalRecentSearchesMutated += OnLocalRecentSearchesMutated;
+    }
+
+    public static readonly IReadOnlyList<PresetAvatarInfo> PresetAvatars =
+    [
+        new(0, "Cyber Samurai", "Cyber", "#E50914", "#4A0D12", "\uE7C1", "avatar_cyber_samurai.png"),
+        new(1, "Neon Phantom", "Cyber", "#A855F7", "#2B1147", "\uE77B", "avatar_neon_phantom.png"),
+        new(2, "Cosmic Voyager", "Sci-Fi", "#38BDF8", "#0F2B47", "\uE709", "avatar_cosmic_voyager.png"),
+        new(3, "Mecha Titan", "Cyber", "#F59E0B", "#3F290A", "\uE964", "avatar_mecha_titan.png"),
+        new(4, "Noir Detective", "Cinema", "#2DD4BF", "#0D2F2C", "\uE721", "avatar_noir_detective.png"),
+        new(5, "Film Director", "Cinema", "#EC4899", "#42112B", "\uE714", "avatar_film_director.png"),
+        new(6, "Retro Cinephile", "Cinema", "#38BDF8", "#102D3E", "\uE8B2", "avatar_retro_cinephile.png"),
+        new(7, "Golden Maestro", "Classic", "#EAB308", "#3B2E08", "\uE734", "avatar_golden_maestro.png"),
+        new(8, "Shadow Shinobi", "Mythic", "#F43F5E", "#3F0D18", "\uE8D7", "avatar_shadow_shinobi.png"),
+        new(9, "Solar Valkyrie", "Mythic", "#FB923C", "#42210C", "\uE706", "avatar_solar_valkyrie.png"),
+        new(10, "Arcane Sorcerer", "Fantasy", "#8B5CF6", "#27184A", "\uE735", "avatar_arcane_sorcerer.png"),
+        new(11, "Frost Viking", "Mythic", "#60A5FA", "#122645", "\uE7E3", "avatar_frost_viking.png"),
+        new(12, "Urban Wolf", "Creatures", "#94A3B8", "#1E293B", "\uE946", "avatar_urban_wolf.png"),
+        new(13, "Kitsune Fox", "Creatures", "#F97316", "#431D08", "\uE95E", "avatar_kitsune_fox.png"),
+        new(14, "Midnight Owl", "Creatures", "#6366F1", "#1B1D4A", "\uE708", "avatar_midnight_owl.png"),
+        new(15, "Mecha Panther", "Creatures", "#14B8A6", "#0D2E2B", "\uE7B5", "avatar_mecha_panther.png"),
+        new(16, "Chill Panda", "Creatures", "#22C55E", "#0C331C", "\uE890", "avatar_chill_panda.png"),
+        new(17, "Stellar Idol", "Anime", "#F472B6", "#451531", "\uEB51", "avatar_stellar_idol.png"),
+        new(18, "Crimson Rebel", "Anime", "#EF4444", "#450D0D", "\uE945", "avatar_crimson_rebel.png"),
+        new(19, "Lo-Fi Dreamer", "Chill", "#34D399", "#0D3528", "\uE8D6", "avatar_lofi_dreamer.png"),
+    ];
+
+    public PresetAvatarInfo GetCurrentPreset()
+    {
+        var idx = Math.Clamp(CurrentProfile.AvatarPresetIndex, 0, PresetAvatars.Count - 1);
+        return PresetAvatars[idx];
+    }
+
+    public void UpdateLocalProfile(
+        string customName,
+        string customTagline,
+        int presetIndex,
+        string? avatarUri = null,
+        string? backgroundUri = null)
+    {
+        lock (_lock)
+        {
+            var memberId = string.IsNullOrWhiteSpace(CurrentProfile.MemberId)
+                ? $"SH-{Guid.NewGuid().ToString("N")[..4].ToUpperInvariant()}"
+                : CurrentProfile.MemberId;
+            CurrentProfile = new SyncedUserProfile
+            {
+                CustomName = customName.Trim(),
+                CustomTagline = customTagline.Trim(),
+                AvatarPresetIndex = Math.Clamp(presetIndex, 0, PresetAvatars.Count - 1),
+                MemberId = memberId,
+                AvatarUri = avatarUri is null ? CurrentProfile.AvatarUri : avatarUri.Trim(),
+                BackgroundUri = backgroundUri is null ? CurrentProfile.BackgroundUri : backgroundUri.Trim()
+            };
+            _meta.ProfileUpdatedAt = NextTimestamp(_meta.ProfileUpdatedAt);
+            Save();
+            SaveMeta();
+        }
+        ProfileUpdated?.Invoke();
+        _ = PushSnapshotAsync();
+    }
+
+    private static long NextTimestamp(long existing) =>
+        Math.Max(existing + 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+
+    private void ScheduleDebouncedPush(int delayMs)
+    {
+        if (string.IsNullOrWhiteSpace(_accessGate.SyncId)) return;
+        _debouncedPushTimer.Change(Math.Max(200, delayMs), System.Threading.Timeout.Infinite);
+    }
+
+    private void OnLocalMyListMutated(IReadOnlyCollection<string> upsertedIds, IReadOnlyCollection<string> removedIds, bool clearedAll)
+    {
+        if (_isApplyingRemote) return;
+        lock (_lock)
+        {
+            var ts = NextTimestamp(_meta.MyListUpdatedAt);
+            _meta.MyListUpdatedAt = ts;
+            if (clearedAll)
+            {
+                _meta.MyListClearedAt = ts;
+                _meta.DeletedMyListIds.Clear();
+            }
+            else
+            {
+                foreach (var id in upsertedIds) _meta.DeletedMyListIds.Remove(id);
+                foreach (var id in removedIds) _meta.DeletedMyListIds[id] = ts;
+                PruneTombstones(_meta.DeletedMyListIds, _meta.MyListClearedAt);
+            }
+            SaveMeta();
+        }
+        _syncDirty = true;
+        ScheduleDebouncedPush(450);
+    }
+
+    private void OnLocalHistoryMutated(IReadOnlyCollection<string> upsertedIds, IReadOnlyCollection<string> removedIds, bool clearedAll)
+    {
+        if (_isApplyingRemote) return;
+        lock (_lock)
+        {
+            var ts = NextTimestamp(_meta.WatchHistoryUpdatedAt);
+            _meta.WatchHistoryUpdatedAt = ts;
+            if (clearedAll)
+            {
+                _meta.WatchHistoryClearedAt = ts;
+                _meta.DeletedHistoryIds.Clear();
+            }
+            else
+            {
+                foreach (var id in upsertedIds) _meta.DeletedHistoryIds.Remove(id);
+                foreach (var id in removedIds) _meta.DeletedHistoryIds[id] = ts;
+                PruneTombstones(_meta.DeletedHistoryIds, _meta.WatchHistoryClearedAt);
+            }
+            SaveMeta();
+        }
+        _syncDirty = true;
+        bool immediate = clearedAll || removedIds.Count > 0;
+        ScheduleDebouncedPush(immediate ? 450 : 3500);
+    }
+
+    private void OnLocalRecentSearchesMutated()
+    {
+        if (_isApplyingRemote) return;
+        lock (_lock)
+        {
+            _meta.RecentSearchesUpdatedAt = NextTimestamp(_meta.RecentSearchesUpdatedAt);
+            SaveMeta();
+        }
+        _syncDirty = true;
+        ScheduleDebouncedPush(450);
+    }
+
+    public string ExportFullBackupJson()
+    {
+        var bundle = new Dictionary<string, object?>
+        {
+            ["formatVersion"] = 2,
+            ["platform"] = "WINDOWS",
+            ["exportedAtUtcMs"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            ["profile"] = CurrentProfile,
+            ["myListIds"] = _myList.GetAllIds().ToList(),
+            ["myListEntries"] = _myList.GetAllEntries().ToList(),
+            ["customCollections"] = _myList.GetCustomCollections().ToList(),
+            ["watchHistory"] = _history.GetAllRecent().ToList(),
+            ["recentSearches"] = _storage.RecentSearches.ToList(),
+            ["windowsPrefs"] = _storage.ExportPrefsElement()
+        };
+        return JsonSerializer.Serialize(bundle, new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    public int RestoreFullBackupJson(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        int imported = 0;
+
+        // Support Android v2 AppBackupPayload OR Windows CloudSyncPayload v1/v2
+        var profileEl = root.TryGetProperty("profile", out var p1) ? p1 :
+            (root.TryGetProperty("userProfile", out var p2) ? p2 : default);
+        if (profileEl.ValueKind == JsonValueKind.Object)
+        {
+            var prof = profileEl.Deserialize<SyncedUserProfile>(new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            if (prof is not null)
+            {
+                MergeIncomingProfile(prof);
+                imported++;
+            }
+        }
+
+        if (root.TryGetProperty("customCollections", out var colEl) && colEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var c in colEl.EnumerateArray())
+            {
+                var name = c.GetString();
+                if (!string.IsNullOrWhiteSpace(name)) _myList.AddCustomCollection(name);
+            }
+        }
+
+        if (root.TryGetProperty("myListEntries", out var entriesEl) && entriesEl.ValueKind == JsonValueKind.Array)
+        {
+            var entries = entriesEl.Deserialize<List<MyListEntry>>(new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+            foreach (var e in entries)
+            {
+                if (string.IsNullOrWhiteSpace(e.MediaId)) continue;
+                _myList.SetCollection(e.MediaId, e.Collection, e.IsFavorite);
+                imported++;
+            }
+        }
+        else if (root.TryGetProperty("myListIds", out var idsEl) && idsEl.ValueKind == JsonValueKind.Array)
+        {
+            var ids = idsEl.Deserialize<List<string>>() ?? [];
+            _myList.MergeFromCloud(ids);
+            imported += ids.Count;
+        }
+        else if (root.TryGetProperty("watchlist", out var wlEl) && wlEl.ValueKind == JsonValueKind.Array)
+        {
+            var legacyIds = new List<string>();
+            foreach (var x in wlEl.EnumerateArray())
+            {
+                if (x.ValueKind == JsonValueKind.String)
+                {
+                    var s = x.GetString();
+                    if (!string.IsNullOrWhiteSpace(s)) legacyIds.Add(s);
+                }
+                else if (x.ValueKind == JsonValueKind.Object)
+                {
+                    var mediaId = x.TryGetProperty("mediaId", out var mId) ? mId.GetString() : null;
+                    if (string.IsNullOrWhiteSpace(mediaId)) continue;
+                    var col = x.TryGetProperty("collection", out var cProp) ? (cProp.GetString() ?? "Favorites") : "Favorites";
+                    bool fav = !x.TryGetProperty("isFavorite", out var fProp) || fProp.ValueKind != JsonValueKind.False;
+                    _myList.SetCollection(mediaId, col, fav);
+                    imported++;
+                }
+            }
+            if (legacyIds.Count > 0)
+            {
+                _myList.MergeFromCloud(legacyIds);
+                imported += legacyIds.Count;
+            }
+        }
+
+        if (root.TryGetProperty("watchHistory", out var histEl) && histEl.ValueKind == JsonValueKind.Array)
+        {
+            var hist = histEl.Deserialize<List<PlaybackProgress>>(new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+            bool isAndroidBackup = root.TryGetProperty("header", out _);
+            var reconciled = hist.Select(h => ReconcileIncomingProgress(h, isAndroidBackup ? "ANDROID" : "")).ToList();
+            _history.MergeFromCloud(reconciled);
+            imported += reconciled.Count;
+        }
+
+        var searchEl = root.TryGetProperty("recentSearches", out var s1) ? s1 :
+            (root.TryGetProperty("searchHistory", out var s2) ? s2 : default);
+        if (searchEl.ValueKind == JsonValueKind.Array)
+        {
+            var terms = searchEl.Deserialize<List<string>>() ?? [];
+            _storage.MergeRecentSearches(terms);
+            imported += terms.Count;
+        }
+
+        if (root.TryGetProperty("windowsPrefs", out var prefsEl) && prefsEl.ValueKind == JsonValueKind.Object)
+        {
+            if (_storage.ImportPrefsElement(prefsEl)) imported++;
+        }
+
+        lock (_lock)
+        {
+            _meta.ProfileUpdatedAt = NextTimestamp(_meta.ProfileUpdatedAt);
+            _meta.MyListUpdatedAt = NextTimestamp(_meta.MyListUpdatedAt);
+            _meta.WatchHistoryUpdatedAt = NextTimestamp(_meta.WatchHistoryUpdatedAt);
+            _meta.RecentSearchesUpdatedAt = NextTimestamp(_meta.RecentSearchesUpdatedAt);
+            SaveMeta();
+        }
+        ProfileUpdated?.Invoke();
+        _ = PushSnapshotAsync();
+        return imported;
+    }
+
+    public void ApplyIncomingSync(CloudSyncPayload? payload)
+    {
+        if (payload is null) return;
+
+        bool shouldPushBack = false;
+        _isApplyingRemote = true;
+        try
+        {
+            long effListCleared;
+            Dictionary<string, long> mergedListDeletes;
+            long listUpdatedAt;
+            long effHistCleared;
+            Dictionary<string, long> mergedHistDeletes;
+            bool allowProfileBlankOverwrite = false;
+            bool applyProfile = false;
+            bool replaceSearches = false;
+            bool mergeLegacySearches = false;
+            bool metaChanged = false;
+
+            lock (_lock)
+            {
+                // 1. Profile LWW
+                if (payload.Profile is not null)
+                {
+                    if (payload.ProfileUpdatedAt > _meta.ProfileUpdatedAt ||
+                        (payload.ProfileUpdatedAt == 0 && _meta.ProfileUpdatedAt == 0))
+                    {
+                        applyProfile = true;
+                        allowProfileBlankOverwrite = payload.ProfileUpdatedAt > _meta.ProfileUpdatedAt;
+                        if (payload.ProfileUpdatedAt > _meta.ProfileUpdatedAt)
+                        {
+                            _meta.ProfileUpdatedAt = payload.ProfileUpdatedAt;
+                            metaChanged = true;
+                        }
+                    }
+                    else if (_meta.ProfileUpdatedAt > payload.ProfileUpdatedAt)
+                    {
+                        shouldPushBack = true;
+                    }
+                }
+
+                // 2. RecentSearches LWW (supports clearing all searches -> [])
+                if (payload.RecentSearchesUpdatedAt > _meta.RecentSearchesUpdatedAt)
+                {
+                    replaceSearches = true;
+                    _meta.RecentSearchesUpdatedAt = payload.RecentSearchesUpdatedAt;
+                    metaChanged = true;
+                }
+                else if (_meta.RecentSearchesUpdatedAt > payload.RecentSearchesUpdatedAt)
+                {
+                    shouldPushBack = true;
+                }
+                else if (payload.RecentSearchesUpdatedAt == 0 && _meta.RecentSearchesUpdatedAt == 0 && payload.RecentSearches.Count > 0)
+                {
+                    mergeLegacySearches = true;
+                }
+
+                // 3. MyList CRDT LWW-Element-Set + Clear watermark
+                effListCleared = Math.Max(_meta.MyListClearedAt, payload.MyListClearedAt);
+                mergedListDeletes = MergeTombstones(_meta.DeletedMyListIds, payload.DeletedMyListIds, effListCleared);
+                if (effListCleared != _meta.MyListClearedAt ||
+                    !TombstonesEqual(mergedListDeletes, _meta.DeletedMyListIds))
+                {
+                    _meta.MyListClearedAt = effListCleared;
+                    _meta.DeletedMyListIds = mergedListDeletes;
+                    metaChanged = true;
+                }
+                if (payload.MyListUpdatedAt > _meta.MyListUpdatedAt)
+                {
+                    _meta.MyListUpdatedAt = payload.MyListUpdatedAt;
+                    metaChanged = true;
+                }
+                else if (_meta.MyListUpdatedAt > payload.MyListUpdatedAt ||
+                         _meta.MyListClearedAt > payload.MyListClearedAt ||
+                         HasExtraTombstones(_meta.DeletedMyListIds, payload.DeletedMyListIds))
+                {
+                    shouldPushBack = true;
+                }
+                listUpdatedAt = payload.MyListUpdatedAt;
+
+                // 4. WatchHistory CRDT LWW-Element-Set + Clear watermark
+                effHistCleared = Math.Max(_meta.WatchHistoryClearedAt, payload.WatchHistoryClearedAt);
+                mergedHistDeletes = MergeTombstones(_meta.DeletedHistoryIds, payload.DeletedHistoryIds, effHistCleared);
+                if (effHistCleared != _meta.WatchHistoryClearedAt ||
+                    !TombstonesEqual(mergedHistDeletes, _meta.DeletedHistoryIds))
+                {
+                    _meta.WatchHistoryClearedAt = effHistCleared;
+                    _meta.DeletedHistoryIds = mergedHistDeletes;
+                    metaChanged = true;
+                }
+                if (payload.WatchHistoryUpdatedAt > _meta.WatchHistoryUpdatedAt)
+                {
+                    _meta.WatchHistoryUpdatedAt = payload.WatchHistoryUpdatedAt;
+                    metaChanged = true;
+                }
+                else if (_meta.WatchHistoryUpdatedAt > payload.WatchHistoryUpdatedAt ||
+                         _meta.WatchHistoryClearedAt > payload.WatchHistoryClearedAt ||
+                         HasExtraTombstones(_meta.DeletedHistoryIds, payload.DeletedHistoryIds))
+                {
+                    shouldPushBack = true;
+                }
+
+                if (metaChanged) SaveMeta();
+            }
+
+            if (applyProfile && payload.Profile is not null)
+                MergeIncomingProfile(payload.Profile, allowProfileBlankOverwrite);
+
+            _myList.ApplyCloudMyList(payload.MyListIds, listUpdatedAt, effListCleared, mergedListDeletes);
+
+            _history.ApplyCloudHistory(
+                payload.WatchHistory.Select(h => ReconcileIncomingProgress(h, payload.SourcePlatform)),
+                effHistCleared,
+                mergedHistDeletes);
+
+            if (replaceSearches)
+                _storage.ReplaceRecentSearches(payload.RecentSearches);
+            else if (mergeLegacySearches)
+                _storage.MergeRecentSearches(payload.RecentSearches);
+
+            if (shouldPushBack)
+                _syncDirty = true;
+
+            ProfileUpdated?.Invoke();
+        }
+        finally
+        {
+            _isApplyingRemote = false;
+        }
+    }
+
+    private void MergeIncomingProfile(SyncedUserProfile incoming, bool allowBlankOverwrite = false)
+    {
+        lock (_lock)
+        {
+            CurrentProfile = new SyncedUserProfile
+            {
+                CustomName = allowBlankOverwrite
+                    ? incoming.CustomName
+                    : (!string.IsNullOrWhiteSpace(incoming.CustomName) ? incoming.CustomName : CurrentProfile.CustomName),
+                CustomTagline = allowBlankOverwrite
+                    ? incoming.CustomTagline
+                    : (!string.IsNullOrWhiteSpace(incoming.CustomTagline) ? incoming.CustomTagline : CurrentProfile.CustomTagline),
+                AvatarPresetIndex = allowBlankOverwrite || incoming.AvatarPresetIndex > 0 || string.IsNullOrWhiteSpace(CurrentProfile.CustomName)
+                    ? Math.Clamp(incoming.AvatarPresetIndex, 0, PresetAvatars.Count - 1)
+                    : CurrentProfile.AvatarPresetIndex,
+                MemberId = !string.IsNullOrWhiteSpace(incoming.MemberId) ? incoming.MemberId : CurrentProfile.MemberId,
+                // Preserve local PC custom image paths when Android sync omits them or sends unsafe scheme
+                AvatarUri = IsSafeAvatarOrBgUri(incoming.AvatarUri) ? incoming.AvatarUri : CurrentProfile.AvatarUri,
+                BackgroundUri = IsSafeAvatarOrBgUri(incoming.BackgroundUri) ? incoming.BackgroundUri : CurrentProfile.BackgroundUri
+            };
+            Save();
+        }
+    }
+
+    private static bool IsSafeAvatarOrBgUri(string? uri)
+    {
+        if (string.IsNullOrWhiteSpace(uri)) return false;
+        if (uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            uri.StartsWith("ms-appx://", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (uri.StartsWith(@"\\", StringComparison.Ordinal) ||
+            (Uri.TryCreate(uri, UriKind.Absolute, out var parsed) && parsed.IsUnc))
+            return false;
+        return Path.IsPathRooted(uri) && File.Exists(uri);
+    }
+
+    private static PlaybackProgress ReconcileIncomingProgress(PlaybackProgress p, string sourcePlatform = "")
+    {
+        var catalog = Core.AppServices.Current?.Catalog.Items;
+        var media = catalog?.FirstOrDefault(i => i.Id.Equals(p.MediaId, StringComparison.OrdinalIgnoreCase));
+        if (media is null) return p;
+
+        var ordered = Catalog.EpisodeOrderingService.NormalizeAndSort(media.Episodes);
+        if (ordered.Count == 0) return p;
+
+        // Reconcile Android 0-based episodeNumber index against Windows sorted EpisodeNumber
+        bool fromAndroid = !sourcePlatform.Equals("WINDOWS", StringComparison.OrdinalIgnoreCase);
+        int resolvedEpNum = p.EpisodeNumber;
+        if (!string.IsNullOrWhiteSpace(p.EpisodeTitle))
+        {
+            var titleIdx = ordered.FindIndex(e => e.Title.Equals(p.EpisodeTitle, StringComparison.OrdinalIgnoreCase));
+            if (titleIdx >= 0) resolvedEpNum = ordered[titleIdx].EpisodeNumber;
+        }
+        else if (fromAndroid && p.EpisodeNumber >= 0 && p.EpisodeNumber < ordered.Count)
+        {
+            resolvedEpNum = ordered[p.EpisodeNumber].EpisodeNumber;
+        }
+        else if (p.EpisodeNumber == 0 && ordered.Count >= 1)
+        {
+            resolvedEpNum = ordered[0].EpisodeNumber;
+        }
+
+        return new PlaybackProgress
+        {
+            MediaId = p.MediaId,
+            EpisodeNumber = Math.Max(1, resolvedEpNum),
+            PositionMs = p.PositionMs,
+            DurationMs = p.DurationMs,
+            LastUpdated = p.LastUpdated,
+            Title = string.IsNullOrWhiteSpace(p.Title) ? media.Title : p.Title,
+            PosterUrl = string.IsNullOrWhiteSpace(p.PosterUrl) ? media.PosterUrl : p.PosterUrl,
+            BackdropUrl = string.IsNullOrWhiteSpace(p.BackdropUrl) ? media.BannerUrl : p.BackdropUrl,
+            MediaType = !string.IsNullOrWhiteSpace(media.Category) ? media.Category : p.MediaType,
+            EpisodeTitle = p.EpisodeTitle,
+            SeasonNumber = p.SeasonNumber > 0 ? p.SeasonNumber : Math.Max(1, media.SeasonNumber),
+            IsCompleted = p.IsCompleted,
+            CompletedEpisodeIndices = p.CompletedEpisodeIndices
+        };
+    }
+
+    public async Task PullAndMergeAsync()
+    {
+        var syncId = _accessGate.SyncId;
+        if (string.IsNullOrWhiteSpace(syncId)) return;
+
+        await _syncOpGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            var deviceId = WindowsDeviceIdentity.GetHashedDeviceId();
+            var adminToken = Core.AppServices.Current?.AdminGate.GetValidAdminToken() ?? string.Empty;
+            var payload = await _client.FetchCloudSyncAsync(syncId, deviceId, _accessGate.SyncToken, adminToken).ConfigureAwait(false);
+            ApplyIncomingSync(payload);
+            _lastSyncedPayloadUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (_syncDirty)
+                await PushSnapshotCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _syncOpGate.Release();
+        }
+    }
+
+    public async Task PushSnapshotAsync()
+    {
+        var syncId = _accessGate.SyncId;
+        if (string.IsNullOrWhiteSpace(syncId)) return;
+
+        await _syncOpGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await PushSnapshotCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _syncOpGate.Release();
+        }
+    }
+
+    private async Task PushSnapshotCoreAsync()
+    {
+        var syncId = _accessGate.SyncId;
+        if (string.IsNullOrWhiteSpace(syncId)) return;
+        _debouncedPushTimer.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
+
+        SyncedUserProfile profileSnapshot;
+        ProfileSyncMeta metaSnapshot;
+        lock (_lock)
+        {
+            profileSnapshot = CurrentProfile;
+            metaSnapshot = new ProfileSyncMeta
+            {
+                ProfileUpdatedAt = _meta.ProfileUpdatedAt,
+                MyListUpdatedAt = _meta.MyListUpdatedAt,
+                WatchHistoryUpdatedAt = _meta.WatchHistoryUpdatedAt,
+                RecentSearchesUpdatedAt = _meta.RecentSearchesUpdatedAt,
+                MyListClearedAt = _meta.MyListClearedAt,
+                WatchHistoryClearedAt = _meta.WatchHistoryClearedAt,
+                DeletedMyListIds = new Dictionary<string, long>(_meta.DeletedMyListIds, StringComparer.OrdinalIgnoreCase),
+                DeletedHistoryIds = new Dictionary<string, long>(_meta.DeletedHistoryIds, StringComparer.OrdinalIgnoreCase)
+            };
+        }
+
+        var payload = new CloudSyncPayload
+        {
+            Profile = profileSnapshot,
+            MyListIds = _myList.GetAllIds().ToList(),
+            WatchHistory = _history.GetAllRecent().Take(50).ToList(),
+            RecentSearches = _storage.RecentSearches.Take(12).ToList(),
+            ProfileUpdatedAt = metaSnapshot.ProfileUpdatedAt,
+            MyListUpdatedAt = metaSnapshot.MyListUpdatedAt,
+            WatchHistoryUpdatedAt = metaSnapshot.WatchHistoryUpdatedAt,
+            RecentSearchesUpdatedAt = metaSnapshot.RecentSearchesUpdatedAt,
+            MyListClearedAt = metaSnapshot.MyListClearedAt,
+            WatchHistoryClearedAt = metaSnapshot.WatchHistoryClearedAt,
+            DeletedMyListIds = metaSnapshot.DeletedMyListIds,
+            DeletedHistoryIds = metaSnapshot.DeletedHistoryIds
+        };
+        var deviceId = WindowsDeviceIdentity.GetHashedDeviceId();
+        var adminToken = Core.AppServices.Current?.AdminGate.GetValidAdminToken() ?? string.Empty;
+        var ok = await _client.PushCloudSyncAsync(syncId, deviceId, payload, _accessGate.SyncToken, adminToken).ConfigureAwait(false);
+        _syncDirty = !ok;
+        if (ok) _lastSyncedPayloadUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    }
+
+    private static Dictionary<string, long> MergeTombstones(
+        IReadOnlyDictionary<string, long> local,
+        IReadOnlyDictionary<string, long> remote,
+        long clearedAtMs)
+    {
+        var merged = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in local)
+        {
+            if (kv.Value > clearedAtMs) merged[kv.Key] = kv.Value;
+        }
+        foreach (var kv in remote)
+        {
+            if (kv.Value > clearedAtMs && (!merged.TryGetValue(kv.Key, out var cur) || kv.Value > cur))
+                merged[kv.Key] = kv.Value;
+        }
+        PruneTombstones(merged, clearedAtMs);
+        return merged;
+    }
+
+    private static void PruneTombstones(Dictionary<string, long> dict, long clearedAtMs)
+    {
+        long cutoff = Math.Max(clearedAtMs, DateTimeOffset.UtcNow.AddDays(-30).ToUnixTimeMilliseconds());
+        foreach (var k in dict.Where(kv => kv.Value <= cutoff).Select(kv => kv.Key).ToList())
+            dict.Remove(k);
+
+        if (dict.Count > 100)
+        {
+            foreach (var k in dict.OrderBy(kv => kv.Value).Take(dict.Count - 100).Select(kv => kv.Key).ToList())
+                dict.Remove(k);
+        }
+    }
+
+    private static bool TombstonesEqual(IReadOnlyDictionary<string, long> a, IReadOnlyDictionary<string, long> b) =>
+        a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var v) && v == kv.Value);
+
+    private static bool HasExtraTombstones(IReadOnlyDictionary<string, long> local, IReadOnlyDictionary<string, long> remote) =>
+        local.Any(kv => !remote.TryGetValue(kv.Key, out var v) || kv.Value > v);
+
+    private void LoadMeta()
+    {
+        try
+        {
+            if (!File.Exists(MetaFile)) return;
+            var meta = JsonSerializer.Deserialize<ProfileSyncMeta>(File.ReadAllText(MetaFile));
+            if (meta is null) return;
+            meta.DeletedMyListIds = new Dictionary<string, long>(meta.DeletedMyListIds ?? new(), StringComparer.OrdinalIgnoreCase);
+            meta.DeletedHistoryIds = new Dictionary<string, long>(meta.DeletedHistoryIds ?? new(), StringComparer.OrdinalIgnoreCase);
+            _meta = meta;
+        }
+        catch (Exception ex)
+        {
+            Core.Diagnostics.SecureLogger.Warn("ProfileSync", $"Corrupted sync meta reset: {ex.Message}");
+        }
+    }
+
+    private void SaveMeta()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(MetaFile)!);
+        var tmp = $"{MetaFile}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(tmp, JsonSerializer.Serialize(_meta));
+            File.Move(tmp, MetaFile, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            Core.Diagnostics.SecureLogger.Warn("ProfileSync", $"Failed saving sync meta: {ex.Message}");
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+        }
+    }
+
+    private void Load()
+    {
+        try
+        {
+            if (!File.Exists(StoreFile)) return;
+            var profile = JsonSerializer.Deserialize<SyncedUserProfile>(File.ReadAllText(StoreFile));
+            if (profile is not null) CurrentProfile = profile;
+        }
+        catch (Exception ex)
+        {
+            Core.Diagnostics.SecureLogger.Warn("ProfileSync", $"Corrupted profile store reset: {ex.Message}");
+        }
+    }
+
+    private void Save()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(StoreFile)!);
+        var tmp = $"{StoreFile}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(tmp, JsonSerializer.Serialize(CurrentProfile));
+            File.Move(tmp, StoreFile, overwrite: true);
+        }
+        catch (Exception ex)
+        {
+            Core.Diagnostics.SecureLogger.Warn("ProfileSync", $"Failed saving profile: {ex.Message}");
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+        }
+    }
+}
