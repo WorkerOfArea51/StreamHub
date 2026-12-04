@@ -202,8 +202,8 @@ jobs:
         shell: pwsh
         run: |
           $numericVer = ($env:WIN_VERSION -split '-')[0]
-          dotnet restore windows/StreamHub.sln -p:Platform=x64
-          dotnet build windows/StreamHub.sln -c Release -p:Platform=x64 --no-restore "-p:Version=$env:WIN_VERSION" "-p:FileVersion=$numericVer.0" "-p:AssemblyVersion=$numericVer.0" -p:IncludeSourceRevisionInInformationalVersion=false
+          dotnet restore windows/app/StreamHub.Windows.csproj -r win-x64 -p:Platform=x64
+          dotnet build windows/app/StreamHub.Windows.csproj -c Release -r win-x64 -p:Platform=x64 --no-restore "-p:Version=$env:WIN_VERSION" "-p:FileVersion=$numericVer.0" "-p:AssemblyVersion=$numericVer.0" -p:IncludeSourceRevisionInInformationalVersion=false
 
       - name: Package StreamHub-Windows-x64.zip
         shell: pwsh
