@@ -33,6 +33,9 @@ public static class AppUpdateService
 
     public static async Task<WindowsReleaseUpdateInfo?> CheckForUpdateAsync(CancellationToken ct = default)
     {
+        var localVer = GetCurrentVersion();
+
+        // 1. Try GitHub REST API first (includes release notes & asset sizes)
         try
         {
             var http = AppServices.Current.Http.ApiClient;
@@ -41,45 +44,79 @@ public static class AppUpdateService
             req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
 
             using var res = await http.SendAsync(req, ct).ConfigureAwait(false);
-            if (!res.IsSuccessStatusCode) return null;
-
-            var json = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-
-            var tag = root.TryGetProperty("tag_name", out var t) ? (t.GetString() ?? string.Empty).Trim() : string.Empty;
-            var remoteVer = ParseSemVer(tag);
-            var localVer = GetCurrentVersion();
-            if (remoteVer is null || remoteVer <= localVer) return null;
-
-            var htmlUrl = root.TryGetProperty("html_url", out var h) ? (h.GetString() ?? string.Empty) : "https://github.com/WorkerOfArea51/StreamHub/releases/latest";
-            var body = root.TryGetProperty("body", out var b) ? (b.GetString() ?? string.Empty).Trim() : string.Empty;
-            if (body.Length > 420) body = body[..420].TrimEnd() + "...";
-
-            string? exeUrl = null;
-            long exeBytes = 0;
-            if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+            if (res.IsSuccessStatusCode)
             {
-                foreach (var asset in assets.EnumerateArray())
+                var json = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+
+                var tag = root.TryGetProperty("tag_name", out var t) ? (t.GetString() ?? string.Empty).Trim() : string.Empty;
+                var remoteVer = ParseSemVer(tag);
+                if (remoteVer is null || remoteVer <= localVer) return null;
+
+                var htmlUrl = root.TryGetProperty("html_url", out var h) ? (h.GetString() ?? string.Empty) : "https://github.com/WorkerOfArea51/StreamHub/releases/latest";
+                var body = root.TryGetProperty("body", out var b) ? (b.GetString() ?? string.Empty).Trim() : string.Empty;
+                if (body.Length > 420) body = body[..420].TrimEnd() + "...";
+
+                string? exeUrl = null;
+                long exeBytes = 0;
+                if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
                 {
-                    var name = asset.TryGetProperty("name", out var n) ? (n.GetString() ?? string.Empty) : string.Empty;
-                    if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
-                        name.Contains("StreamHub", StringComparison.OrdinalIgnoreCase))
+                    foreach (var asset in assets.EnumerateArray())
                     {
-                        exeUrl = asset.TryGetProperty("browser_download_url", out var dl) ? dl.GetString() : null;
-                        exeBytes = asset.TryGetProperty("size", out var sz) && sz.TryGetInt64(out var sVal) ? sVal : 0;
-                        break;
+                        var name = asset.TryGetProperty("name", out var n) ? (n.GetString() ?? string.Empty) : string.Empty;
+                        if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
+                            name.Contains("StreamHub", StringComparison.OrdinalIgnoreCase))
+                        {
+                            exeUrl = asset.TryGetProperty("browser_download_url", out var dl) ? dl.GetString() : null;
+                            exeBytes = asset.TryGetProperty("size", out var sz) && sz.TryGetInt64(out var sVal) ? sVal : 0;
+                            break;
+                        }
                     }
                 }
-            }
 
-            return new WindowsReleaseUpdateInfo(tag, remoteVer, body, htmlUrl, exeUrl, exeBytes);
+                return new WindowsReleaseUpdateInfo(tag, remoteVer, body, htmlUrl, exeUrl, exeBytes);
+            }
         }
         catch (Exception ex)
         {
-            SecureLogger.Warn("AppUpdate", $"Update check skipped: {ex.Message}");
-            return null;
+            SecureLogger.Warn("AppUpdate", $"API check failed, falling back to web redirect: {ex.Message}");
         }
+
+        // 2. Rate-limit-free GitHub Web Redirect fallback (mirrors Android AppUpdateManager)
+        try
+        {
+            using var handler = new HttpClientHandler { AllowAutoRedirect = true };
+            using var webClient = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(12) };
+            using var req = new HttpRequestMessage(HttpMethod.Head, "https://github.com/WorkerOfArea51/StreamHub/releases/latest");
+            req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 StreamHub-Windows");
+            using var res = await webClient.SendAsync(req, ct).ConfigureAwait(false);
+            var finalUrl = res.RequestMessage?.RequestUri?.ToString() ?? string.Empty;
+            const string marker = "/releases/tag/";
+            var idx = finalUrl.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0)
+            {
+                var tag = finalUrl[(idx + marker.Length)..].Split('/', '?', '#')[0].Trim();
+                var remoteVer = ParseSemVer(tag);
+                if (remoteVer is not null && remoteVer > localVer)
+                {
+                    var directExeUrl = $"https://github.com/WorkerOfArea51/StreamHub/releases/download/{Uri.EscapeDataString(tag)}/StreamHub-Setup-x64.exe";
+                    return new WindowsReleaseUpdateInfo(
+                        tag,
+                        remoteVer,
+                        $"A new StreamHub Desktop release ({tag}) is available on GitHub.",
+                        finalUrl,
+                        directExeUrl,
+                        0);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            SecureLogger.Warn("AppUpdate", $"Web redirect fallback failed: {ex.Message}");
+        }
+
+        return null;
     }
 
     public static async Task CheckOnStartupOnceAsync(XamlRoot? xamlRoot)
