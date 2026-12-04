@@ -26,6 +26,33 @@
                         <Border x:Name="AmbientRadialOverlay" />
                         <Border x:Name="AmbientVerticalOverlay" />
                     </Grid>
+                    <!-- Backdrop Loading Overlay shown until libmpv renders first video frame -->
+                    <Grid x:Name="LoadingBackdropOverlay" Visibility="Collapsed" IsHitTestVisible="False">
+                        <Image x:Name="LoadingBackdropImage" Stretch="UniformToFill" Opacity="0.88" />
+                        <Border>
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Color="#8805060A" Offset="0" />
+                                    <GradientStop Color="#5905060A" Offset="0.5" />
+                                    <GradientStop Color="#CC05060A" Offset="1" />
+                                </LinearGradientBrush>
+                            </Border.Background>
+                        </Border>
+                        <Border
+                            VerticalAlignment="Top"
+                            HorizontalAlignment="Center"
+                            Margin="0,20,0,0"
+                            Padding="14,7"
+                            CornerRadius="18"
+                            Background="#D90A0B14"
+                            BorderBrush="#2EFFFFFF"
+                            BorderThickness="1">
+                            <StackPanel Orientation="Horizontal" Spacing="9">
+                                <ProgressRing IsActive="True" Width="15" Height="15" Foreground="#FFE50914" />
+                                <TextBlock Text="Starting stream..." FontSize="12.5" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Border>
+                    </Grid>
                     <StackPanel
                         x:Name="MissingMpvOverlay"
                         Visibility="Collapsed"

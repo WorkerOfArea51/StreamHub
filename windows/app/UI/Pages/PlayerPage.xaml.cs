@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
 using StreamHub.Windows.Core;
 using StreamHub.Windows.Core.Models;
+using StreamHub.Windows.Data.User;
 using StreamHub.Windows.Input;
 using StreamHub.Windows.NativeOS;
 using StreamHub.Windows.Player.Engine;
@@ -65,6 +66,7 @@ public sealed partial class PlayerPage : Page
     private DateTimeOffset _toastUntilUtc = DateTimeOffset.MinValue;
     private DateTimeOffset _suppressMoveWakeUntilUtc = DateTimeOffset.MinValue;
     private bool _handingOffToMini;
+    private bool _firstFrameReady;
     private volatile bool _isUnloaded;
     private volatile bool _fetchingStats;
     private bool _overlaysPositionedOnce;
@@ -157,6 +159,12 @@ public sealed partial class PlayerPage : Page
         _activeSession = args.ExistingSession ?? _session;
         if (!resumingFromMini)
             _activeSession.BindMedia(args.Item, args.EpisodeIndex);
+
+        _firstFrameReady = resumingFromMini;
+        if (resumingFromMini)
+            LoadingBackdropOverlay.Visibility = Visibility.Collapsed;
+        else
+            ShowLoadingBackdrop();
 
         _activeSession.EpisodeLoadedChanged += OnEpisodeChanged;
         _activeSession.ToastRequested += ShowFloatingToast;
@@ -1172,6 +1180,8 @@ public sealed partial class PlayerPage : Page
     private void OnEpisodeChanged() => _uiQueue.TryEnqueue(() =>
     {
         if (_isUnloaded) return;
+        _firstFrameReady = false;
+        ShowLoadingBackdrop();
         _advisoryWindow?.BindItem(_activeSession.CurrentItem);
         if (AppServices.Current.StorageAndPrefs.ContentWarningsEnabled && _advisoryWindow?.HasAdvisoryRows == true)
             _advisoryUntilUtc = DateTimeOffset.UtcNow.AddSeconds(7.0);
@@ -1186,6 +1196,8 @@ public sealed partial class PlayerPage : Page
     private void OnFileLoaded() => _uiQueue.TryEnqueue(() =>
     {
         if (_isUnloaded) return;
+        _firstFrameReady = true;
+        LoadingBackdropOverlay.Visibility = Visibility.Collapsed;
         PlaybackErrorOverlay.Visibility = Visibility.Collapsed;
         _stallStartedUtc = DateTimeOffset.MinValue;
         UpdateAmbientAura();
@@ -1233,6 +1245,8 @@ public sealed partial class PlayerPage : Page
 
     private void ShowPlaybackError(string message)
     {
+        _firstFrameReady = true;
+        LoadingBackdropOverlay.Visibility = Visibility.Collapsed;
         _stallStartedUtc = DateTimeOffset.MinValue;
         AppServices.Current.PlayerEngine.SetPaused(true);
         _topPillWindow?.HidePill();
@@ -1246,8 +1260,24 @@ public sealed partial class PlayerPage : Page
     private void OnRetryStreamClicked(object sender, RoutedEventArgs e)
     {
         PlaybackErrorOverlay.Visibility = Visibility.Collapsed;
-        WindowBackdropHelper.SetHwndVisibilityNoActivate(_videoHostHwnd, true);
+        _firstFrameReady = false;
+        ShowLoadingBackdrop();
         _activeSession.LoadCurrentIntoEngine();
+    }
+
+    private void ShowLoadingBackdrop()
+    {
+        var item = _activeSession.CurrentItem;
+        var bgUrl = !string.IsNullOrWhiteSpace(item?.BannerUrl)
+            ? item!.BannerUrl
+            : item?.PosterUrl;
+        if (!string.IsNullOrWhiteSpace(bgUrl))
+            ImageDiskCacheService.BindImage(LoadingBackdropImage, bgUrl);
+        else
+            LoadingBackdropImage.Source = null;
+
+        LoadingBackdropOverlay.Visibility = Visibility.Visible;
+        WindowBackdropHelper.SetHwndVisibilityNoActivate(_videoHostHwnd, false);
     }
 
     private void OnErrorBackClicked(object sender, RoutedEventArgs e) => ExitPlayer();
@@ -1518,7 +1548,7 @@ public sealed partial class PlayerPage : Page
     {
         if (!_overlaysPositionedOnce || MainWindow.ActiveInstance is not { } owner) return;
         bool minimized = WindowBackdropHelper.IsWindowMinimized(owner);
-        bool showVideoStage = !minimized && PlaybackErrorOverlay.Visibility != Visibility.Visible;
+        bool showVideoStage = !minimized && _firstFrameReady && PlaybackErrorOverlay.Visibility != Visibility.Visible;
         WindowBackdropHelper.SetHwndVisibilityNoActivate(_videoHostHwnd, showVideoStage);
 
         bool isFs = owner.IsFullscreen;
@@ -1647,7 +1677,7 @@ public sealed partial class PlayerPage : Page
         var (fx, fy, fw, fh) = FitVideoStageRect(cx, cy, cw, ch);
         WindowBackdropHelper.MoveVideoStageToClientRect(_videoHostHwnd, owner, fx, fy, fw, fh);
         if (!WindowBackdropHelper.IsWindowMinimized(owner))
-            WindowBackdropHelper.SetHwndVisibilityNoActivate(_videoHostHwnd, true);
+            WindowBackdropHelper.SetHwndVisibilityNoActivate(_videoHostHwnd, _firstFrameReady);
     }
 
     private Microsoft.UI.Xaml.Media.RadialGradientBrush? _ambientRadialBrush;
