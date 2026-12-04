@@ -170,8 +170,9 @@ public sealed partial class MainWindow : Window
         RootLayout.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler(OnWindowKeyUp), true);
         RootFrame.Navigated += (_, _) => EnsureCurrentPageKeyboardFocus();
 
-        // Start unobtrusively at Steam compact gate size if locked on boot
-        ApplyWindowMode(isGate: !AppServices.Current.AccessGate.HasLocalUnlockCandidate());
+        // Always boot unobtrusively at Steam compact size on SplashPage so there is never a blank window or login flash
+        ApplyWindowMode(isGate: true);
+        RootFrame.Navigate(typeof(SplashPage), "Starting StreamHub...", new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo());
 
         _keyboardRouter.FullscreenToggleRequested += ToggleFullscreen;
         _keyboardRouter.EscapeRequested += HandleEscape;
@@ -179,7 +180,7 @@ public sealed partial class MainWindow : Window
         _gamepadController.ActionTriggered += OnGlobalGamepadAction;
 
         _sessionHealthTimer = _uiQueue.CreateTimer();
-        _sessionHealthTimer.Interval = TimeSpan.FromSeconds(10);
+        _sessionHealthTimer.Interval = TimeSpan.FromSeconds(3);
         _sessionHealthTimer.Tick += OnSessionHealthTick;
         _sessionHealthTimer.Start();
 
@@ -264,38 +265,81 @@ public sealed partial class MainWindow : Window
 
     private async System.Threading.Tasks.Task BootstrapAsync()
     {
+        var bootStartedUtc = DateTimeOffset.UtcNow;
         try
         {
+            UpdateSplashStatus("Loading local library...");
             AppServices.Current.Downloads.Initialize();
             await AppServices.Current.Catalog.WarmStartFromDiskAsync();
 
-            // 0ms non-blocking route when valid local unlock candidate exists; verify server voucher asynchronously
-            if (AppServices.Current.AccessGate.HasLocalUnlockCandidate())
+            UpdateSplashStatus("Verifying access pass...");
+            await AppServices.Current.AccessGate.InitializeAsync();
+
+            if (AppServices.Current.AccessGate.IsUnlocked)
             {
-                _uiQueue.TryEnqueue(() =>
-                {
-                    if (RootFrame.Content is null)
-                    {
-                        var isGate = !AppServices.Current.AccessGate.HasLocalUnlockCandidate();
-                        ApplyWindowMode(isGate: isGate);
-                        RootFrame.Navigate(typeof(MainShellPage), null, new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo());
-                        RootFrame.BackStack.Clear();
-                    }
-                });
+                UpdateSplashStatus("Syncing your profile & catalog...");
+                var syncTask = System.Threading.Tasks.Task.WhenAll(
+                    AppServices.Current.Catalog.SyncFromCloudAsync(),
+                    AppServices.Current.ProfileSync.PullAndMergeAsync());
+                await System.Threading.Tasks.Task.WhenAny(syncTask, System.Threading.Tasks.Task.Delay(900));
             }
 
-            await AppServices.Current.AccessGate.InitializeAsync();
-            _uiQueue.TryEnqueue(NavigateInitialRoute);
+            // Keep Splash visible for at least 650ms so transitions feel intentional like Steam (no flicker)
+            var elapsedMs = (DateTimeOffset.UtcNow - bootStartedUtc).TotalMilliseconds;
+            if (elapsedMs < 650)
+            {
+                await System.Threading.Tasks.Task.Delay((int)(650 - elapsedMs));
+            }
 
-            _ = AppServices.Current.Catalog.SyncFromCloudAsync();
-            if (AppServices.Current.AccessGate.IsUnlocked)
-                _ = AppServices.Current.ProfileSync.PullAndMergeAsync();
+            _uiQueue.TryEnqueue(NavigateInitialRoute);
         }
         catch (Exception ex)
         {
             Core.Diagnostics.SecureLogger.Error("Bootstrap", "Bootstrap failed", ex);
             _uiQueue.TryEnqueue(NavigateInitialRoute);
         }
+    }
+
+    public async System.Threading.Tasks.Task CompleteLoginWithSplashAsync()
+    {
+        var loginStartedUtc = DateTimeOffset.UtcNow;
+        _uiQueue.TryEnqueue(() =>
+        {
+            ApplyWindowMode(isGate: true);
+            RootFrame.Navigate(typeof(SplashPage), "Signed in! Syncing profile & library...", new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo());
+            RootFrame.BackStack.Clear();
+        });
+
+        try
+        {
+            var syncTask = System.Threading.Tasks.Task.WhenAll(
+                AppServices.Current.Catalog.SyncFromCloudAsync(),
+                AppServices.Current.ProfileSync.PullAndMergeAsync());
+            await System.Threading.Tasks.Task.WhenAny(syncTask, System.Threading.Tasks.Task.Delay(2500));
+        }
+        catch (Exception ex)
+        {
+            Core.Diagnostics.SecureLogger.Warn("LoginSplash", $"Initial sync warning: {ex.Message}");
+        }
+
+        var elapsedMs = (DateTimeOffset.UtcNow - loginStartedUtc).TotalMilliseconds;
+        if (elapsedMs < 750)
+        {
+            await System.Threading.Tasks.Task.Delay((int)(750 - elapsedMs));
+        }
+
+        UpdateSplashStatus("Launching StreamHub...");
+        await System.Threading.Tasks.Task.Delay(150);
+        _uiQueue.TryEnqueue(NavigateInitialRoute);
+    }
+
+    private void UpdateSplashStatus(string text)
+    {
+        _uiQueue.TryEnqueue(() =>
+        {
+            if (RootFrame.Content is SplashPage splash)
+                splash.SetStatus(text);
+        });
     }
 
     public void NavigateInitialRoute()
@@ -331,6 +375,8 @@ public sealed partial class MainWindow : Window
             RootFrame.BackStack.Clear();
             RootFrame.Opacity = 1;
             RootFrame.Visibility = Visibility.Visible;
+            if (isUnlocked && RootLayout.XamlRoot is not null)
+                _ = Data.Api.AppUpdateService.CheckOnStartupOnceAsync(RootLayout.XamlRoot);
             return;
         }
 
@@ -340,6 +386,8 @@ public sealed partial class MainWindow : Window
             RootFrame.Navigate(targetPage, null, new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo());
             RootFrame.BackStack.Clear();
         }
+        if (isUnlocked && RootLayout.XamlRoot is not null)
+            _ = Data.Api.AppUpdateService.CheckOnStartupOnceAsync(RootLayout.XamlRoot);
     }
 
     private static readonly Microsoft.UI.Xaml.Media.SolidColorBrush GateTitleBrush =
@@ -401,12 +449,16 @@ public sealed partial class MainWindow : Window
         try
         {
             if (!AppServices.Current.AccessGate.IsUnlocked) return;
-            _lastSessionCheckUtc = DateTimeOffset.UtcNow;
-            var stillValid = await AppServices.Current.AccessGate.VerifyActiveSessionAsync();
-            if (!stillValid)
+            var now = DateTimeOffset.UtcNow;
+            if (forceSync || (now - _lastSessionCheckUtc).TotalSeconds >= 10)
             {
-                _uiQueue.TryEnqueue(NavigateInitialRoute);
-                return;
+                _lastSessionCheckUtc = now;
+                var stillValid = await AppServices.Current.AccessGate.VerifyActiveSessionAsync();
+                if (!stillValid)
+                {
+                    _uiQueue.TryEnqueue(NavigateInitialRoute);
+                    return;
+                }
             }
             TriggerSilentBackgroundSync(force: forceSync);
         }
@@ -431,9 +483,9 @@ public sealed partial class MainWindow : Window
         if (AppServices.Current.AccessGate.IsUnlocked)
         {
             if ((DateTimeOffset.UtcNow - _lastSessionCheckUtc).TotalSeconds >= 2)
-                _ = VerifyAndSyncSessionAsync(forceSync: false);
+                _ = VerifyAndSyncSessionAsync(forceSync: true);
             else
-                TriggerSilentBackgroundSync(force: false);
+                TriggerSilentBackgroundSync(force: true);
         }
         _uiQueue.TryEnqueue(EnsureCurrentPageKeyboardFocus);
     }
@@ -441,7 +493,7 @@ public sealed partial class MainWindow : Window
     private void TriggerSilentBackgroundSync(bool force)
     {
         var now = DateTimeOffset.UtcNow;
-        if (force || (_isWindowActive && (now - _lastProfilePullUtc).TotalSeconds >= 12))
+        if ((force && (now - _lastProfilePullUtc).TotalSeconds >= 1) || (_isWindowActive && (now - _lastProfilePullUtc).TotalSeconds >= 3))
         {
             _lastProfilePullUtc = now;
             _ = AppServices.Current.ProfileSync.PullAndMergeAsync();
@@ -599,6 +651,7 @@ public sealed partial class MainWindow : Window
             TitleBarGrid.Visibility = Visibility.Visible;
         }
         FullscreenChanged?.Invoke(_isFullscreen);
+        _uiQueue.TryEnqueue(EnsureCurrentPageKeyboardFocus);
     }
 
     private void SetFullscreenBarVisible(bool visible)
@@ -679,7 +732,9 @@ public sealed partial class MainWindow : Window
         {
             e.Handled = true;
             HandleMouseBack();
+            return;
         }
+        _uiQueue.TryEnqueue(EnsureCurrentPageKeyboardFocus);
     }
 
     private void HandleEscape()
@@ -899,9 +954,9 @@ public sealed partial class MainWindow : Window
 
     private void OnFullscreenMenuClicked(object sender, RoutedEventArgs e) => ToggleFullscreen();
 
-    private void OnLockMenuClicked(object sender, RoutedEventArgs e)
+    private async void OnLockMenuClicked(object sender, RoutedEventArgs e)
     {
-        AppServices.Current.AccessGate.LockApp();
+        await AppServices.Current.AccessGate.SignOutAsync(AppServices.Current.PairingClient);
         NavigateInitialRoute();
     }
 

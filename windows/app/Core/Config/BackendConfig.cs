@@ -27,6 +27,9 @@ public static class BackendConfig
         $"{BaseUrl}/api/pair/poll?t={Uri.EscapeDataString(token)}&s={Uri.EscapeDataString(secret)}";
     public static string PairSessionCheckUrl(string deviceId) =>
         $"{BaseUrl}/api/pair/session-check?deviceId={Uri.EscapeDataString(deviceId)}";
+    public static string PairSessionsUrl => $"{BaseUrl}/api/pair/sessions";
+    public static string PairSessionDeleteUrl(string pcDeviceId) =>
+        $"{BaseUrl}/api/pair/sessions/{Uri.EscapeDataString(pcDeviceId)}";
     public static string UserSyncUrl(string syncId) =>
         $"{BaseUrl}/api/sync/{Uri.EscapeDataString(syncId)}";
     public static string SearchTrendingUrl => $"{BaseUrl}/api/search/trending";

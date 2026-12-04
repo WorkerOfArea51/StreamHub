@@ -84,10 +84,9 @@ public sealed class StreamPrewarmService
             _warmedUrls[url] = DateTimeOffset.UtcNow;
             var cleanUrl = Core.Config.BackendConfig.SanitizePlayableUrl(url, appendStreamFlag: true);
             var proxied = _cache.WrapUrl(cleanUrl);
-            await FetchRangeAsync(proxied, "bytes=0-2097151", cts.Token).ConfigureAwait(false);
-
-            // Warm 2.5 MB EOF tail (MKV Cues, Tracks, and attached ASS/SSA fonts) using isolated PrewarmClient
-            await FetchRangeAsync(proxied, "bytes=-2621440", cts.Token).ConfigureAwait(false);
+            // Warm 512 KB head (EBML/Tracks) + 512 KB EOF tail (MKV Cues) so playback starts in <1s without stalling
+            await FetchRangeAsync(proxied, "bytes=0-524287", cts.Token).ConfigureAwait(false);
+            await FetchRangeAsync(proxied, "bytes=-524288", cts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)

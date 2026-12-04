@@ -35,7 +35,7 @@ object CloudSyncManager {
     private const val TAG = "CloudSyncManager"
     private const val META_PREFS = "streamhub_cloud_sync_meta"
     private const val KEY_META_JSON = "sync_meta_v1"
-    private const val FOREGROUND_POLL_MS = 15_000L
+    private const val FOREGROUND_POLL_MS = 3_000L
 
     private val gson = Gson()
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -150,7 +150,7 @@ object CloudSyncManager {
             saveMetaLocked(meta)
         }
         syncDirty = true
-        scheduleDebouncedPush(300L)
+        scheduleDebouncedPush(50L)
     }
 
     fun markSearchesMutated() {
@@ -161,7 +161,7 @@ object CloudSyncManager {
             saveMetaLocked(meta)
         }
         syncDirty = true
-        scheduleDebouncedPush(350L)
+        scheduleDebouncedPush(50L)
     }
 
     fun markMyListMutated(
@@ -186,7 +186,7 @@ object CloudSyncManager {
             saveMetaLocked(meta)
         }
         syncDirty = true
-        scheduleDebouncedPush(350L)
+        scheduleDebouncedPush(50L)
     }
 
     fun markHistoryMutated(
@@ -212,7 +212,7 @@ object CloudSyncManager {
             saveMetaLocked(meta)
         }
         syncDirty = true
-        scheduleDebouncedPush(if (immediate) 350L else 3500L)
+        scheduleDebouncedPush(if (immediate) 50L else 3500L)
     }
 
     private fun scheduleDebouncedPush(delayMs: Long) {
@@ -220,7 +220,7 @@ object CloudSyncManager {
         synchronized(metaLock) {
             pendingPushJob?.cancel()
             pendingPushJob = syncScope.launch {
-                delay(delayMs.coerceAtLeast(200L))
+                delay(delayMs.coerceAtLeast(50L))
                 pushSnapshot(ctx)
             }
         }

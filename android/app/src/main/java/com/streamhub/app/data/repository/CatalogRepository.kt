@@ -454,9 +454,34 @@ class CatalogRepository private constructor() {
 
         tombstoneDeletedIds.remove(itemToSave.id)
         val previousCatalog = _mediaCatalog.value
+
+        // Enforce max 5 featured heroes per individual category (Anime / Movies / Series).
+        // When a 6th+ show in the same category is marked featured, demote the oldest overflow items.
+        val demotedOverflow: List<MediaItem> = if (itemToSave.isFeatured) {
+            fun categoryBucket(cat: String): String = when (cat.trim().uppercase()) {
+                "ANIME" -> "ANIME"
+                "MOVIE", "MOVIES" -> "MOVIES"
+                "SERIES", "WEB_SERIES" -> "SERIES"
+                else -> cat.trim().uppercase()
+            }
+            val targetBucket = categoryBucket(itemToSave.category)
+            previousCatalog
+                .filter { it.id != itemToSave.id && it.isFeatured && categoryBucket(it.category) == targetBucket }
+                .sortedWith(
+                    compareByDescending<MediaItem> { maxOf(it.updatedAt, it.createdAt) }
+                        .thenByDescending { it.createdAt }
+                        .thenByDescending { it.id }
+                )
+                .drop(4)
+                .map { it.copy(isFeatured = false) }
+        } else {
+            emptyList()
+        }
+        val demotedById = demotedOverflow.associateBy { it.id }
+
         // 1. Optimistic instant UI update
         _mediaCatalog.update { current ->
-            val list = current.toMutableList()
+            val list = current.map { existing -> demotedById[existing.id] ?: existing }.toMutableList()
             val index = list.indexOfFirst { it.id == itemToSave.id }
             if (index >= 0) list[index] = itemToSave else list.add(0, itemToSave)
             list
@@ -467,6 +492,12 @@ class CatalogRepository private constructor() {
         val edgeResult = com.streamhub.app.data.api.CatalogEdgeClient.saveMediaItem(itemToSave)
 
         if (edgeResult.isSuccess) {
+            for (demoted in demotedOverflow) {
+                val demoteRes = com.streamhub.app.data.api.CatalogEdgeClient.saveMediaItem(demoted)
+                if (demoteRes.isFailure) {
+                    Log.w(TAG, "Failed to unfeature overflow hero ${demoted.id}: ${demoteRes.exceptionOrNull()?.message}")
+                }
+            }
             Log.d(TAG, "Successfully synced media item to Cloudflare Edge: ${itemToSave.id}")
             runCatching {
                 val ctx = com.streamhub.app.StreamHubApplication.getInstance()

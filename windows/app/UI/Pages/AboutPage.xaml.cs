@@ -112,6 +112,36 @@ public sealed partial class AboutPage : Page
         }
     }
 
+    private async void OnCheckUpdatesClicked(object sender, RoutedEventArgs e)
+    {
+        if (XamlRoot is null) return;
+        CheckUpdatesBtn.IsEnabled = false;
+        CheckUpdatesBtnText.Text = "Checking...";
+        try
+        {
+            var update = await Data.Api.AppUpdateService.CheckForUpdateAsync();
+            if (update is not null)
+            {
+                await Data.Api.AppUpdateService.PromptUpdateDialogAsync(XamlRoot, update);
+            }
+            else
+            {
+                var dlg = new ContentDialog
+                {
+                    Title = "You're Up to Date",
+                    Content = $"StreamHub Desktop {_verLabel} is the latest available release.",
+                    CloseButtonText = "OK"
+                };
+                await UI.Dialogs.DialogHostHelper.TryShowAsync(XamlRoot, dlg);
+            }
+        }
+        finally
+        {
+            CheckUpdatesBtn.IsEnabled = true;
+            CheckUpdatesBtnText.Text = "Check for Updates";
+        }
+    }
+
     private void OnBackClicked(object sender, RoutedEventArgs e) =>
         MainShellPage.ActiveInstance?.NavigateBack();
 }

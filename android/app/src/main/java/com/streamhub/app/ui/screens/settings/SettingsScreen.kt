@@ -127,8 +127,7 @@ fun SettingsScreen(
             SearchableItem("Hardware Volume Boost (200%)", "Android LoudnessEnhancer volume amplification", "Media & Audio", Icons.Outlined.Audiotrack, onNavigateToAudio),
             SearchableItem("Export Full App Backup", "Save Watchlist, History, Folders & Settings to JSON backup via SAF", "Advanced & Backup", Icons.Outlined.Code, onNavigateToAdvanced),
             SearchableItem("Restore Application Backup", "Inspect & restore Watchlist, History & Preferences from JSON", "Advanced & Backup", Icons.Outlined.Code, onNavigateToAdvanced),
-            SearchableItem("Stream CDN Speedometer", "Real-time latency ping and bandwidth throughput test", "Advanced & Backup", Icons.Outlined.Code, onNavigateToAdvanced),
-            SearchableItem("Application Updates & Changelog", "Check GitHub releases, release notes and update app", "Advanced & Backup", Icons.Outlined.Code, onNavigateToAdvanced)
+            SearchableItem("Stream CDN Speedometer", "Real-time latency ping and bandwidth throughput test", "Advanced & Backup", Icons.Outlined.Code, onNavigateToAdvanced)
         )
     }
 
@@ -368,8 +367,8 @@ fun SettingsScreen(
                     PreferenceSectionHeader(title = "ADVANCED & BACKUP", accentColor = currentAccent.color)
                     PreferenceCard {
                         PreferenceItem(
-                            title = "Advanced, Backup & Updates",
-                            subtitle = "Full data backup & restore (Watchlist, History & Settings), CDN speedometer & updates",
+                            title = "Advanced & Backup",
+                            subtitle = "Full data backup & restore (Watchlist, History & Settings) & CDN speedometer",
                             icon = Icons.Outlined.Code,
                             iconTint = currentAccent.color,
                             onClick = onNavigateToAdvanced

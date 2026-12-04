@@ -553,6 +553,16 @@ public static partial class WindowBackdropHelper
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetClientRect(nint hWnd, out RECT lpRect);
 
+    [DllImport("user32.dll")]
+    private static extern nint GetWindow(nint hWnd, uint uCmd);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetForegroundWindow(nint hWnd);
+
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT { public int Left, Top, Right, Bottom; }
 
@@ -605,7 +615,7 @@ public static partial class WindowBackdropHelper
             WsExToolWindow | WsExNoActivate,
             clsName,
             "StreamHubMpvHost",
-            WsPopup | WsVisible | WsClipsiblings,
+            WsPopup | WsClipsiblings,
             sx, sy, Math.Max(1, width), Math.Max(1, height),
             parentHwnd,
             IntPtr.Zero,
@@ -662,6 +672,11 @@ public static partial class WindowBackdropHelper
                     cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.Move, x, y, 0, false));
                     break;
                 case 0x0201: // WM_LBUTTONDOWN
+                    {
+                        var owner = GetWindow(hWnd, 4); // GW_OWNER
+                        if (owner != IntPtr.Zero && GetForegroundWindow() != owner)
+                            SetForegroundWindow(owner);
+                    }
                     _suppressNextLeftUp.TryRemove(hWnd, out _);
                     _videoLastMousePos[hWnd] = (x, y);
                     _videoDragTrackers[hWnd] = new VideoDragTracker { StartX = x, StartY = y, LastX = x, LastY = y, Dragging = false };
@@ -673,6 +688,11 @@ public static partial class WindowBackdropHelper
                         cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.LeftClick, x, y, 0, false));
                     break;
                 case 0x0203: // WM_LBUTTONDBLCLK
+                    {
+                        var owner = GetWindow(hWnd, 4); // GW_OWNER
+                        if (owner != IntPtr.Zero && GetForegroundWindow() != owner)
+                            SetForegroundWindow(owner);
+                    }
                     _videoDragTrackers.TryRemove(hWnd, out _);
                     _suppressNextLeftUp[hWnd] = true;
                     cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.LeftDoubleClick, x, y, 0, false));

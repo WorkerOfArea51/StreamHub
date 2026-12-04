@@ -265,6 +265,24 @@ public sealed class AccessGateService
         SetUnlocked(true, days, resolvedSyncId, resolvedSyncToken);
     }
 
+    public async Task SignOutAsync(Data.Api.PairingAndSyncClient? pairingClient = null)
+    {
+        var token = SyncToken;
+        var admin = _adminGate.GetValidAdminToken() ?? string.Empty;
+        var deviceId = WindowsDeviceIdentity.GetHashedDeviceId();
+        if (pairingClient is not null && !string.IsNullOrWhiteSpace(deviceId) &&
+            (!string.IsNullOrWhiteSpace(token) || !string.IsNullOrWhiteSpace(admin)))
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+                await pairingClient.TerminateSessionAsync(deviceId, token, admin, cts.Token).ConfigureAwait(false);
+            }
+            catch { }
+        }
+        LockApp();
+    }
+
     public void LockApp()
     {
         _adminGate.DisableAdminMode();

@@ -143,7 +143,7 @@ public sealed class ProfileAndSyncService
     private void ScheduleDebouncedPush(int delayMs)
     {
         if (string.IsNullOrWhiteSpace(_accessGate.SyncId)) return;
-        _debouncedPushTimer.Change(Math.Max(200, delayMs), System.Threading.Timeout.Infinite);
+        _debouncedPushTimer.Change(Math.Max(50, delayMs), System.Threading.Timeout.Infinite);
     }
 
     private void OnLocalMyListMutated(IReadOnlyCollection<string> upsertedIds, IReadOnlyCollection<string> removedIds, bool clearedAll)
@@ -167,7 +167,7 @@ public sealed class ProfileAndSyncService
             SaveMeta();
         }
         _syncDirty = true;
-        ScheduleDebouncedPush(450);
+        ScheduleDebouncedPush(50);
     }
 
     private void OnLocalHistoryMutated(IReadOnlyCollection<string> upsertedIds, IReadOnlyCollection<string> removedIds, bool clearedAll)
@@ -192,7 +192,7 @@ public sealed class ProfileAndSyncService
         }
         _syncDirty = true;
         bool immediate = clearedAll || removedIds.Count > 0;
-        ScheduleDebouncedPush(immediate ? 450 : 3500);
+        ScheduleDebouncedPush(immediate ? 50 : 3500);
     }
 
     private void OnLocalRecentSearchesMutated()
@@ -204,7 +204,7 @@ public sealed class ProfileAndSyncService
             SaveMeta();
         }
         _syncDirty = true;
-        ScheduleDebouncedPush(450);
+        ScheduleDebouncedPush(50);
     }
 
     public string ExportFullBackupJson()

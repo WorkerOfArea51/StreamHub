@@ -1354,8 +1354,8 @@ public sealed partial class PlayerPage : Page
         }
 
         bool errorShown = PlaybackErrorOverlay.Visibility == Visibility.Visible;
-        double stallThresholdSec = eng.DurationSec > 1.0 ? 6.0 : 8.5;
-        if (!errorShown && !eng.IsPaused && eng.IsBuffering && eng.CacheDurationSec < 1.0 && eng.DownloadSpeedBytesPerSec < 50_000)
+        double stallThresholdSec = eng.DurationSec > 1.0 ? 6.0 : 15.0;
+        if (!errorShown && !eng.IsPaused && eng.IsBuffering && eng.CacheDurationSec < 1.0 && eng.DownloadSpeedBytesPerSec < 20_000)
         {
             if (_stallStartedUtc == DateTimeOffset.MinValue) _stallStartedUtc = nowUtc;
             else if ((nowUtc - _stallStartedUtc).TotalSeconds >= stallThresholdSec)
@@ -1642,6 +1642,8 @@ public sealed partial class PlayerPage : Page
 
         var (fx, fy, fw, fh) = FitVideoStageRect(cx, cy, cw, ch);
         WindowBackdropHelper.MoveVideoStageToClientRect(_videoHostHwnd, owner, fx, fy, fw, fh);
+        if (!WindowBackdropHelper.IsWindowMinimized(owner))
+            WindowBackdropHelper.SetHwndVisibilityNoActivate(_videoHostHwnd, true);
     }
 
     private Microsoft.UI.Xaml.Media.RadialGradientBrush? _ambientRadialBrush;
