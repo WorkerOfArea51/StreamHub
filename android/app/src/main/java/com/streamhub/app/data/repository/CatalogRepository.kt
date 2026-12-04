@@ -148,6 +148,7 @@ class CatalogRepository private constructor() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val tombstoneDeletedIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val recentlySavedItems = java.util.concurrent.ConcurrentHashMap<String, Pair<MediaItem, Long>>()
 
     private val _isUsingBundles = MutableStateFlow(false)
     val isUsingBundles: StateFlow<Boolean> = _isUsingBundles.asStateFlow()
@@ -220,14 +221,29 @@ class CatalogRepository private constructor() {
                 try {
                     com.streamhub.app.data.api.CatalogEdgeClient.fetchCatalog()
                         .onSuccess { edgeItems ->
+                            val nowMs = System.currentTimeMillis()
+                            recentlySavedItems.entries.removeIf { nowMs - it.value.second > 30_000L }
                             val currentCatalog = _mediaCatalog.value
                             val currentById = currentCatalog.associateBy { it.id }
-                            val merged = edgeItems
+                            val mergedList = edgeItems
                                 .filterNot { tombstoneDeletedIds.contains(it.id) }
                                 .map { incoming ->
-                                    val local = currentById[incoming.id]
+                                    val recent = recentlySavedItems[incoming.id]?.first
+                                    val local = recent ?: currentById[incoming.id]
                                     if (local != null && local.updatedAt > incoming.updatedAt) local else incoming
                                 }
+                                .toMutableList()
+                            val presentIds = mergedList.mapTo(HashSet()) { it.id }
+                            recentlySavedItems.values.forEach { (savedItem, savedAtMs) ->
+                                if (nowMs - savedAtMs <= 30_000L &&
+                                    !tombstoneDeletedIds.contains(savedItem.id) &&
+                                    !presentIds.contains(savedItem.id)
+                                ) {
+                                    mergedList.add(0, savedItem)
+                                    presentIds.add(savedItem.id)
+                                }
+                            }
+                            val merged = mergedList
                             _mediaCatalog.value = merged
                             _catalogState.value = CatalogState.Ready
                             Log.d(TAG, "🚀 Loaded ${merged.size} shows from Cloudflare Edge (0 Firebase reads)!")
@@ -474,8 +490,11 @@ class CatalogRepository private constructor() {
                     .thenByDescending { it.id }
             )
             .drop(keepOthersCount)
-            .map { it.copy(isFeatured = false) }
+            .map { it.copy(isFeatured = false, updatedAt = finalUpdatedAt) }
         val demotedById = demotedOverflow.associateBy { it.id }
+        val saveGraceNow = System.currentTimeMillis()
+        recentlySavedItems[itemToSave.id] = itemToSave to saveGraceNow
+        demotedOverflow.forEach { recentlySavedItems[it.id] = it to saveGraceNow }
 
         // 1. Optimistic instant UI update
         _mediaCatalog.update { current ->
@@ -490,10 +509,10 @@ class CatalogRepository private constructor() {
         val edgeResult = com.streamhub.app.data.api.CatalogEdgeClient.saveMediaItem(itemToSave)
 
         if (edgeResult.isSuccess) {
-            for (demoted in demotedOverflow) {
-                val demoteRes = com.streamhub.app.data.api.CatalogEdgeClient.saveMediaItem(demoted)
+            if (demotedOverflow.isNotEmpty()) {
+                val demoteRes = com.streamhub.app.data.api.CatalogEdgeClient.saveMediaItemsBatch(demotedOverflow)
                 if (demoteRes.isFailure) {
-                    Log.w(TAG, "Failed to unfeature overflow hero ${demoted.id}: ${demoteRes.exceptionOrNull()?.message}")
+                    Log.w(TAG, "Failed to batch-unfeature ${demotedOverflow.size} overflow heroes: ${demoteRes.exceptionOrNull()?.message}")
                 }
             }
             Log.d(TAG, "Successfully synced media item to Cloudflare Edge: ${itemToSave.id}")
@@ -634,6 +653,7 @@ class CatalogRepository private constructor() {
         _adminOperationState.value = AdminOperationState.Loading
         val previousCatalog = _mediaCatalog.value
         tombstoneDeletedIds.add(itemId)
+        recentlySavedItems.remove(itemId)
         _mediaCatalog.update { current -> current.filterNot { it.id == itemId } }
 
         scope.launch(Dispatchers.IO) {

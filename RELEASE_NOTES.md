@@ -4,6 +4,14 @@ Welcome to the official release notes for **StreamHub** — the high-performance
 
 ---
 
+### What's New in StreamHub v4.8.462 (Android + Windows PC) 🚀
+
+- ✨ **Reliable Creator Studio Publishing & Hero Auto-Trim**:
+  - Fixed newly added shows briefly disappearing right after publishing when a background catalog sync runs concurrently.
+  - Switched overflow Featured Hero cleanup to a single atomic batch update, reliably unmarking 6th+ oldest featured titles without overloading Cloudflare Worker limits.
+
+---
+
 ### What's New in StreamHub v4.8.461 (Android + Windows PC) 🚀
 
 - 🔄 **Reliable Windows Auto-Update Fallback**:
