@@ -223,7 +223,8 @@ object UserProfileManager {
             customTagline = if (allowBlankOverwrite) profile.customTagline else profile.customTagline.ifBlank { current.customTagline },
             avatarPresetIndex = profile.avatarPresetIndex.coerceIn(0, PRESET_AVATARS.size - 1),
             memberId = profile.memberId.ifBlank { current.memberId },
-            backgroundUri = profile.backgroundUri.ifBlank { current.backgroundUri }
+            avatarUri = if (allowBlankOverwrite) profile.avatarUri else profile.avatarUri.ifBlank { current.avatarUri },
+            backgroundUri = if (allowBlankOverwrite) profile.backgroundUri else profile.backgroundUri.ifBlank { current.backgroundUri }
         )
         _profileFlow.value = updated
         getPrefs().edit()
@@ -231,6 +232,7 @@ object UserProfileManager {
             .putString(KEY_CUSTOM_TAGLINE, updated.customTagline)
             .putInt(KEY_AVATAR_PRESET, updated.avatarPresetIndex)
             .putString(KEY_MEMBER_ID, updated.memberId)
+            .putString(KEY_AVATAR_URI, updated.avatarUri)
             .putString(KEY_BACKGROUND_URI, updated.backgroundUri)
             .apply()
         CloudSyncManager.markProfileMutated()

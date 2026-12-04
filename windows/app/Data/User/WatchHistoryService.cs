@@ -61,12 +61,15 @@ public sealed class WatchHistoryService : IDisposable
             bool completedThisItem = dur >= 30_000 && pos >= (long)(dur * 0.92);
             if (!explicitRestartToZero && completedThisItem && completedEpisodeIndex is >= 0)
                 mergedCompleted.Add(completedEpisodeIndex.Value);
+            else if (isMovie && !completedThisItem && !progress.IsCompleted && pos > 0)
+                mergedCompleted.Clear();
 
             bool allEpsDone = totalEpisodes > 0 && Enumerable.Range(0, totalEpisodes).All(mergedCompleted.Contains);
             bool finalEpDone = !isMovie && totalEpisodes > 0 && completedThisItem && completedEpisodeIndex == (totalEpisodes - 1);
-            bool rewatchingFromStart = !completedThisItem && pos > 5_000 && isMovie;
-            bool overallCompleted = !explicitRestartToZero && !rewatchingFromStart &&
-                (progress.IsCompleted || (existing?.IsCompleted ?? false) || (isMovie && completedThisItem) || allEpsDone || finalEpDone);
+            bool rewatchingMovie = isMovie && !completedThisItem && !progress.IsCompleted && pos > 0;
+            bool overallCompleted = !explicitRestartToZero && !rewatchingMovie &&
+                (progress.IsCompleted || (isMovie && completedThisItem) || allEpsDone || finalEpDone ||
+                 (!isMovie && (existing?.IsCompleted ?? false) && !completedThisItem && totalEpisodes <= 0));
 
             _history[progress.MediaId] = new PlaybackProgress
             {

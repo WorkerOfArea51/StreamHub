@@ -80,13 +80,6 @@ public sealed partial class ProfilePage : Page
         var ver = Assembly.GetExecutingAssembly().GetName().Version;
         VersionPillText.Text = ver is not null ? $"v{ver.Major}.{ver.Minor}.{ver.Build}" : "v4.8.458";
 
-        var syncId = gate.SyncId;
-        var devName = Core.Security.WindowsDeviceIdentity.GetDeviceModelLabel();
-        SyncSessionSubtitleText.Text = string.IsNullOrWhiteSpace(syncId)
-            ? $"{devName} • Local mode (not paired with cloud sync)"
-            : $"{devName} • Sync ID {syncId[..Math.Min(10, syncId.Length)]}… (Tap to sync now)";
-        SyncSessionValueText.Text = string.IsNullOrWhiteSpace(syncId) ? "Local" : "Synced";
-
         var prefs = AppServices.Current.StorageAndPrefs;
         var disk = await Task.Run(prefs.MeasureDetailedBreakdown);
         if (version == _measureVersion)
@@ -190,21 +183,6 @@ public sealed partial class ProfilePage : Page
 
     private void OnOpenDevicesClicked(object sender, RoutedEventArgs e) =>
         MainShellPage.ActiveInstance?.NavigateSection("devices");
-
-    private async void OnSyncSessionClicked(object sender, RoutedEventArgs e)
-    {
-        SyncSessionValueText.Text = "Syncing...";
-        try
-        {
-            await AppServices.Current.ProfileSync.PushSnapshotAsync();
-            await AppServices.Current.ProfileSync.PullAndMergeAsync();
-            if (IsLoaded) RefreshAll();
-        }
-        catch
-        {
-            if (IsLoaded) SyncSessionValueText.Text = "Sync retry later";
-        }
-    }
 
     private void OnOpenAboutClicked(object sender, RoutedEventArgs e) =>
         MainShellPage.ActiveInstance?.NavigateSection("about");

@@ -168,6 +168,20 @@ public sealed partial class MainWindow : Window
         RootLayout.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(OnRootPointerPressed), true);
         RootLayout.AddHandler(UIElement.KeyDownEvent, new KeyEventHandler(OnWindowKeyDown), true);
         RootLayout.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler(OnWindowKeyUp), true);
+
+        var f11Accel = new KeyboardAccelerator { Key = global::Windows.System.VirtualKey.F11 };
+        f11Accel.Invoked += (_, args) => { args.Handled = true; ToggleFullscreen(); };
+        var escAccel = new KeyboardAccelerator { Key = global::Windows.System.VirtualKey.Escape };
+        escAccel.Invoked += (_, args) =>
+        {
+            var focused = RootLayout.XamlRoot is not null ? FocusManager.GetFocusedElement(RootLayout.XamlRoot) : null;
+            if (focused is TextBox or PasswordBox) return;
+            args.Handled = true;
+            HandleEscape();
+        };
+        RootLayout.KeyboardAccelerators.Add(f11Accel);
+        RootLayout.KeyboardAccelerators.Add(escAccel);
+
         RootFrame.Navigated += (_, _) => EnsureCurrentPageKeyboardFocus();
 
         // Always boot unobtrusively at Steam compact size on SplashPage so there is never a blank window or login flash
@@ -732,9 +746,7 @@ public sealed partial class MainWindow : Window
         {
             e.Handled = true;
             HandleMouseBack();
-            return;
         }
-        _uiQueue.TryEnqueue(EnsureCurrentPageKeyboardFocus);
     }
 
     private void HandleEscape()

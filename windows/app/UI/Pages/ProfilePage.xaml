@@ -262,29 +262,6 @@
 
                         <Border Height="1" Background="#302928" Margin="20,0" />
 
-                        <!-- Cloud Sync & Linked Session -->
-                        <Button
-                            Style="{StaticResource ShPreserveColorButtonStyle}"
-                            Click="OnSyncSessionClicked"
-                            HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Stretch"
-                            Background="Transparent"
-                            BorderThickness="0"
-                            CornerRadius="0"
-                            Padding="22,19">
-                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="16">
-                                <FontIcon Glyph="&#xE895;" FontSize="19" Foreground="#FFD0B8" VerticalAlignment="Center" />
-                                <StackPanel Grid.Column="1" Spacing="2">
-                                    <TextBlock Text="Cloud sync &amp; session" FontSize="15" FontWeight="SemiBold" Foreground="#FFF1EB" />
-                                    <TextBlock x:Name="SyncSessionSubtitleText" Text="Tap to sync profile, watchlist &amp; watch history with phone" FontSize="12" Foreground="#C4B4AF" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                                <TextBlock x:Name="SyncSessionValueText" Grid.Column="2" Text="Synced" FontSize="12.5" FontWeight="SemiBold" Foreground="#4ADE80" VerticalAlignment="Center" />
-                                <FontIcon Grid.Column="3" Glyph="&#xE72C;" FontSize="13" Foreground="#C4B4AF" VerticalAlignment="Center" />
-                            </Grid>
-                        </Button>
-
-                        <Border Height="1" Background="#302928" Margin="20,0" />
-
                         <!-- About -->
                         <Button
                             Style="{StaticResource ShPreserveColorButtonStyle}"

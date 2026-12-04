@@ -4,6 +4,19 @@ All notable architectural milestones, performance optimizations, and visual upda
 
 ---
 
+### What's New in StreamHub v4.8.460 (Android + Windows PC) 🚀
+
+- 🖱️ **Windows Input, Continue Watching & Profile Hub Polish**:
+  - Replaced `OnRootPointerPressed` focus stealing in `MainWindow` with `RootLayout.KeyboardAccelerators` (`F11`, `Escape`), restoring reliable button/carousel/arrow clicks.
+  - Fixed `WatchHistoryService.SaveProgress` so active movie rewatches clear stale `CompletedEpisodeIndices` / `IsCompleted`, ensuring immediate PC **Continue Watching** visibility.
+  - Removed the redundant **Cloud sync & session** row from `ProfilePage.xaml(.cs)` while retaining **Devices**.
+- 🔄 **Cross-Platform Avatar & `UserStats` Sync (`CloudSyncManager.kt`, `UserStatsManager.kt`, `ProfileAndSyncService.cs`, `MyProfilePage.xaml.cs`)**:
+  - Synced `AvatarPresetIndex` (including `0`) and blank `AvatarUri` clearing on preset selection, and added `userStats` (`totalWatchMs`, `animeWatchMs`, `movieWatchMs`, `seriesWatchMs`, `streakDays`, `lastWatchDate`) to `CloudSyncPayload` with `item.Category` classification on Windows.
+- ✨ **5-Per-Category Featured Hero Auto-Trim (`CatalogRepository.kt`)**:
+  - `saveMediaItemSuspending` now trims overflow `isFeatured` titles in the saved item's category down to the 5 newest regardless of whether the newly saved item is featured.
+
+---
+
 ### What's New in StreamHub v4.8.459 (Android + Windows PC) 🚀
 
 - 🖥️ **Steam-Style Windows Splash, Devices, Updater & Player Polish**:

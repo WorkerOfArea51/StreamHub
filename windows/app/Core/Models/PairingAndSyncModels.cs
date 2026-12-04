@@ -79,10 +79,21 @@ public sealed record PresetAvatarInfo(
         : null;
 }
 
+public sealed class SyncedUserStats
+{
+    [JsonPropertyName("totalWatchMs")] public long TotalWatchMs { get; init; }
+    [JsonPropertyName("animeWatchMs")] public long AnimeWatchMs { get; init; }
+    [JsonPropertyName("movieWatchMs")] public long MovieWatchMs { get; init; }
+    [JsonPropertyName("seriesWatchMs")] public long SeriesWatchMs { get; init; }
+    [JsonPropertyName("streakDays")] public int StreakDays { get; init; }
+    [JsonPropertyName("lastWatchDate")] public string LastWatchDate { get; init; } = string.Empty;
+}
+
 public sealed class CloudSyncPayload
 {
     [JsonPropertyName("sourcePlatform")] public string SourcePlatform { get; init; } = "WINDOWS";
     [JsonPropertyName("profile")] public SyncedUserProfile? Profile { get; init; }
+    [JsonPropertyName("userStats")] public SyncedUserStats? UserStats { get; init; }
     [JsonPropertyName("myListIds")] public List<string> MyListIds { get; init; } = new();
     [JsonPropertyName("watchHistory")] public List<PlaybackProgress> WatchHistory { get; init; } = new();
     [JsonPropertyName("recentSearches")] public List<string> RecentSearches { get; init; } = new();

@@ -1351,6 +1351,10 @@ public sealed partial class PlayerPage : Page
         {
             _lastProgressSaveUtc = nowUtc;
             _activeSession.SaveCurrentProgress();
+            var cat = !string.IsNullOrWhiteSpace(_activeSession.CurrentItem?.Category)
+                ? _activeSession.CurrentItem!.Category
+                : _activeSession.CurrentItem?.Type;
+            AppServices.Current.ProfileSync.RecordWatchTime(10_000L, cat);
         }
 
         bool errorShown = PlaybackErrorOverlay.Visibility == Visibility.Visible;

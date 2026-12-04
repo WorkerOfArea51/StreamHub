@@ -84,9 +84,19 @@ object CloudSyncManager {
         val memberId: String = ""
     )
 
+    private data class SyncedStatsDto(
+        val totalWatchMs: Long = 0L,
+        val animeWatchMs: Long = 0L,
+        val movieWatchMs: Long = 0L,
+        val seriesWatchMs: Long = 0L,
+        val streakDays: Int = 0,
+        val lastWatchDate: String = ""
+    )
+
     private data class CloudSyncPayloadDto(
         val sourcePlatform: String = "",
         val profile: SyncedProfileDto? = null,
+        val userStats: SyncedStatsDto? = null,
         val myListIds: List<String>? = null,
         val watchHistory: List<PlaybackProgress>? = null,
         val recentSearches: List<String>? = null,
@@ -151,6 +161,12 @@ object CloudSyncManager {
         }
         syncDirty = true
         scheduleDebouncedPush(50L)
+    }
+
+    fun markStatsMutated() {
+        if (isApplyingRemote || appContext == null) return
+        syncDirty = true
+        scheduleDebouncedPush(2500L)
     }
 
     fun markSearchesMutated() {
@@ -228,6 +244,7 @@ object CloudSyncManager {
 
     fun buildSyncPayload(): Map<String, Any> {
         val profile = UserProfileManager.profileFlow.value
+        val stats = UserStatsManager.exportStatsSnapshot()
         val metaSnapshot = synchronized(metaLock) {
             val m = loadMeta()
             m.copy(
@@ -242,6 +259,14 @@ object CloudSyncManager {
                 "customTagline" to profile.customTagline,
                 "avatarPresetIndex" to profile.avatarPresetIndex,
                 "memberId" to profile.memberId
+            ),
+            "userStats" to mapOf(
+                "totalWatchMs" to stats.totalWatchMs,
+                "animeWatchMs" to stats.animeWatchMs,
+                "movieWatchMs" to stats.movieWatchMs,
+                "seriesWatchMs" to stats.seriesWatchMs,
+                "streakDays" to stats.streakDays,
+                "lastWatchDate" to stats.lastWatchDate
             ),
             "myListIds" to MyListManager.myListFlow.value.toList(),
             "watchHistory" to WatchHistoryManager.historyFlow.value.values
@@ -422,6 +447,19 @@ object CloudSyncManager {
                 deletedIds = mergedHistDeletes,
                 sourcePlatform = dto.sourcePlatform
             )
+
+            dto.userStats?.let { s ->
+                UserStatsManager.mergeCloudStats(
+                    UserStatsSnapshot(
+                        totalWatchMs = s.totalWatchMs,
+                        animeWatchMs = s.animeWatchMs,
+                        movieWatchMs = s.movieWatchMs,
+                        seriesWatchMs = s.seriesWatchMs,
+                        streakDays = s.streakDays,
+                        lastWatchDate = s.lastWatchDate
+                    )
+                )
+            }
 
             if (replaceSearches) {
                 SearchHistoryManager.replaceFromCloud(dto.recentSearches.orEmpty())
