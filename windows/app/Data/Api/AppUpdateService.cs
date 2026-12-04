@@ -101,10 +101,11 @@ public static class AppUpdateService
                 if (remoteVer is not null && remoteVer > localVer)
                 {
                     var directExeUrl = $"https://github.com/WorkerOfArea51/StreamHub/releases/download/{Uri.EscapeDataString(tag)}/StreamHub-Setup-x64.exe";
+                    var notes = await FetchReleaseNotesFallbackAsync(tag, ct).ConfigureAwait(false);
                     return new WindowsReleaseUpdateInfo(
                         tag,
                         remoteVer,
-                        $"A new StreamHub Desktop release ({tag}) is available on GitHub.",
+                        notes,
                         finalUrl,
                         directExeUrl,
                         0);
@@ -158,21 +159,122 @@ public static class AppUpdateService
             return;
         }
 
+        await DownloadAndLaunchWithProgressAsync(xamlRoot, update);
+    }
+
+    private static async Task<string> FetchReleaseNotesFallbackAsync(string tag, CancellationToken ct)
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, "https://raw.githubusercontent.com/WorkerOfArea51/StreamHub/main/RELEASE_NOTES.md");
+            req.Headers.TryAddWithoutValidation("User-Agent", "StreamHub-Windows-Updater");
+            using var res = await AppServices.Current.Http.ApiClient.SendAsync(req, ct).ConfigureAwait(false);
+            if (!res.IsSuccessStatusCode)
+                return $"A new StreamHub Desktop release ({tag}) is available on GitHub.";
+            var md = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+            var idx = md.IndexOf(tag, StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0)
+            {
+                var end = md.IndexOf("\n---", idx, StringComparison.Ordinal);
+                var slice = (end > idx ? md[idx..end] : md[idx..]).Trim();
+                if (slice.Length > 500) slice = slice[..500].TrimEnd() + "...";
+                return slice;
+            }
+        }
+        catch { }
+        return $"A new StreamHub Desktop release ({tag}) is available on GitHub.";
+    }
+
+    private static async Task DownloadAndLaunchWithProgressAsync(XamlRoot xamlRoot, WindowsReleaseUpdateInfo update)
+    {
+        using var dlCts = new CancellationTokenSource();
+        var statusText = new TextBlock
+        {
+            Text = "Connecting to GitHub Releases...",
+            FontSize = 13,
+            TextWrapping = TextWrapping.Wrap
+        };
+        var progressBar = new ProgressBar
+        {
+            Minimum = 0,
+            Maximum = 100,
+            IsIndeterminate = true,
+            Height = 6
+        };
+        var pctText = new TextBlock
+        {
+            Text = "0%",
+            FontSize = 12,
+            Opacity = 0.8
+        };
+        var panel = new StackPanel { Spacing = 10, MinWidth = 340 };
+        panel.Children.Add(statusText);
+        panel.Children.Add(progressBar);
+        panel.Children.Add(pctText);
+
+        var dlDialog = new ContentDialog
+        {
+            Title = $"Downloading {update.TagName}",
+            Content = panel,
+            CloseButtonText = "Cancel"
+        };
+
+        var dialogTask = DialogHostHelper.TryShowAsync(xamlRoot, dlDialog);
+        _ = dialogTask.ContinueWith(_ => { try { dlCts.Cancel(); } catch { } });
+
         try
         {
             var destPath = Path.Combine(Path.GetTempPath(), $"StreamHub-Setup-x64-{update.TagName}.exe");
             using var req = new HttpRequestMessage(HttpMethod.Get, update.InstallerDownloadUrl);
             req.Headers.TryAddWithoutValidation("User-Agent", "StreamHub-Windows-Updater");
-            using var res = await AppServices.Current.Http.ApiClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead);
+            using var res = await AppServices.Current.Http.ApiClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, dlCts.Token);
             res.EnsureSuccessStatusCode();
+
+            long totalBytes = res.Content.Headers.ContentLength ?? update.InstallerSizeBytes;
+            long received = 0;
+            var buffer = new byte[65536];
+            var lastUiTick = Environment.TickCount64;
+
+            await using (var src = await res.Content.ReadAsStreamAsync(dlCts.Token))
             await using (var fs = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None))
             {
-                await res.Content.CopyToAsync(fs);
+                int read;
+                while ((read = await src.ReadAsync(buffer, dlCts.Token)) > 0)
+                {
+                    await fs.WriteAsync(buffer.AsMemory(0, read), dlCts.Token);
+                    received += read;
+                    var now = Environment.TickCount64;
+                    if (now - lastUiTick >= 100)
+                    {
+                        lastUiTick = now;
+                        dlDialog.DispatcherQueue.TryEnqueue(() =>
+                        {
+                            if (totalBytes > 0)
+                            {
+                                double pct = Math.Clamp(received * 100.0 / totalBytes, 0, 100);
+                                progressBar.IsIndeterminate = false;
+                                progressBar.Value = pct;
+                                statusText.Text = $"{received / (1024.0 * 1024.0):F1} MB / {totalBytes / (1024.0 * 1024.0):F1} MB";
+                                pctText.Text = $"{pct:F0}%";
+                            }
+                            else
+                            {
+                                statusText.Text = $"{received / (1024.0 * 1024.0):F1} MB downloaded...";
+                            }
+                        });
+                    }
+                }
             }
+
+            dlDialog.DispatcherQueue.TryEnqueue(() => { try { dlDialog.Hide(); } catch { } });
             Process.Start(new ProcessStartInfo { FileName = destPath, UseShellExecute = true });
+        }
+        catch (OperationCanceledException)
+        {
         }
         catch
         {
+            dlDialog.DispatcherQueue.TryEnqueue(() => { try { dlDialog.Hide(); } catch { } });
             try { await global::Windows.System.Launcher.LaunchUriAsync(new Uri(update.ReleasePageUrl)); } catch { }
         }
     }

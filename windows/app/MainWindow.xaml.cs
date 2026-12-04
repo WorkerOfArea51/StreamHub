@@ -170,10 +170,16 @@ public sealed partial class MainWindow : Window
         RootLayout.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler(OnWindowKeyUp), true);
 
         var f11Accel = new KeyboardAccelerator { Key = global::Windows.System.VirtualKey.F11 };
-        f11Accel.Invoked += (_, args) => { args.Handled = true; ToggleFullscreen(); };
+        f11Accel.Invoked += (_, args) =>
+        {
+            if (args.Handled) return;
+            args.Handled = true;
+            ToggleFullscreen();
+        };
         var escAccel = new KeyboardAccelerator { Key = global::Windows.System.VirtualKey.Escape };
         escAccel.Invoked += (_, args) =>
         {
+            if (args.Handled) return;
             var focused = RootLayout.XamlRoot is not null ? FocusManager.GetFocusedElement(RootLayout.XamlRoot) : null;
             if (focused is TextBox or PasswordBox) return;
             args.Handled = true;
@@ -382,15 +388,20 @@ public sealed partial class MainWindow : Window
 
         if (modeChanged)
         {
-            // Collapse frame before DWM resize, construct target page at new bounds in the same atomic commit, then reveal
+            // Hide window briefly across Steam compact -> full shell resize so SplashPage never renders in the top-left of a black frame
+            WindowBackdropHelper.SetHwndVisibilityNoActivate(WinRT.Interop.WindowNative.GetWindowHandle(this), false);
             RootFrame.Visibility = Visibility.Collapsed;
             ApplyWindowMode(isGate: targetIsGate);
             RootFrame.Navigate(targetPage, null, new Microsoft.UI.Xaml.Media.Animation.SuppressNavigationTransitionInfo());
             RootFrame.BackStack.Clear();
             RootFrame.Opacity = 1;
-            RootFrame.Visibility = Visibility.Visible;
-            if (isUnlocked && RootLayout.XamlRoot is not null)
-                _ = Data.Api.AppUpdateService.CheckOnStartupOnceAsync(RootLayout.XamlRoot);
+            _uiQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                RootFrame.Visibility = Visibility.Visible;
+                WindowBackdropHelper.SetHwndVisibilityNoActivate(WinRT.Interop.WindowNative.GetWindowHandle(this), true);
+                if (isUnlocked && RootLayout.XamlRoot is not null)
+                    _ = Data.Api.AppUpdateService.CheckOnStartupOnceAsync(RootLayout.XamlRoot);
+            });
             return;
         }
 
@@ -628,9 +639,14 @@ public sealed partial class MainWindow : Window
         else NavigateToShellSection("home");
     }
 
+    private DateTimeOffset _lastFullscreenToggleUtc = DateTimeOffset.MinValue;
+
     public void ToggleFullscreen()
     {
         if (!AppServices.Current.AccessGate.IsUnlocked) return;
+        var now = DateTimeOffset.UtcNow;
+        if ((now - _lastFullscreenToggleUtc).TotalMilliseconds < 180) return;
+        _lastFullscreenToggleUtc = now;
 
         if (!_isFullscreen)
         {
@@ -1085,11 +1101,10 @@ public sealed partial class MainWindow : Window
             }
         }
         if (RootFrame.CurrentSourcePageType == typeof(PlayerPage))
-            _keyboardRouter.HandleKeyDown(e, isTyping);
-        else if (!isTyping && e.Key == global::Windows.System.VirtualKey.F11)
-            ToggleFullscreen();
-        else if (!isTyping && e.Key == global::Windows.System.VirtualKey.Escape)
-            HandleEscape();
+        {
+            if (e.Key != global::Windows.System.VirtualKey.F11 && e.Key != global::Windows.System.VirtualKey.Escape)
+                _keyboardRouter.HandleKeyDown(e, isTyping);
+        }
     }
 
     private void OnWindowKeyUp(object sender, KeyRoutedEventArgs e)

@@ -24,6 +24,7 @@ public sealed partial class HomePage : Page
     private double _pendingRestoreOffset;
     private long _restoreExpiresAtTicks;
     private int _lastCompletedDownloadsCount = -1;
+    private bool _needsRenderOnLoad;
 
     private string _selectedCategory = _persistedCategory;
     private CatalogSortOrder _sortOrder = _persistedSortOrder;
@@ -59,6 +60,11 @@ public sealed partial class HomePage : Page
         ShelvesStack.SizeChanged += (_, _) => TryRestorePendingScroll();
         Loaded += (_, _) =>
         {
+            if (_needsRenderOnLoad)
+            {
+                _needsRenderOnLoad = false;
+                RenderAll();
+            }
             UpdateCategoryPillStyles(animate: false);
             TryRestorePendingScroll();
         };
@@ -152,6 +158,18 @@ public sealed partial class HomePage : Page
         }
     }
 
+    public void RefreshOnShellReturn()
+    {
+        _ = AppServices.Current.ProfileSync.PullAndMergeAsync();
+        if (!IsLoaded)
+        {
+            _needsRenderOnLoad = true;
+            return;
+        }
+        _needsRenderOnLoad = false;
+        RenderAll();
+    }
+
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
@@ -199,8 +217,16 @@ public sealed partial class HomePage : Page
         RenderAll();
     });
 
-    private void OnUserStateUpdated() => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) RenderAll(); });
-    private void OnSyncStateChanged() => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) RenderAll(); });
+    private void OnUserStateUpdated() => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (IsLoaded) RenderAll();
+        else _needsRenderOnLoad = true;
+    });
+    private void OnSyncStateChanged() => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (IsLoaded) RenderAll();
+        else _needsRenderOnLoad = true;
+    });
     private void OnNotificationsUpdated() => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) UpdateNotificationBadge(); });
     private void OnThemeUpdated() => DispatcherQueue.TryEnqueue(() =>
     {

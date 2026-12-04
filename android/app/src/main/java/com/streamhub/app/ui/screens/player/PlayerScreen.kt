@@ -905,13 +905,35 @@ fun PlayerScreen(
                     isSubOff = isSubOff
                 )
 
-                // 3. Black Cinema Mask during startup
-                if (!uiState.isFirstFrameRendered) {
+                // 3. Backdrop Cinema Mask during startup (replaces plain black screen until first frame renders)
+                val startupBackdropUrl = remember(mediaItem.bannerUrl, mediaItem.posterUrl, uiState.posterUrl) {
+                    mediaItem.bannerUrl.ifBlank { mediaItem.posterUrl }.ifBlank { uiState.posterUrl }
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = !uiState.isFirstFrameRendered && uiState.playerError == null,
+                    enter = fadeIn(tween(120)),
+                    exit = fadeOut(tween(300)),
+                    modifier = Modifier.fillMaxSize()
+                ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(Color.Black)
-                    )
+                    ) {
+                        if (startupBackdropUrl.isNotBlank()) {
+                            coil.compose.AsyncImage(
+                                model = startupBackdropUrl,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.52f))
+                            )
+                        }
+                    }
                 }
             }
         }

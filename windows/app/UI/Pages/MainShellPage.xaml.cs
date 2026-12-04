@@ -17,6 +17,16 @@ public sealed partial class MainShellPage : Page
         NavigateSection("home");
     }
 
+    protected override void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
+    {
+        base.OnNavigatedTo(e);
+        if (e.NavigationMode == Microsoft.UI.Xaml.Navigation.NavigationMode.Back &&
+            ContentFrame.Content is HomePage home)
+        {
+            home.RefreshOnShellReturn();
+        }
+    }
+
     public void NavigateSection(string sectionTag, object? parameter = null)
     {
         var pageType = ResolvePageType(sectionTag);
