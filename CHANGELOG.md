@@ -4,6 +4,14 @@ All notable architectural milestones, performance optimizations, and visual upda
 
 ---
 
+### What's New in StreamHub v4.8.462 (Android + Windows PC) 🚀
+
+- 🛡️ **Catalog Publish Retention & Atomic Hero Overflow Trim (`CatalogRepository.kt`)**:
+  - Added a 30-second `recentlySavedItems` grace map in `loadEdgeCatalog()` so newly published shows are preserved during concurrent KV shard rebuilds.
+  - Replaced the sequential `saveMediaItem(demoted)` loop with a single `CatalogEdgeClient.saveMediaItemsBatch(demotedOverflow)` call to avoid Cloudflare Worker CPU limit errors (`1102`).
+
+---
+
 ### What's New in StreamHub v4.8.461 (Android + Windows PC) 🚀
 
 - 🔄 **Windows Updater Rate-Limit Resilience (`AppUpdateService.cs`)**:

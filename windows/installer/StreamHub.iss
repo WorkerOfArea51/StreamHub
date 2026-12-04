@@ -1,8 +1,8 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "4.8.461"
+  #define MyAppVersion "4.8.462"
 #endif
 #ifndef MyNumericVersion
-  #define MyNumericVersion "4.8.461"
+  #define MyNumericVersion "4.8.462"
 #endif
 #ifndef MySourceDir
   #define MySourceDir "..\..\windows\app\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64"
