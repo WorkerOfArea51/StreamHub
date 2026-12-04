@@ -24,6 +24,13 @@ public sealed class ProfileAndSyncService
         "StreamHub",
         "profile_sync_meta.json");
 
+    private static readonly string StatsFile = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "StreamHub",
+        "user_stats_sync.json");
+
+    public SyncedUserStats CurrentStats { get; private set; } = new();
+
     private sealed class ProfileSyncMeta
     {
         public long ProfileUpdatedAt { get; set; }
@@ -72,6 +79,7 @@ public sealed class ProfileAndSyncService
             System.Threading.Timeout.Infinite);
         Load();
         LoadMeta();
+        LoadStats();
 
         _myList.LocalMyListMutated += OnLocalMyListMutated;
         _history.LocalHistoryMutated += OnLocalHistoryMutated;
@@ -440,6 +448,9 @@ public sealed class ProfileAndSyncService
             if (applyProfile && payload.Profile is not null)
                 MergeIncomingProfile(payload.Profile, allowProfileBlankOverwrite);
 
+            if (payload.UserStats is not null)
+                MergeIncomingStats(payload.UserStats);
+
             _myList.ApplyCloudMyList(payload.MyListIds, listUpdatedAt, effListCleared, mergedListDeletes);
 
             _history.ApplyCloudHistory(
@@ -475,13 +486,17 @@ public sealed class ProfileAndSyncService
                 CustomTagline = allowBlankOverwrite
                     ? incoming.CustomTagline
                     : (!string.IsNullOrWhiteSpace(incoming.CustomTagline) ? incoming.CustomTagline : CurrentProfile.CustomTagline),
-                AvatarPresetIndex = allowBlankOverwrite || incoming.AvatarPresetIndex > 0 || string.IsNullOrWhiteSpace(CurrentProfile.CustomName)
+                AvatarPresetIndex = allowBlankOverwrite || incoming.AvatarPresetIndex >= 0 || string.IsNullOrWhiteSpace(CurrentProfile.CustomName)
                     ? Math.Clamp(incoming.AvatarPresetIndex, 0, PresetAvatars.Count - 1)
                     : CurrentProfile.AvatarPresetIndex,
                 MemberId = !string.IsNullOrWhiteSpace(incoming.MemberId) ? incoming.MemberId : CurrentProfile.MemberId,
-                // Preserve local PC custom image paths when Android sync omits them or sends unsafe scheme
-                AvatarUri = IsSafeAvatarOrBgUri(incoming.AvatarUri) ? incoming.AvatarUri : CurrentProfile.AvatarUri,
-                BackgroundUri = IsSafeAvatarOrBgUri(incoming.BackgroundUri) ? incoming.BackgroundUri : CurrentProfile.BackgroundUri
+                // Clear local custom URI when remote explicitly overwrote profile with a preset (blank URI)
+                AvatarUri = IsSafeAvatarOrBgUri(incoming.AvatarUri)
+                    ? incoming.AvatarUri
+                    : (allowBlankOverwrite && string.IsNullOrWhiteSpace(incoming.AvatarUri) ? string.Empty : CurrentProfile.AvatarUri),
+                BackgroundUri = IsSafeAvatarOrBgUri(incoming.BackgroundUri)
+                    ? incoming.BackgroundUri
+                    : (allowBlankOverwrite && string.IsNullOrWhiteSpace(incoming.BackgroundUri) ? string.Empty : CurrentProfile.BackgroundUri)
             };
             Save();
         }
@@ -588,10 +603,12 @@ public sealed class ProfileAndSyncService
         _debouncedPushTimer.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
 
         SyncedUserProfile profileSnapshot;
+        SyncedUserStats statsSnapshot;
         ProfileSyncMeta metaSnapshot;
         lock (_lock)
         {
             profileSnapshot = CurrentProfile;
+            statsSnapshot = CurrentStats;
             metaSnapshot = new ProfileSyncMeta
             {
                 ProfileUpdatedAt = _meta.ProfileUpdatedAt,
@@ -608,6 +625,7 @@ public sealed class ProfileAndSyncService
         var payload = new CloudSyncPayload
         {
             Profile = profileSnapshot,
+            UserStats = statsSnapshot,
             MyListIds = _myList.GetAllIds().ToList(),
             WatchHistory = _history.GetAllRecent().Take(50).ToList(),
             RecentSearches = _storage.RecentSearches.Take(12).ToList(),
@@ -695,6 +713,101 @@ public sealed class ProfileAndSyncService
         {
             Core.Diagnostics.SecureLogger.Warn("ProfileSync", $"Failed saving sync meta: {ex.Message}");
         }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+        }
+    }
+
+    public void RecordWatchTime(long deltaMs, string? category)
+    {
+        if (deltaMs <= 0) return;
+        var safeMs = Math.Min(deltaMs, 60_000L);
+        var today = DateTime.Now.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var yesterday = DateTime.Now.AddDays(-1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var cat = (category ?? string.Empty).Trim().ToUpperInvariant();
+
+        lock (_lock)
+        {
+            int streak = CurrentStats.StreakDays;
+            if (!string.Equals(CurrentStats.LastWatchDate, today, StringComparison.Ordinal))
+            {
+                streak = string.IsNullOrWhiteSpace(CurrentStats.LastWatchDate)
+                    ? 1
+                    : (string.Equals(CurrentStats.LastWatchDate, yesterday, StringComparison.Ordinal) ? Math.Max(1, streak + 1) : 1);
+            }
+            CurrentStats = new SyncedUserStats
+            {
+                TotalWatchMs = CurrentStats.TotalWatchMs + safeMs,
+                AnimeWatchMs = CurrentStats.AnimeWatchMs + (cat == "ANIME" ? safeMs : 0L),
+                MovieWatchMs = CurrentStats.MovieWatchMs + (cat is "MOVIE" or "MOVIES" ? safeMs : 0L),
+                SeriesWatchMs = CurrentStats.SeriesWatchMs + (cat is "SERIES" or "WEB_SERIES" or "TV" ? safeMs : 0L),
+                StreakDays = Math.Max(1, streak),
+                LastWatchDate = today
+            };
+            SaveStats();
+        }
+        _syncDirty = true;
+        ScheduleDebouncedPush(2500);
+    }
+
+    private void MergeIncomingStats(SyncedUserStats incoming)
+    {
+        lock (_lock)
+        {
+            var nextTotal = Math.Max(CurrentStats.TotalWatchMs, incoming.TotalWatchMs);
+            var nextAnime = Math.Max(CurrentStats.AnimeWatchMs, incoming.AnimeWatchMs);
+            var nextMovie = Math.Max(CurrentStats.MovieWatchMs, incoming.MovieWatchMs);
+            var nextSeries = Math.Max(CurrentStats.SeriesWatchMs, incoming.SeriesWatchMs);
+            var nextDate = string.CompareOrdinal(incoming.LastWatchDate, CurrentStats.LastWatchDate) >= 0 && !string.IsNullOrWhiteSpace(incoming.LastWatchDate)
+                ? incoming.LastWatchDate
+                : CurrentStats.LastWatchDate;
+            var nextStreak = string.Equals(nextDate, incoming.LastWatchDate, StringComparison.Ordinal)
+                ? Math.Max(CurrentStats.StreakDays, incoming.StreakDays)
+                : CurrentStats.StreakDays;
+
+            if (nextTotal == CurrentStats.TotalWatchMs &&
+                nextAnime == CurrentStats.AnimeWatchMs &&
+                nextMovie == CurrentStats.MovieWatchMs &&
+                nextSeries == CurrentStats.SeriesWatchMs &&
+                nextStreak == CurrentStats.StreakDays &&
+                string.Equals(nextDate, CurrentStats.LastWatchDate, StringComparison.Ordinal))
+                return;
+
+            CurrentStats = new SyncedUserStats
+            {
+                TotalWatchMs = nextTotal,
+                AnimeWatchMs = nextAnime,
+                MovieWatchMs = nextMovie,
+                SeriesWatchMs = nextSeries,
+                StreakDays = nextStreak,
+                LastWatchDate = nextDate
+            };
+            SaveStats();
+        }
+    }
+
+    private void LoadStats()
+    {
+        try
+        {
+            if (!File.Exists(StatsFile)) return;
+            var s = JsonSerializer.Deserialize<SyncedUserStats>(File.ReadAllText(StatsFile));
+            if (s is not null) CurrentStats = s;
+        }
+        catch { }
+    }
+
+    private void SaveStats()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(StatsFile)!);
+        var tmp = $"{StatsFile}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(tmp, JsonSerializer.Serialize(CurrentStats));
+            File.Move(tmp, StatsFile, overwrite: true);
+        }
+        catch { }
         finally
         {
             try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }

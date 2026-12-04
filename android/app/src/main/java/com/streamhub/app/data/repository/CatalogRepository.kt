@@ -456,27 +456,25 @@ class CatalogRepository private constructor() {
         val previousCatalog = _mediaCatalog.value
 
         // Enforce max 5 featured heroes per individual category (Anime / Movies / Series).
-        // When a 6th+ show in the same category is marked featured, demote the oldest overflow items.
-        val demotedOverflow: List<MediaItem> = if (itemToSave.isFeatured) {
-            fun categoryBucket(cat: String): String = when (cat.trim().uppercase()) {
-                "ANIME" -> "ANIME"
-                "MOVIE", "MOVIES" -> "MOVIES"
-                "SERIES", "WEB_SERIES" -> "SERIES"
-                else -> cat.trim().uppercase()
-            }
-            val targetBucket = categoryBucket(itemToSave.category)
-            previousCatalog
-                .filter { it.id != itemToSave.id && it.isFeatured && categoryBucket(it.category) == targetBucket }
-                .sortedWith(
-                    compareByDescending<MediaItem> { maxOf(it.updatedAt, it.createdAt) }
-                        .thenByDescending { it.createdAt }
-                        .thenByDescending { it.id }
-                )
-                .drop(4)
-                .map { it.copy(isFeatured = false) }
-        } else {
-            emptyList()
+        // Whenever saving a show in a category, keep at most 5 featured titles (4 others + this one if featured,
+        // or 5 others if this one is not featured) and demote any 6th+ oldest overflow items.
+        fun categoryBucket(cat: String): String = when (cat.trim().uppercase()) {
+            "ANIME" -> "ANIME"
+            "MOVIE", "MOVIES" -> "MOVIES"
+            "SERIES", "WEB_SERIES" -> "SERIES"
+            else -> cat.trim().uppercase()
         }
+        val targetBucket = categoryBucket(itemToSave.category)
+        val keepOthersCount = if (itemToSave.isFeatured) 4 else 5
+        val demotedOverflow: List<MediaItem> = previousCatalog
+            .filter { it.id != itemToSave.id && it.isFeatured && categoryBucket(it.category) == targetBucket }
+            .sortedWith(
+                compareByDescending<MediaItem> { maxOf(it.updatedAt, it.createdAt) }
+                    .thenByDescending { it.createdAt }
+                    .thenByDescending { it.id }
+            )
+            .drop(keepOthersCount)
+            .map { it.copy(isFeatured = false) }
         val demotedById = demotedOverflow.associateBy { it.id }
 
         // 1. Optimistic instant UI update

@@ -4,6 +4,19 @@ Welcome to the official release notes for **StreamHub** — the high-performance
 
 ---
 
+### What's New in StreamHub v4.8.460 (Android + Windows PC) 🚀
+
+- 🖱️ **PC Mouse Click & Continue Watching Fixes**:
+  - Restored 100% responsive mouse clicks across top nav buttons, shelf Next/Prev arrows, and Hero Carousel controls while keeping `F11` and `Esc` shortcuts reliable via native keyboard accelerators.
+  - Fixed in-progress / rewatched movies (e.g. `KILL`) so they appear in PC **Continue Watching** immediately when returning from Details/Player instead of waiting for a later cloud sync.
+- 👤 **1:1 Cross-Platform My Profile, Avatars & Taste Profile Sync**:
+  - Synced illustrated profile avatars (including Preset `0` and clearing old local image paths when switching to presets) plus shared **Watch Time**, **Daily Streak**, and **Taste Profile (`Movies % / Anime % / Series %`)** across Android and Windows.
+  - Streamlined Windows Profile Hub by removing the redundant **Cloud sync & session** row (keeping **Devices**).
+- ✨ **Auto-Trim Overflow Featured Heroes**:
+  - Saving any show in a category (`Anime`, `Movies`, `Series`) now automatically keeps only the 5 newest featured heroes and unmarks any 6th+ oldest overflow titles in Cloudflare.
+
+---
+
 ### What's New in StreamHub v4.8.459 (Android + Windows PC) 🚀
 
 - 🖥️ **Steam-Style PC Splash & Smooth Login**:

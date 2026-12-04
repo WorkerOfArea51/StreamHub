@@ -88,22 +88,37 @@ public sealed partial class MyProfilePage : Page
         foreach (var h in history)
         {
             catalogById.TryGetValue(h.MediaId, out var media);
-            int totalEps = media?.Episodes?.Count ?? 0;
+            int totalEps = Math.Max(1, media?.Episodes?.Count ?? 1);
             bool isDone = WatchHistoryService.IsMediaCompleted(h, totalEps);
             if (isDone) completed++;
             else if (h.PositionMs > 0) inProgress++;
         }
         var sevenDaysAgo = DateTimeOffset.UtcNow.AddDays(-7).ToUnixTimeMilliseconds();
         var thisWeek = history.Count(h => h.LastUpdated >= sevenDaysAgo);
-        var trackedHours = history.Sum(h => h.PositionMs) / 3_600_000.0;
+        var stats = AppServices.Current.ProfileSync.CurrentStats;
+        var trackedHours = stats.TotalWatchMs > 0
+            ? stats.TotalWatchMs / 3_600_000.0
+            : history.Sum(h => h.PositionMs) / 3_600_000.0;
 
-        var activeDates = history
-            .Where(h => h.LastUpdated > 0)
-            .Select(h => DateTimeOffset.FromUnixTimeMilliseconds(h.LastUpdated).LocalDateTime.Date)
-            .Distinct()
-            .OrderByDescending(d => d)
-            .ToList();
-        int streak = ComputeStreak(activeDates);
+        var todayStr = DateTime.Now.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var yesterdayStr = DateTime.Now.AddDays(-1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        int streak;
+        if (stats.StreakDays > 0 &&
+            (string.Equals(stats.LastWatchDate, todayStr, StringComparison.Ordinal) ||
+             string.Equals(stats.LastWatchDate, yesterdayStr, StringComparison.Ordinal)))
+        {
+            streak = stats.StreakDays;
+        }
+        else
+        {
+            var activeDates = history
+                .Where(h => h.LastUpdated > 0)
+                .Select(h => DateTimeOffset.FromUnixTimeMilliseconds(h.LastUpdated).LocalDateTime.Date)
+                .Distinct()
+                .OrderByDescending(d => d)
+                .ToList();
+            streak = ComputeStreak(activeDates);
+        }
 
         InProgressCountText.Text = inProgress.ToString();
         CompletedCountText.Text = completed.ToString();
@@ -113,17 +128,29 @@ public sealed partial class MyProfilePage : Page
         StreakText.Text = $"{streak}d";
         StreakSubtitleText.Text = streak > 0 ? "Daily streak on fire!" : "Start watching today";
 
-        int movies = 0, anime = 0, series = 0;
-        foreach (var h in history) TallyType(h.MediaType, ref movies, ref anime, ref series);
-        foreach (var id in savedIds)
+        long statsSum = stats.AnimeWatchMs + stats.MovieWatchMs + stats.SeriesWatchMs;
+        int mPct, aPct, sPct, total;
+        if (statsSum > 0)
         {
-            if (catalogById.TryGetValue(id, out var item)) TallyType(item.Type, ref movies, ref anime, ref series);
+            aPct = (int)(stats.AnimeWatchMs * 100 / statsSum);
+            mPct = (int)(stats.MovieWatchMs * 100 / statsSum);
+            sPct = Math.Max(0, 100 - aPct - mPct);
+            total = 1;
         }
-
-        int total = movies + anime + series;
-        int mPct = total > 0 ? (int)Math.Round(movies * 100.0 / total) : 33;
-        int aPct = total > 0 ? (int)Math.Round(anime * 100.0 / total) : 34;
-        int sPct = total > 0 ? Math.Max(0, 100 - mPct - aPct) : 33;
+        else
+        {
+            int movies = 0, anime = 0, series = 0;
+            foreach (var h in history) TallyType(h.MediaType, ref movies, ref anime, ref series);
+            foreach (var id in savedIds)
+            {
+                if (catalogById.TryGetValue(id, out var item))
+                    TallyType(!string.IsNullOrWhiteSpace(item.Category) ? item.Category : item.Type, ref movies, ref anime, ref series);
+            }
+            total = movies + anime + series;
+            mPct = total > 0 ? (int)Math.Round(movies * 100.0 / total) : 33;
+            aPct = total > 0 ? (int)Math.Round(anime * 100.0 / total) : 34;
+            sPct = total > 0 ? Math.Max(0, 100 - mPct - aPct) : 33;
+        }
 
         MovieDistCol.Width = new GridLength(Math.Max(1, mPct), GridUnitType.Star);
         AnimeDistCol.Width = new GridLength(Math.Max(1, aPct), GridUnitType.Star);

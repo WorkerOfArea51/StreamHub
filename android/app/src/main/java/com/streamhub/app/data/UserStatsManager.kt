@@ -16,6 +16,15 @@ import java.util.Locale
  * - Active daily watch streak counter
  * - Category Watch Breakdown (% Anime, % Movies, % Web Series)
  */
+data class UserStatsSnapshot(
+    val totalWatchMs: Long = 0L,
+    val animeWatchMs: Long = 0L,
+    val movieWatchMs: Long = 0L,
+    val seriesWatchMs: Long = 0L,
+    val streakDays: Int = 0,
+    val lastWatchDate: String = ""
+)
+
 object UserStatsManager {
 
     private const val PREFS_NAME = "streamhub_user_stats"
@@ -176,7 +185,7 @@ object UserStatsManager {
         flushToDiskInternal(now, animeSec, movieSec, seriesSec)
     }
 
-    private fun flushToDiskInternal(now: Long, animeSec: Long, movieSec: Long, seriesSec: Long) {
+    private fun flushToDiskInternal(now: Long, animeSec: Long, movieSec: Long, seriesSec: Long, notifySync: Boolean = true) {
         val p = prefs ?: return
         p.edit()
             .putLong(KEY_TOTAL_WATCH_MS, cachedTotalMs)
@@ -188,6 +197,53 @@ object UserStatsManager {
             .putLong(KEY_SERIES_SECONDS, seriesSec)
             .apply()
         lastDiskSaveTimestamp = now
+        if (notifySync) CloudSyncManager.markStatsMutated()
+    }
+
+    @Synchronized
+    fun exportStatsSnapshot(): UserStatsSnapshot = UserStatsSnapshot(
+        totalWatchMs = cachedTotalMs,
+        animeWatchMs = cachedAnimeMs,
+        movieWatchMs = cachedMovieMs,
+        seriesWatchMs = cachedSeriesMs,
+        streakDays = _streakDays.value,
+        lastWatchDate = cachedLastDate
+    )
+
+    @Synchronized
+    fun mergeCloudStats(remote: UserStatsSnapshot) {
+        var changed = false
+        if (remote.totalWatchMs > cachedTotalMs) { cachedTotalMs = remote.totalWatchMs; changed = true }
+        if (remote.animeWatchMs > cachedAnimeMs) { cachedAnimeMs = remote.animeWatchMs; changed = true }
+        if (remote.movieWatchMs > cachedMovieMs) { cachedMovieMs = remote.movieWatchMs; changed = true }
+        if (remote.seriesWatchMs > cachedSeriesMs) { cachedSeriesMs = remote.seriesWatchMs; changed = true }
+        if (remote.lastWatchDate.isNotBlank() && (cachedLastDate.isBlank() || remote.lastWatchDate >= cachedLastDate)) {
+            if (remote.lastWatchDate != cachedLastDate) {
+                cachedLastDate = remote.lastWatchDate
+                changed = true
+            }
+            if (remote.streakDays > cachedStreak) {
+                cachedStreak = remote.streakDays
+                changed = true
+            }
+        }
+        if (!changed) return
+
+        val todayStr = getTodayDateString()
+        val effectiveStreak = when {
+            cachedLastDate.isBlank() -> 0
+            cachedLastDate == todayStr -> cachedStreak.coerceAtLeast(1)
+            isYesterday(cachedLastDate) -> cachedStreak
+            else -> 0
+        }
+        val animeSec = cachedAnimeMs / 1000L
+        val movieSec = cachedMovieMs / 1000L
+        val seriesSec = cachedSeriesMs / 1000L
+
+        _totalWatchHours.value = String.format(Locale.US, "%.1fh", cachedTotalMs / (3600.0 * 1000.0))
+        _streakDays.value = effectiveStreak
+        calculateCategoryPercentages(animeSec, movieSec, seriesSec)
+        flushToDiskInternal(System.currentTimeMillis(), animeSec, movieSec, seriesSec, notifySync = false)
     }
 
     private fun formatMillis(millis: Long): String {
