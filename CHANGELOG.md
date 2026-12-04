@@ -4,6 +4,13 @@ All notable architectural milestones, performance optimizations, and visual upda
 
 ---
 
+### What's New in StreamHub v4.8.461 (Android + Windows PC) 🚀
+
+- 🔄 **Windows Updater Rate-Limit Resilience (`AppUpdateService.cs`)**:
+  - Added GitHub web redirect fallback (`https://github.com/WorkerOfArea51/StreamHub/releases/latest` → `/releases/tag/{tag}` → `StreamHub-Setup-x64.exe`) when `api.github.com` returns HTTP `403`.
+
+---
+
 ### What's New in StreamHub v4.8.460 (Android + Windows PC) 🚀
 
 - 🖱️ **Windows Input, Continue Watching & Profile Hub Polish**:

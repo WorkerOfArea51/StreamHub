@@ -4,6 +4,13 @@ Welcome to the official release notes for **StreamHub** — the high-performance
 
 ---
 
+### What's New in StreamHub v4.8.461 (Android + Windows PC) 🚀
+
+- 🔄 **Reliable Windows Auto-Update Fallback**:
+  - Added a rate-limit-free GitHub Web Redirect fallback to the Windows desktop updater (`AppUpdateService`), ensuring in-app update prompts and **About → Check for Updates** still work even when `api.github.com` returns `403` rate-limit errors.
+
+---
+
 ### What's New in StreamHub v4.8.460 (Android + Windows PC) 🚀
 
 - 🖱️ **PC Mouse Click & Continue Watching Fixes**:
