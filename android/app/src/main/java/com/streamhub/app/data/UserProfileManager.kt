@@ -158,16 +158,22 @@ object UserProfileManager {
      * for real-time telemetry syncing across devices.
      */
     fun getAvatarThumbnailBase64(context: Context? = null): String {
+        val currentUri = _profileFlow.value.avatarUri
+        if (currentUri.startsWith("data:image/", ignoreCase = true) ||
+            currentUri.startsWith("https://", ignoreCase = true)
+        ) {
+            return currentUri
+        }
         if (cachedAvatarBase64.isNotBlank()) return cachedAvatarBase64
         val ctx = context ?: if (::appContext.isInitialized) appContext else return ""
         val file = File(ctx.filesDir, "custom_avatar.jpg")
         if (!file.exists() || file.length() == 0L) return ""
         return try {
             val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return ""
-            val size = 80
+            val size = 160
             val scaled = Bitmap.createScaledBitmap(bitmap, size, size, true)
             val baos = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 70, baos)
+            scaled.compress(Bitmap.CompressFormat.JPEG, 80, baos)
             val base64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
             val result = "data:image/jpeg;base64,$base64"
             cachedAvatarBase64 = result
@@ -218,12 +224,13 @@ object UserProfileManager {
     fun restoreProfile(profile: UserProfile?, allowBlankOverwrite: Boolean = false) {
         if (!::appContext.isInitialized || profile == null) return
         val current = _profileFlow.value
+        val resolvedAvatarUri = resolveSyncedAvatarUri(profile.avatarUri, current.avatarUri, allowBlankOverwrite)
         val updated = current.copy(
             customName = if (allowBlankOverwrite) profile.customName else profile.customName.ifBlank { current.customName },
             customTagline = if (allowBlankOverwrite) profile.customTagline else profile.customTagline.ifBlank { current.customTagline },
             avatarPresetIndex = profile.avatarPresetIndex.coerceIn(0, PRESET_AVATARS.size - 1),
             memberId = profile.memberId.ifBlank { current.memberId },
-            avatarUri = if (allowBlankOverwrite) profile.avatarUri else profile.avatarUri.ifBlank { current.avatarUri },
+            avatarUri = resolvedAvatarUri,
             backgroundUri = if (allowBlankOverwrite) profile.backgroundUri else profile.backgroundUri.ifBlank { current.backgroundUri }
         )
         _profileFlow.value = updated
@@ -236,6 +243,38 @@ object UserProfileManager {
             .putString(KEY_BACKGROUND_URI, updated.backgroundUri)
             .apply()
         CloudSyncManager.markProfileMutated()
+    }
+
+    private fun resolveSyncedAvatarUri(
+        incomingUri: String,
+        currentUri: String,
+        allowBlankOverwrite: Boolean
+    ): String {
+        val clean = incomingUri.trim()
+        if (clean.isBlank()) {
+            if (allowBlankOverwrite) {
+                cachedAvatarBase64 = ""
+                return ""
+            }
+            return currentUri
+        }
+        if (clean.startsWith("data:image/", ignoreCase = true)) {
+            if (clean == cachedAvatarBase64 && currentUri.isNotBlank()) return currentUri
+            val commaIdx = clean.indexOf("base64,", ignoreCase = true)
+            if (commaIdx >= 0) {
+                return try {
+                    val bytes = Base64.decode(clean.substring(commaIdx + 7), Base64.DEFAULT)
+                    val destFile = File(appContext.filesDir, "custom_avatar.jpg")
+                    destFile.writeBytes(bytes)
+                    cachedAvatarBase64 = clean
+                    "file://${destFile.absolutePath}?t=${System.currentTimeMillis()}"
+                } catch (e: Exception) {
+                    Log.w("UserProfileManager", "Failed to decode synced base64 avatar", e)
+                    currentUri
+                }
+            }
+        }
+        return clean
     }
 
     private fun getPrefs(): SharedPreferences {

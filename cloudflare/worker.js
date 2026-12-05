@@ -362,7 +362,7 @@ export default {
     async function isDeviceRevoked(deviceId) {
       if (!env.CATALOG_KV || !deviceId || deviceId === "*") return false;
       try {
-        return Boolean(await env.CATALOG_KV.get("revoked_pc:" + deviceId));
+        return Boolean(await env.CATALOG_KV.get("revoked_pc:" + deviceId, { cacheTtl: 60 }));
       } catch (_) {
         return false;
       }
@@ -569,7 +569,7 @@ export default {
     if (pathname === "/api/catalog" && request.method === "GET") {
       let etag = `W/"1_0"`;
       if (env.CATALOG_KV) {
-        const versionInfo = (await env.CATALOG_KV.get("catalog_version", "json")) || {
+        const versionInfo = (await env.CATALOG_KV.get("catalog_version", { type: "json", cacheTtl: 60 })) || {
           version: "1",
           updatedAt: 0,
         };
@@ -2017,8 +2017,7 @@ export default {
       }
 
       const now = Date.now();
-      const revoked = await env.CATALOG_KV.get("revoked_pc:" + deviceId);
-      if (revoked) {
+      if (await isDeviceRevoked(deviceId)) {
         return jsonRes({ error: "SESSION_REVOKED" }, 403);
       }
 

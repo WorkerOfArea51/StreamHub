@@ -133,9 +133,10 @@ object NotificationInboxManager {
         val effectiveExpires = if (expiresAtMs > 0L) expiresAtMs else now + 7L * 86_400_000L
         if (effectiveExpires <= now) return
 
+        val normalizedId = if (id.startsWith("bcast_")) id else "bcast_$id"
         addIfNotDismissed(
             AppNotificationItem(
-                id = "bcast_$id",
+                id = normalizedId,
                 title = title.ifBlank { "StreamHub Announcement" },
                 message = message,
                 category = CATEGORY_BROADCAST,
