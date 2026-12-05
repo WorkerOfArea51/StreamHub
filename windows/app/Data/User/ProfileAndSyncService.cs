@@ -508,6 +508,11 @@ public sealed class ProfileAndSyncService
         if (uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
             uri.StartsWith("ms-appx://", StringComparison.OrdinalIgnoreCase))
             return true;
+        if (uri.Length <= 262_144 &&
+            (uri.StartsWith("data:image/jpeg;base64,", StringComparison.OrdinalIgnoreCase) ||
+             uri.StartsWith("data:image/png;base64,", StringComparison.OrdinalIgnoreCase) ||
+             uri.StartsWith("data:image/webp;base64,", StringComparison.OrdinalIgnoreCase)))
+            return true;
         if (uri.StartsWith(@"\\", StringComparison.Ordinal) ||
             (Uri.TryCreate(uri, UriKind.Absolute, out var parsed) && parsed.IsUnc))
             return false;

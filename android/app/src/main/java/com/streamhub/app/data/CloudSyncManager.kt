@@ -81,7 +81,8 @@ object CloudSyncManager {
         val customName: String = "",
         val customTagline: String = "",
         val avatarPresetIndex: Int = 0,
-        val memberId: String = ""
+        val memberId: String = "",
+        val avatarUri: String = ""
     )
 
     private data class SyncedStatsDto(
@@ -252,13 +253,20 @@ object CloudSyncManager {
                 deletedHistoryIds = m.deletedHistoryIds?.toMutableMap() ?: mutableMapOf()
             )
         }
+        val syncedAvatarUri = when {
+            profile.avatarUri.isBlank() -> ""
+            profile.avatarUri.startsWith("https://", ignoreCase = true) ||
+                profile.avatarUri.startsWith("data:image/", ignoreCase = true) -> profile.avatarUri
+            else -> UserProfileManager.getAvatarThumbnailBase64()
+        }
         return mapOf(
             "sourcePlatform" to "ANDROID",
             "profile" to mapOf(
                 "customName" to profile.customName,
                 "customTagline" to profile.customTagline,
                 "avatarPresetIndex" to profile.avatarPresetIndex,
-                "memberId" to profile.memberId
+                "memberId" to profile.memberId,
+                "avatarUri" to syncedAvatarUri
             ),
             "userStats" to mapOf(
                 "totalWatchMs" to stats.totalWatchMs,
@@ -419,14 +427,16 @@ object CloudSyncManager {
                     if (allowProfileBlankOverwrite ||
                         p.customName.isNotBlank() ||
                         p.customTagline.isNotBlank() ||
-                        p.memberId.isNotBlank()
+                        p.memberId.isNotBlank() ||
+                        p.avatarUri.isNotBlank()
                     ) {
                         UserProfileManager.restoreProfile(
                             UserProfile(
                                 customName = p.customName,
                                 customTagline = p.customTagline,
                                 avatarPresetIndex = p.avatarPresetIndex,
-                                memberId = p.memberId
+                                memberId = p.memberId,
+                                avatarUri = p.avatarUri
                             ),
                             allowBlankOverwrite = allowProfileBlankOverwrite
                         )

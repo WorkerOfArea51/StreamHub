@@ -175,6 +175,7 @@ object BroadcastManager {
         val hours = expiryHours.coerceIn(1, 168)
         val expiresAt = now + hours * 3600_000L
 
+        lastProcessedSignature = signature
         prefs?.edit()
             ?.putLong(KEY_LAST_BROADCAST_TS, now)
             ?.putString(KEY_LAST_BROADCAST_SIGNATURE, signature)
@@ -195,6 +196,14 @@ object BroadcastManager {
         _activeBroadcast.value = payload
 
         appContext?.let { ctx ->
+            NotificationInboxManager.init(ctx)
+            NotificationInboxManager.recordBroadcastNotification(
+                id = payload.id,
+                title = cleanTitle,
+                message = cleanMsg,
+                createdAtMs = now,
+                expiresAtMs = expiresAt
+            )
             NotificationAlertManager.sendAdminAlertNotification(
                 context = ctx,
                 title = cleanTitle,

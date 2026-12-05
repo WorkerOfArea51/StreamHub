@@ -242,7 +242,17 @@ fun HomeScreen(
                 selectedCategoryFilter = selectedCategoryFilter,
                 homeLayoutConfig = layoutConfig,
                 onSurpriseMeClick = { showSurpriseMeDialog = true },
-                onCategorySelected = { key -> HomeScreenLayoutManager.setSelectedCategoryFilter(key) },
+                onCategorySelected = { key ->
+                    if (key != selectedCategoryFilter) {
+                        HomeScreenScrollManager.resetVertical()
+                        coroutineScope.launch {
+                            if (homeVerticalListState.firstVisibleItemIndex > 0 || homeVerticalListState.firstVisibleItemScrollOffset > 0) {
+                                homeVerticalListState.scrollToItem(0)
+                            }
+                        }
+                        HomeScreenLayoutManager.setSelectedCategoryFilter(key)
+                    }
+                },
                 onScrollToTopRequested = { coroutineScope.launch { homeVerticalListState.animateScrollToItem(0) } },
                 onNotificationsClick = onNavigateToNotifications
             )

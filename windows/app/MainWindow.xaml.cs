@@ -35,6 +35,7 @@ public sealed partial class MainWindow : Window
     private global::Windows.Graphics.RectInt32? _boundsBeforeGate;
     private DateTimeOffset _lastAutoSyncUtc = DateTimeOffset.MinValue;
     private DateTimeOffset _lastProfilePullUtc = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastBroadcastPullUtc = DateTimeOffset.MinValue;
     private DateTimeOffset _lastSessionCheckUtc = DateTimeOffset.MinValue;
     private int _isCheckingSession;
     private UI.Player.MiniPlayerWindow? _miniPlayerWindow;
@@ -187,6 +188,7 @@ public sealed partial class MainWindow : Window
         };
         RootLayout.KeyboardAccelerators.Add(f11Accel);
         RootLayout.KeyboardAccelerators.Add(escAccel);
+        RootLayout.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
 
         RootFrame.Navigated += (_, _) => EnsureCurrentPageKeyboardFocus();
 
@@ -475,7 +477,7 @@ public sealed partial class MainWindow : Window
         {
             if (!AppServices.Current.AccessGate.IsUnlocked) return;
             var now = DateTimeOffset.UtcNow;
-            if (forceSync || (now - _lastSessionCheckUtc).TotalSeconds >= 10)
+            if (forceSync || (now - _lastSessionCheckUtc).TotalSeconds >= 30)
             {
                 _lastSessionCheckUtc = now;
                 var stillValid = await AppServices.Current.AccessGate.VerifyActiveSessionAsync();
@@ -524,7 +526,13 @@ public sealed partial class MainWindow : Window
             _ = AppServices.Current.ProfileSync.PullAndMergeAsync();
         }
 
-        if (!force && (now - _lastAutoSyncUtc).TotalSeconds < 180) return;
+        if ((force && (now - _lastBroadcastPullUtc).TotalSeconds >= 1) || (_isWindowActive && (now - _lastBroadcastPullUtc).TotalSeconds >= 5))
+        {
+            _lastBroadcastPullUtc = now;
+            _ = AppServices.Current.Catalog.RefreshBroadcastAsync();
+        }
+
+        if (!force && (!_isWindowActive || (now - _lastAutoSyncUtc).TotalSeconds < 15)) return;
         _lastAutoSyncUtc = now;
         _ = AppServices.Current.Catalog.SyncFromCloudAsync();
     }

@@ -1,5 +1,8 @@
 using System;
+using System.IO;
 using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 using Microsoft.UI;
 using Microsoft.UI.Dispatching;
@@ -107,6 +110,19 @@ public sealed partial class ProfilePage : Page
             return;
         imageBrush.SetValue(BoundAvatarKeyProperty, avatarKey);
 
+        if (!string.IsNullOrWhiteSpace(customAvatarUri) &&
+            customAvatarUri.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
+        {
+            var cachedPath = TryMaterializeDataUriAvatar(customAvatarUri);
+            if (!string.IsNullOrWhiteSpace(cachedPath))
+            {
+                imageBrush.ImageSource = new BitmapImage(new Uri(cachedPath));
+                avatarEllipse.Visibility = Visibility.Visible;
+                fallbackGlyph.Visibility = Visibility.Collapsed;
+                return;
+            }
+        }
+
         if (!string.IsNullOrWhiteSpace(customAvatarUri) && Uri.TryCreate(customAvatarUri, UriKind.RelativeOrAbsolute, out var customUri))
         {
             if (customAvatarUri.StartsWith("http", StringComparison.OrdinalIgnoreCase))
@@ -144,6 +160,30 @@ public sealed partial class ProfilePage : Page
         imageBrush.ImageSource = null;
         avatarEllipse.Visibility = Visibility.Collapsed;
         fallbackGlyph.Visibility = Visibility.Visible;
+    }
+
+    private static string? TryMaterializeDataUriAvatar(string dataUri)
+    {
+        try
+        {
+            var markerIdx = dataUri.IndexOf("base64,", StringComparison.OrdinalIgnoreCase);
+            if (markerIdx < 0) return null;
+            var b64 = dataUri[(markerIdx + 7)..];
+            var ext = dataUri.StartsWith("data:image/png", StringComparison.OrdinalIgnoreCase) ? ".png"
+                : dataUri.StartsWith("data:image/webp", StringComparison.OrdinalIgnoreCase) ? ".webp"
+                : ".jpg";
+            var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(dataUri))).AsSpan(0, 16).ToString();
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StreamHub", "avatar_cache");
+            Directory.CreateDirectory(dir);
+            var filePath = Path.Combine(dir, $"avatar_{hash}{ext}");
+            if (!File.Exists(filePath))
+                File.WriteAllBytes(filePath, Convert.FromBase64String(b64));
+            return filePath;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     internal static Color ParseHexColor(string hex)

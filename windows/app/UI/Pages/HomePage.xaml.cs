@@ -161,6 +161,7 @@ public sealed partial class HomePage : Page
     public void RefreshOnShellReturn()
     {
         _ = AppServices.Current.ProfileSync.PullAndMergeAsync();
+        _ = AppServices.Current.Catalog.RefreshBroadcastAsync();
         if (!IsLoaded)
         {
             _needsRenderOnLoad = true;

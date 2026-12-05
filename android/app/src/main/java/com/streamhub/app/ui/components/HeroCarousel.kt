@@ -43,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -104,6 +105,14 @@ fun HeroCarousel(
     val isDragging = remember { mutableStateOf(false) }
     var lastInteractionTime by remember { mutableLongStateOf(0L) }
     var selectedMediaForFolder by remember { mutableStateOf<MediaItem?>(null) }
+
+    val featuredIdsKey = remember(featuredItems) { featuredItems.joinToString(",") { it.id } }
+    LaunchedEffect(featuredIdsKey) {
+        if (targetIndex != 0 || currentScroll.value != 0f) {
+            targetIndex = 0
+            currentScroll.snapTo(0f)
+        }
+    }
 
     // Rhythmic Blinking Beacon Dot for "IN THE SPOTLIGHT"
     val beaconTransition = rememberInfiniteTransition(label = "spotlightBeacon")
@@ -266,115 +275,119 @@ fun HeroCarousel(
                         }
                     }
                 } else {
-                    val normalizedScroll = ((scrollVal % n) + n) % n
-                    featuredItems.forEachIndexed { idx, item ->
-                        var delta = (idx - normalizedScroll).toFloat()
-                        while (delta > n / 2f) delta -= n
-                        while (delta < -n / 2f) delta += n
-
+                    val baseIdx = kotlin.math.floor(scrollVal).toInt()
+                    val frac = scrollVal - baseIdx
+                    for (slotOffset in -1..2) {
+                        val delta = (slotOffset - frac).toFloat()
                         if (delta <= -1.4f || delta >= 2.4f) {
-                            return@forEachIndexed
+                            continue
                         }
+                        val slotAbsIdx = baseIdx + slotOffset
+                        val itemIdx = ((slotAbsIdx % n) + n) % n
+                        val item = featuredItems[itemIdx]
 
-                        val (itemWidth, itemLeft, itemRadius, itemAlpha, parallaxOffset, badgeAlpha) = when {
-                            delta < 0f -> {
-                                val p = (-delta).coerceIn(0f, 1f)
-                                val w = lerp(heroWidth, pillWidth, p)
-                                val l = -(pillWidth + gap) * p
-                                val r = lerp(heroRadius, pillRadius, p)
-                                val a = (1f - p * 0.7f).coerceIn(0f, 1f)
-                                val plx = 12.dp * p
-                                val bAlpha = (1f - p * 2.5f).coerceIn(0f, 1f)
-                                Tuple6(w, l, r, a, plx, bAlpha)
+                        key(slotAbsIdx) {
+                            val (itemWidth, itemLeft, itemRadius, itemAlpha, parallaxOffset, badgeAlpha) = when {
+                                delta < 0f -> {
+                                    val p = (-delta).coerceIn(0f, 1f)
+                                    val w = lerp(heroWidth, pillWidth, p)
+                                    val l = -(pillWidth + gap) * p
+                                    val r = lerp(heroRadius, pillRadius, p)
+                                    val a = (1f - p * 0.7f).coerceIn(0f, 1f)
+                                    val plx = 12.dp * p
+                                    val bAlpha = (1f - p * 2.5f).coerceIn(0f, 1f)
+                                    Tuple6(w, l, r, a, plx, bAlpha)
+                                }
+                                delta < 1f -> {
+                                    val p = delta.coerceIn(0f, 1f)
+                                    val w = lerp(heroWidth, pillWidth, p)
+                                    val l = (heroWidth + gap) * p
+                                    val r = lerp(heroRadius, pillRadius, p)
+                                    val a = 1f
+                                    val plx = 12.dp * (1f - p)
+                                    val bAlpha = (1f - p * 2.5f).coerceIn(0f, 1f)
+                                    Tuple6(w, l, r, a, plx, bAlpha)
+                                }
+                                else -> {
+                                    val p = (delta - 1f).coerceIn(0f, 1f)
+                                    val w = pillWidth
+                                    val l = (heroWidth + gap) + (stageWidth - heroWidth) * p
+                                    val r = pillRadius
+                                    val a = (1f - p * 0.8f).coerceIn(0f, 1f)
+                                    val plx = -10.dp * p
+                                    Tuple6(w, l, r, a, plx, 0f)
+                                }
                             }
-                            delta < 1f -> {
-                                val p = delta.coerceIn(0f, 1f)
-                                val w = lerp(heroWidth, pillWidth, p)
-                                val l = (heroWidth + gap) * p
-                                val r = lerp(heroRadius, pillRadius, p)
-                                val a = 1f
-                                val plx = 12.dp * (1f - p)
-                                val bAlpha = (1f - p * 2.5f).coerceIn(0f, 1f)
-                                Tuple6(w, l, r, a, plx, bAlpha)
-                            }
-                            else -> {
-                                val p = (delta - 1f).coerceIn(0f, 1f)
-                                val w = pillWidth
-                                val l = (heroWidth + gap) + (stageWidth - heroWidth) * p
-                                val r = pillRadius
-                                val a = (1f - p * 0.8f).coerceIn(0f, 1f)
-                                val plx = -10.dp * p
-                                Tuple6(w, l, r, a, plx, 0f)
-                            }
-                        }
 
-                        // Rich poster image for both hero stage and upcoming capsule pill
-                        val imageModel = item.posterUrl.ifEmpty { item.bannerUrl }
+                            // Rich poster image for both hero stage and upcoming capsule pill
+                            val imageModel = item.posterUrl.ifEmpty { item.bannerUrl }
 
-                        Box(
-                            modifier = Modifier
-                                .offset(x = itemLeft)
-                                .width(itemWidth)
-                                .fillMaxHeight()
-                                .graphicsLayer(alpha = itemAlpha)
-                                .clip(RoundedCornerShape(itemRadius))
-                                .background(MaterialTheme.colorScheme.surfaceContainer)
-                                .clickable {
-                                    if (delta.absoluteValue < 0.35f) {
-                                        onMediaClick(item)
-                                    } else if (delta > 0.4f) {
-                                        coroutineScope.launch {
-                                            lastInteractionTime = System.currentTimeMillis()
-                                            val nextTarget = (scrollVal + delta).roundToInt()
-                                            currentScroll.animateTo(
-                                                targetValue = nextTarget.toFloat(),
-                                                animationSpec = tween(
-                                                    durationMillis = 720,
-                                                    easing = CubicBezierEasing(0.2f, 0.0f, 0.0f, 1.0f)
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = itemLeft)
+                                    .width(itemWidth)
+                                    .fillMaxHeight()
+                                    .graphicsLayer(alpha = itemAlpha)
+                                    .clip(RoundedCornerShape(itemRadius))
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                                    .clickable {
+                                        if (delta.absoluteValue < 0.35f) {
+                                            onMediaClick(item)
+                                        } else if (delta > 0.4f) {
+                                            coroutineScope.launch {
+                                                lastInteractionTime = System.currentTimeMillis()
+                                                val nextTarget = (scrollVal + delta).roundToInt()
+                                                targetIndex = nextTarget
+                                                currentScroll.animateTo(
+                                                    targetValue = nextTarget.toFloat(),
+                                                    animationSpec = tween(
+                                                        durationMillis = 720,
+                                                        easing = CubicBezierEasing(0.2f, 0.0f, 0.0f, 1.0f)
+                                                    )
                                                 )
-                                            )
+                                            }
                                         }
                                     }
-                                }
-                        ) {
-                            // Crystal-clear artwork cropped natively to capsule with zero murky overlays
-                            AsyncImage(
-                                model = imageModel,
-                                contentDescription = item.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            ) {
+                                // Crystal-clear artwork cropped natively to capsule with zero murky overlays
+                                AsyncImage(
+                                    model = imageModel,
+                                    contentDescription = item.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
 
-                            // Spotlight Badge on Hero with Blinking Beacon
-                            if (badgeAlpha > 0.02f) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopStart)
-                                        .padding(12.dp)
-                                        .graphicsLayer(alpha = badgeAlpha)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF0B0B12))
-                                        .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                                        .padding(horizontal = 10.dp, vertical = 4.5.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                // Spotlight Badge on Hero with Blinking Beacon
+                                if (badgeAlpha > 0.02f) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(12.dp)
+                                            .graphicsLayer(alpha = badgeAlpha)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF0B0B12))
+                                            .border(1.5.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                            .padding(horizontal = 10.dp, vertical = 4.5.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(7.dp)
-                                                .graphicsLayer(scaleX = beaconScale, scaleY = beaconScale, alpha = beaconAlpha)
-                                                .clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primary)
-                                        )
-                                        Text(
-                                            text = "IN THE SPOTLIGHT",
-                                            color = Color.White,
-                                            fontSize = 9.5.sp,
-                                            fontWeight = FontWeight.Black,
-                                            letterSpacing = 1.sp
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .graphicsLayer(scaleX = beaconScale, scaleY = beaconScale, alpha = beaconAlpha)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary)
+                                            )
+                                            Text(
+                                                text = "IN THE SPOTLIGHT",
+                                                color = Color.White,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Black,
+                                                letterSpacing = 1.sp
+                                            )
+                                        }
                                     }
                                 }
                             }

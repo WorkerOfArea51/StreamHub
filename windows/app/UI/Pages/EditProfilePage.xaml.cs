@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
@@ -8,7 +9,10 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Navigation;
 using StreamHub.Windows.Core;
 using StreamHub.Windows.Data.User;
+using Windows.Graphics.Imaging;
+using Windows.Storage;
 using Windows.Storage.Pickers;
+using Windows.Storage.Streams;
 using WinRT.Interop;
 
 namespace StreamHub.Windows.UI.Pages;
@@ -126,11 +130,47 @@ public sealed partial class EditProfilePage : Page
         {
             var path = await PickImageFileAsync();
             if (string.IsNullOrWhiteSpace(path) || !IsLoaded) return;
-            _customAvatarUri = path;
+            _customAvatarUri = await EncodeAvatarDataUriAsync(path) ?? path;
             ClearCustomAvatarBtn.Visibility = Visibility.Visible;
             RefreshAvatarGrid();
         }
         catch { }
+    }
+
+    private static async System.Threading.Tasks.Task<string?> EncodeAvatarDataUriAsync(string filePath)
+    {
+        try
+        {
+            var file = await StorageFile.GetFileFromPathAsync(filePath);
+            using var inStream = await file.OpenAsync(FileAccessMode.Read);
+            var decoder = await BitmapDecoder.CreateAsync(inStream);
+            uint targetSize = 160;
+            using var outStream = new InMemoryRandomAccessStream();
+            var softwareBitmap = await decoder.GetSoftwareBitmapAsync(
+                BitmapPixelFormat.Bgra8,
+                BitmapAlphaMode.Premultiplied);
+            var props = new BitmapPropertySet
+            {
+                { "ImageQuality", new BitmapTypedValue(0.82, global::Windows.Foundation.PropertyType.Single) }
+            };
+            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, outStream, props);
+            encoder.SetSoftwareBitmap(softwareBitmap);
+            encoder.BitmapTransform.ScaledWidth = targetSize;
+            encoder.BitmapTransform.ScaledHeight = targetSize;
+            encoder.BitmapTransform.InterpolationMode = BitmapInterpolationMode.Fant;
+            await encoder.FlushAsync();
+
+            outStream.Seek(0);
+            var bytes = new byte[outStream.Size];
+            using var reader = new DataReader(outStream.GetInputStreamAt(0));
+            await reader.LoadAsync((uint)bytes.Length);
+            reader.ReadBytes(bytes);
+            return "data:image/jpeg;base64," + Convert.ToBase64String(bytes);
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private async void OnBrowseBgClicked(object sender, RoutedEventArgs e)
