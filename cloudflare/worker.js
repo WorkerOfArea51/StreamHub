@@ -852,8 +852,40 @@ export default {
     // 4. GLOBAL BROADCAST ANNOUNCEMENTS
     // ─────────────────────────────────────────────────────────────
 
-    // GET /api/broadcasts/latest
+    // GET /api/broadcasts/latest (Served from D1 first = 0 KV reads; KV fallback only if D1 unavailable)
     if (pathname === "/api/broadcasts/latest" && request.method === "GET") {
+      if (env.DB) {
+        try {
+          const row = await env.DB.prepare(`
+            SELECT id, title, message, category, action_type, action_target, action_label, sender, created_at, expires_at
+            FROM broadcasts
+            WHERE is_active = 1 AND expires_at > ?
+            ORDER BY created_at DESC LIMIT 1
+          `).bind(Date.now()).first();
+          if (row) {
+            return new Response(JSON.stringify({
+              id: row.id,
+              title: row.title,
+              message: row.message,
+              timestamp: row.created_at,
+              expiresAt: row.expires_at,
+              sender: row.sender || "Owner Admin",
+              category: row.category || "INFO",
+              actionType: row.action_type || "NONE",
+              actionTarget: row.action_target || "",
+              actionLabel: row.action_label || "",
+            }), {
+              status: 200,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            });
+          }
+          return new Response(JSON.stringify({}), {
+            status: 200,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          });
+        } catch (_) {}
+      }
+
       if (env.CATALOG_KV) {
         const bcastRaw = await env.CATALOG_KV.get("broadcast:latest");
         if (bcastRaw) {
@@ -862,22 +894,6 @@ export default {
             headers: { ...corsHeaders, "Content-Type": "application/json" },
           });
         }
-      }
-
-      if (env.DB) {
-        try {
-          const row = await env.DB.prepare(`
-            SELECT * FROM broadcasts 
-            WHERE is_active = 1 AND expires_at > ? 
-            ORDER BY created_at DESC LIMIT 1
-          `).bind(Date.now()).first();
-          if (row) {
-            return new Response(JSON.stringify(row), {
-              status: 200,
-              headers: { ...corsHeaders, "Content-Type": "application/json" },
-            });
-          }
-        } catch (_) {}
       }
 
       return new Response(JSON.stringify({}), {
@@ -2060,8 +2076,31 @@ export default {
         return jsonRes({ error: "Unauthorized sync session" }, 403);
       }
 
+      if (env.DB) {
+        await env.DB.prepare(
+          "CREATE TABLE IF NOT EXISTS user_sync (sync_id TEXT PRIMARY KEY, data_json TEXT NOT NULL, updated_at INTEGER NOT NULL)"
+        ).run();
+      }
+
       if (request.method === "GET") {
-        const raw = await env.CATALOG_KV.get("user_sync:" + syncId);
+        let raw = null;
+        if (env.DB) {
+          const row = await env.DB.prepare("SELECT data_json FROM user_sync WHERE sync_id = ?").bind(syncId).first();
+          if (row && row.data_json) {
+            raw = row.data_json;
+          } else if (env.CATALOG_KV) {
+            // One-time seamless migration from KV -> D1
+            raw = await env.CATALOG_KV.get("user_sync:" + syncId);
+            if (raw) {
+              const migrated = safeJsonParse(raw, null);
+              await env.DB.prepare(
+                "INSERT OR IGNORE INTO user_sync (sync_id, data_json, updated_at) VALUES (?, ?, ?)"
+              ).bind(syncId, raw, migrated?.updatedAt || Date.now()).run();
+            }
+          }
+        } else if (env.CATALOG_KV) {
+          raw = await env.CATALOG_KV.get("user_sync:" + syncId);
+        }
         if (!raw) {
           return jsonRes({ ok: true, payload: null });
         }
@@ -2074,7 +2113,14 @@ export default {
 
       if (request.method === "PUT") {
         const body = await request.json();
-        const existingRaw = await env.CATALOG_KV.get("user_sync:" + syncId);
+        let existingRaw = null;
+        if (env.DB) {
+          const row = await env.DB.prepare("SELECT data_json FROM user_sync WHERE sync_id = ?").bind(syncId).first();
+          existingRaw = row?.data_json || null;
+        }
+        if (!existingRaw && env.CATALOG_KV) {
+          existingRaw = await env.CATALOG_KV.get("user_sync:" + syncId);
+        }
         let devices = [deviceId];
         const existing = safeJsonParse(existingRaw, null);
         if (existing && Array.isArray(existing.devices) && existing.devices.length > 0) {
@@ -2089,7 +2135,13 @@ export default {
         if (TEXT_ENCODER.encode(serialized).length > MAX_SYNC_BYTES) {
           return jsonRes({ error: "Sync payload exceeds 128 KB limit" }, 413);
         }
-        await env.CATALOG_KV.put("user_sync:" + syncId, serialized);
+        if (env.DB) {
+          await env.DB.prepare(
+            "INSERT INTO user_sync (sync_id, data_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(sync_id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at"
+          ).bind(syncId, serialized, syncEnvelope.updatedAt).run();
+        } else if (env.CATALOG_KV) {
+          await env.CATALOG_KV.put("user_sync:" + syncId, serialized);
+        }
         return jsonRes({ ok: true, updatedAt: syncEnvelope.updatedAt });
       }
     }
