@@ -4,6 +4,14 @@ Welcome to the official release notes for **StreamHub** — the high-performance
 
 ---
 
+### What's New in StreamHub v4.8.466 (Android + Windows PC) 🚀
+
+- 🎨 **1:1 Android-Matched Windows Franchise Timeline & More Like This UI**:
+  - Redesigned the Windows **Franchise Universe Timeline** into horizontal split cards (`96×142` poster + full untruncated color-coded relation pills like `CURRENT`, `SEQUEL`, `PREQUEL`, `OVA`, plus gold highlight on the active entry, completion checkmarks, and progress bars).
+  - Cleaned up Windows **More Like This** recommendation cards to remove noisy `"DISCOVER"` / `"Catalog Discovery"` labels, match Android's catalog resolver, and display clean bottom-left rating pills.
+
+---
+
 ### What's New in StreamHub v4.8.465 (Android + Windows PC) 🚀
 
 - 📥 **Reliable Android Background Downloads (`DownloadForegroundService`)**:
