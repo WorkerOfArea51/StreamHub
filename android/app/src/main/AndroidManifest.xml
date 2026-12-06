@@ -13,6 +13,7 @@
     <!-- Foreground service for media playback (Android 9+, type-specific on Android 14+) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <!-- Notifications (Android 13+) — used by download progress notifications in M6 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -49,6 +50,11 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+
+        <service
+            android:name=".data.DownloadForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
 
 

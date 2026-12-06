@@ -4,6 +4,13 @@ All notable architectural milestones, performance optimizations, and visual upda
 
 ---
 
+### What's New in StreamHub v4.8.465 (Android + Windows PC) 🚀
+
+- 📥 **Android Background Download Foreground Service (`DownloadForegroundService.kt`, `DownloadManager.kt`, `DownloadNotificationHelper.kt`, `AndroidManifest.xml`)**:
+  - Added `DownloadForegroundService` (`FOREGROUND_SERVICE_TYPE_DATA_SYNC`) with `PARTIAL_WAKE_LOCK` and `WifiLock` and wired `syncForegroundService()` into `DownloadManager`, preventing Android 14+/HyperOS from cutting off background DNS & sockets while switching apps.
+
+---
+
 ### What's New in StreamHub v4.8.464 (Android + Windows PC) 🚀
 
 - 👤 **Bidirectional Custom Avatar Sync (`CloudSyncManager.kt`, `UserProfileManager.kt`, `ProfileAndSyncService.cs`, `ProfilePage.xaml.cs`, `EditProfilePage.xaml.cs`)**:
