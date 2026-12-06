@@ -97,8 +97,14 @@ public sealed partial class DetailsPage : Page
     private static readonly Brush ProgressGreenColor = DetailsPalette.BrushFromArgb(255, 76, 175, 80);
     private static readonly Brush ActiveTitleBrush = new SolidColorBrush(Colors.White);
     private static readonly Brush WatchedTitleBrush = DetailsPalette.BrushFromArgb(145, 255, 255, 255);
-    private static readonly Brush FranchiseCurrentBg = DetailsPalette.BrushFromArgb(230, 229, 9, 20);
-    private static readonly Brush FranchiseRelatedBg = DetailsPalette.BrushFromArgb(215, 30, 41, 59);
+    private static readonly Brush FranchiseCurrentCardBg = DetailsPalette.BrushFromArgb(255, 22, 21, 30);
+    private static readonly Brush FranchiseOtherCardBg = DetailsPalette.BrushFromArgb(255, 19, 18, 26);
+    private static readonly Brush FranchiseGoldBrush = DetailsPalette.BrushFromArgb(255, 255, 215, 0);
+    private static readonly Brush FranchiseOtherBorder = DetailsPalette.BrushFromArgb(255, 38, 36, 54);
+    private static readonly Brush FranchiseDarkBadgeBg = DetailsPalette.BrushFromArgb(217, 0, 0, 0);
+    private static readonly Brush FranchiseDarkBadgeBorder = DetailsPalette.BrushFromArgb(102, 255, 255, 255);
+    private static readonly Brush BlackTextBrush = new SolidColorBrush(Colors.Black);
+    private static readonly Brush TransparentBrush = new SolidColorBrush(Colors.Transparent);
 
     public DetailsPage()
     {
@@ -941,23 +947,37 @@ public sealed partial class DetailsPage : Page
             bool watching = prog is not null && !done && prog.PositionMs > 5_000 && prog.DurationMs > 0;
             double ratio = done ? 1.0 : (watching ? Math.Clamp((double)prog!.PositionMs / prog.DurationMs, 0.05, 1.0) : 0.0);
 
-            string relLabel = cur ? "CURRENT" : (!string.IsNullOrWhiteSpace(r.RelationType) ? r.RelationType.ToUpperInvariant() : string.Empty);
-            if (relLabel.Length > 10) relLabel = relLabel[..10];
+            string relLabel = cur ? "CURRENT" : (!string.IsNullOrWhiteSpace(r.RelationType) ? r.RelationType.Trim().ToUpperInvariant() : string.Empty);
+            var (relFg, relBg, relBorder) = ResolveFranchiseRelationColors(cur, relLabel);
+            var posterBadge = FranchiseService.GetPosterBadge(r);
+            var subtitle = FranchiseService.GetSeasonCardSubtitle(r, includeDuration: false);
+            var metaLine = string.IsNullOrWhiteSpace(subtitle) ? r.ReleaseYear : subtitle;
+            if (cur) metaLine = string.IsNullOrWhiteSpace(metaLine) ? "Viewing" : $"{metaLine} · Viewing";
 
             cards.Add(new FranchiseCardModel(
-                r,
-                r.Title,
-                Uri.TryCreate(r.PosterUrl, UriKind.Absolute, out _) ? r.PosterUrl : null,
-                FranchiseService.GetPosterBadge(r),
-                relLabel,
-                string.IsNullOrEmpty(relLabel) ? Visibility.Collapsed : Visibility.Visible,
-                cur ? FranchiseCurrentBg : FranchiseRelatedBg,
-                cur ? $"{r.ReleaseYear} · Viewing" : (done ? $"{r.ReleaseYear} · ✓ Watched" : r.ReleaseYear).Trim(' ', '·'),
-                cur,
-                cur ? ActiveBorderBrush : DefaultBorderBrush,
-                ratio,
-                ratio > 0 ? Visibility.Visible : Visibility.Collapsed,
-                done ? ProgressGreenColor : ProgressCrimsonColor));
+                Item: r,
+                Title: r.Title,
+                PosterUrl: Uri.TryCreate(r.PosterUrl, UriKind.Absolute, out _) ? r.PosterUrl : null,
+                Badge: posterBadge,
+                BadgeVisibility: string.IsNullOrWhiteSpace(posterBadge) ? Visibility.Collapsed : Visibility.Visible,
+                BadgeBg: cur ? FranchiseGoldBrush : FranchiseDarkBadgeBg,
+                BadgeFg: cur ? BlackTextBrush : ActiveTitleBrush,
+                BadgeBorder: cur ? TransparentBrush : FranchiseDarkBadgeBorder,
+                RelationChip: relLabel,
+                RelationVisibility: string.IsNullOrEmpty(relLabel) ? Visibility.Collapsed : Visibility.Visible,
+                RelationBg: relBg,
+                RelationBorder: relBorder,
+                RelationFg: relFg,
+                YearLabel: metaLine,
+                IsCurrent: cur,
+                CurrentVisibility: cur ? Visibility.Visible : Visibility.Collapsed,
+                CompletedVisibility: done ? Visibility.Visible : Visibility.Collapsed,
+                CardBg: cur ? FranchiseCurrentCardBg : FranchiseOtherCardBg,
+                BorderBrush: cur ? FranchiseGoldBrush : FranchiseOtherBorder,
+                CardBorderThickness: new Thickness(cur ? 1.5 : 1.0),
+                ProgressRatio: ratio,
+                ProgressVisibility: ratio > 0 ? Visibility.Visible : Visibility.Collapsed,
+                ProgressBrush: done ? ProgressGreenColor : ProgressCrimsonColor));
         }
         FranchiseControl.ItemsSource = cards;
 
@@ -965,9 +985,35 @@ public sealed partial class DetailsPage : Page
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             _franchiseInput.UpdateArrowVisibility();
-            if (scrollIdx > 1)
-                FranchiseScroll.ChangeView(Math.Max(0, (scrollIdx - 1) * 176.0), null, null, disableAnimation: true);
+            if (scrollIdx > 0)
+                FranchiseScroll.ChangeView(Math.Max(0, scrollIdx * 300.0 - 120.0), null, null, disableAnimation: true);
         });
+    }
+
+    private static (Brush fg, Brush bg, Brush border) ResolveFranchiseRelationColors(bool isCurrent, string relUpper)
+    {
+        if (isCurrent)
+            return (FranchiseGoldBrush, DetailsPalette.BrushFromArgb(41, 255, 215, 0), FranchiseGoldBrush);
+
+        var (r, g, b) = relUpper switch
+        {
+            var s when s.Contains("SEQUEL") => ((byte)0, (byte)230, (byte)118),
+            var s when s.Contains("PREQUEL") => ((byte)168, (byte)85, (byte)247),
+            var s when s.Contains("ENCORE") => ((byte)0, (byte)229, (byte)255),
+            var s when s.Contains("EXTENDED") || s.Contains("DIRECTOR") || s.Contains("ALTERNATE") => ((byte)255, (byte)64, (byte)129),
+            var s when s.Contains("REMASTER") => ((byte)255, (byte)215, (byte)0),
+            var s when s.Contains("EXTRA") => ((byte)255, (byte)179, (byte)0),
+            var s when s.Contains("MAIN") => ((byte)59, (byte)130, (byte)246),
+            var s when s.Contains("SIDE") || s.Contains("SPIN") => ((byte)56, (byte)189, (byte)248),
+            var s when s.Contains("MOVIE") => ((byte)255, (byte)112, (byte)67),
+            var s when s.Contains("SPECIAL") || s.Contains("OVA") || s.Contains("ONA") => ((byte)245, (byte)158, (byte)11),
+            _ => ((byte)148, (byte)163, (byte)184)
+        };
+        return (
+            DetailsPalette.BrushFromArgb(255, r, g, b),
+            DetailsPalette.BrushFromArgb(36, r, g, b),
+            DetailsPalette.BrushFromArgb(166, r, g, b)
+        );
     }
 
     private void BindRecommendations(IReadOnlyList<MediaItem> recs, bool isMovie, bool isAnime)
@@ -991,20 +1037,33 @@ public sealed partial class DetailsPage : Page
 
         var list = sourceRecs.Select(r =>
         {
+            var tmdbClean = r.Id.StartsWith("tmdb_rec_", StringComparison.OrdinalIgnoreCase) ? r.Id[9..] : string.Empty;
+            var aniClean = r.Id.StartsWith("anilist_rec_", StringComparison.OrdinalIgnoreCase) ? r.Id[12..]
+                : (r.Id.StartsWith("mal_rec_", StringComparison.OrdinalIgnoreCase) ? r.Id[8..] : string.Empty);
+            var titleNoColon = r.Title.Replace(":", string.Empty);
+
             var match = catalog.FirstOrDefault(c =>
                 c.Id.Equals(r.Id, StringComparison.OrdinalIgnoreCase) ||
-                (!string.IsNullOrWhiteSpace(c.TmdbId) && c.TmdbId == r.TmdbId) ||
-                (!string.IsNullOrWhiteSpace(c.AnilistId) && c.AnilistId == r.AnilistId) ||
-                c.Title.Equals(r.Title, StringComparison.OrdinalIgnoreCase));
+                (!string.IsNullOrWhiteSpace(c.TmdbId) && (c.TmdbId == r.TmdbId || c.TmdbId == tmdbClean)) ||
+                (!string.IsNullOrWhiteSpace(c.AnilistId) && (c.AnilistId == r.AnilistId || c.AnilistId == aniClean)) ||
+                (!string.IsNullOrWhiteSpace(c.Title) && (c.Title.Equals(r.Title, StringComparison.OrdinalIgnoreCase) || c.Title.Replace(":", string.Empty).Equals(titleNoColon, StringComparison.OrdinalIgnoreCase))));
             var eff = match ?? r;
             bool inCat = match is not null;
+            var posterBadge = inCat ? FranchiseService.GetPosterBadge(eff) : string.Empty;
+            var badgeText = !string.IsNullOrWhiteSpace(posterBadge) ? posterBadge : (inCat ? "IN LIBRARY" : string.Empty);
+            var typeLabel = isMovie ? "Movie" : (isAnime ? "Anime" : "Series");
+            var subText = inCat
+                ? $"{eff.ReleaseYear} · {typeLabel}".Trim(' ', '·')
+                : eff.ReleaseYear;
+
             return new RecommendationCardModel(
                 r, match, eff.Title, Uri.TryCreate(eff.PosterUrl, UriKind.Absolute, out _) ? eff.PosterUrl : null,
                 !string.IsNullOrWhiteSpace(eff.Rating) ? $"\u2605 {eff.Rating}" : "",
                 !string.IsNullOrWhiteSpace(eff.Rating) ? Visibility.Visible : Visibility.Collapsed,
-                $"{eff.ReleaseYear} · {(inCat ? "Ready to Stream" : "Catalog Discovery")}".Trim(' ', '·'),
-                inCat ? "IN LIBRARY" : "DISCOVER",
-                inCat ? DetailsPalette.BrushFromArgb(220, 16, 185, 129) : DetailsPalette.BrushFromArgb(200, 30, 41, 59),
+                subText,
+                badgeText,
+                string.IsNullOrWhiteSpace(badgeText) ? Visibility.Collapsed : Visibility.Visible,
+                !string.IsNullOrWhiteSpace(posterBadge) ? DetailsPalette.BrushFromArgb(217, 0, 0, 0) : DetailsPalette.BrushFromArgb(220, 16, 185, 129),
                 new SolidColorBrush(Colors.White));
         }).ToList();
 

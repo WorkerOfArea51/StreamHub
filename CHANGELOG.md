@@ -4,6 +4,14 @@ All notable architectural milestones, performance optimizations, and visual upda
 
 ---
 
+### What's New in StreamHub v4.8.466 (Android + Windows PC) 🚀
+
+- 🎨 **Windows Franchise Timeline & More Like This Parity (`DetailsPage.xaml`, `DetailsPage.xaml.cs`, `DetailsModels.cs`)**:
+  - Rebuilt Windows **Franchise Universe Timeline** cards as `288px` horizontal split cards matching Android's `DetailsFranchiseSection`: `96×142` poster with corner order badge, completion checkmark, center gold play indicator on `CURRENT`, progress bar, full untruncated color-coded relation pills, and `FranchiseService.GetSeasonCardSubtitle` metadata.
+  - Updated Windows **More Like This** recommendation cards (`BindRecommendations` + XAML template) to strip `tmdb_rec_`/`anilist_rec_`/`mal_rec_` prefixes when matching catalog items, remove `"DISCOVER"` / `"Catalog Discovery"` clutter, and render clean bottom-left rating pills.
+
+---
+
 ### What's New in StreamHub v4.8.465 (Android + Windows PC) 🚀
 
 - 📥 **Android Background Download Foreground Service (`DownloadForegroundService.kt`, `DownloadManager.kt`, `DownloadNotificationHelper.kt`, `AndroidManifest.xml`)**:

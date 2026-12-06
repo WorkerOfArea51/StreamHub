@@ -368,38 +368,106 @@
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <controls:ClickableSurface
-                                            Width="164"
-                                            Padding="0"
-                                            CornerRadius="12"
-                                            Background="Transparent"
-                                            BorderThickness="0"
-                                            HoverBackground="#0EFFFFFF"
+                                            Width="288"
+                                            Padding="10"
+                                            CornerRadius="16"
+                                            Background="{Binding CardBg}"
+                                            BorderBrush="{Binding BorderBrush}"
+                                            BorderThickness="{Binding CardBorderThickness}"
+                                            HoverBackground="#1E1D2A"
                                             Tag="{Binding Item}"
                                             Clicked="OnFranchiseCardClicked"
                                             RightTapped="OnFranchiseRightTapped">
-                                            <StackPanel Width="164" Spacing="6">
-                                                <Border Width="164" Height="228" CornerRadius="12" Background="#12141E" BorderBrush="{Binding BorderBrush}" BorderThickness="1.5">
+                                            <Grid ColumnDefinitions="96,*" ColumnSpacing="12">
+                                                <!-- Left: 96x142 Poster with Android-style corner badges & progress -->
+                                                <Border Width="96" Height="142" CornerRadius="10" Background="#1A1B26">
                                                     <Grid>
                                                         <Image controls:ImgCache.Url="{Binding PosterUrl}" Stretch="UniformToFill" />
-                                                        <Border Margin="7" Padding="6,2.5" CornerRadius="6" Background="#DD0A0A0F" BorderBrush="#5500FF9D" BorderThickness="1" HorizontalAlignment="Left" VerticalAlignment="Top">
-                                                            <TextBlock Text="{Binding Badge}" FontSize="10" FontWeight="Bold" Foreground="{StaticResource ShEmeraldNeonBrush}" />
+
+                                                        <!-- Top-Left Order / Season Badge (S1, OVA, S2, M1) -->
+                                                        <Border
+                                                            CornerRadius="8,0,8,0"
+                                                            Padding="6,2.5"
+                                                            Background="{Binding BadgeBg}"
+                                                            BorderBrush="{Binding BadgeBorder}"
+                                                            BorderThickness="0.7"
+                                                            HorizontalAlignment="Left"
+                                                            VerticalAlignment="Top"
+                                                            Visibility="{Binding BadgeVisibility}">
+                                                            <TextBlock Text="{Binding Badge}" FontSize="9.5" FontWeight="Black" Foreground="{Binding BadgeFg}" />
                                                         </Border>
-                                                        <Border Margin="7" Padding="6,2.5" CornerRadius="6" Background="{Binding RelationBg}" HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="{Binding RelationVisibility}">
-                                                            <TextBlock Text="{Binding RelationChip}" FontSize="9" FontWeight="Black" Foreground="White" />
+
+                                                        <!-- Top-Right Completed Emerald Checkmark -->
+                                                        <Border
+                                                            Width="20"
+                                                            Height="20"
+                                                            Margin="5"
+                                                            CornerRadius="10"
+                                                            Background="#D90A0A0F"
+                                                            BorderBrush="#FF4CAF50"
+                                                            BorderThickness="1.2"
+                                                            HorizontalAlignment="Right"
+                                                            VerticalAlignment="Top"
+                                                            Visibility="{Binding CompletedVisibility}">
+                                                            <FontIcon Glyph="&#xE73E;" FontSize="10" Foreground="#FF4CAF50" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                         </Border>
+
+                                                        <!-- Center Gold Play Indicator on Current Item -->
+                                                        <Border
+                                                            Width="28"
+                                                            Height="28"
+                                                            CornerRadius="14"
+                                                            Background="#FFFFD700"
+                                                            HorizontalAlignment="Center"
+                                                            VerticalAlignment="Center"
+                                                            Visibility="{Binding CurrentVisibility}">
+                                                            <FontIcon Glyph="&#xE768;" FontSize="12" Foreground="#FF000000" Margin="2,0,0,0" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Border>
+
+                                                        <!-- Bottom Progress Bar -->
                                                         <ProgressBar
                                                             Value="{Binding ProgressRatio}"
                                                             Maximum="1.0"
                                                             Height="3.5"
                                                             VerticalAlignment="Bottom"
                                                             Foreground="{Binding ProgressBrush}"
-                                                            Background="#77000000"
+                                                            Background="#99000000"
                                                             Visibility="{Binding ProgressVisibility}" />
                                                     </Grid>
                                                 </Border>
-                                                <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" Foreground="White" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Text="{Binding YearLabel}" FontSize="11" Foreground="{StaticResource ShTextSecondaryBrush}" MaxLines="1" />
-                                            </StackPanel>
+
+                                                <!-- Right: Relation Pill, Full Title & Metadata -->
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6" Margin="0,0,2,0">
+                                                    <Border
+                                                        HorizontalAlignment="Left"
+                                                        Padding="7,2.5"
+                                                        CornerRadius="6"
+                                                        Background="{Binding RelationBg}"
+                                                        BorderBrush="{Binding RelationBorder}"
+                                                        BorderThickness="1"
+                                                        Visibility="{Binding RelationVisibility}">
+                                                        <TextBlock Text="{Binding RelationChip}" FontSize="9" FontWeight="Black" CharacterSpacing="40" Foreground="{Binding RelationFg}" />
+                                                    </Border>
+
+                                                    <TextBlock
+                                                        Text="{Binding Title}"
+                                                        FontSize="13.5"
+                                                        FontWeight="Bold"
+                                                        Foreground="White"
+                                                        MaxLines="3"
+                                                        TextWrapping="Wrap"
+                                                        TextTrimming="CharacterEllipsis"
+                                                        LineHeight="18" />
+
+                                                    <TextBlock
+                                                        Text="{Binding YearLabel}"
+                                                        FontSize="11"
+                                                        Foreground="#FFA0A0B2"
+                                                        MaxLines="2"
+                                                        TextWrapping="Wrap"
+                                                        TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                            </Grid>
                                         </controls:ClickableSurface>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
@@ -700,19 +768,27 @@
                                         Clicked="OnRecommendationClicked"
                                         RightTapped="OnRecommendationRightTapped">
                                         <StackPanel Spacing="6">
-                                            <Border Height="234" CornerRadius="12" Background="#14161F" BorderBrush="#26FFFFFF" BorderThickness="1">
+                                            <Border Height="228" CornerRadius="12" Background="#14161F" BorderBrush="#1FFFFFFF" BorderThickness="1">
                                                 <Grid>
                                                     <Image controls:ImgCache.Url="{Binding PosterUrl}" Stretch="UniformToFill" />
-                                                    <Border Margin="8" Padding="6,2.5" CornerRadius="6" Background="{Binding AvailabilityBg}" HorizontalAlignment="Left" VerticalAlignment="Top">
+                                                    <Border VerticalAlignment="Bottom" Height="64">
+                                                        <Border.Background>
+                                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                                <GradientStop Color="#000A0A0F" Offset="0" />
+                                                                <GradientStop Color="#CC0A0A0F" Offset="1" />
+                                                            </LinearGradientBrush>
+                                                        </Border.Background>
+                                                    </Border>
+                                                    <Border Margin="8" Padding="6,2.5" CornerRadius="6" Background="{Binding AvailabilityBg}" HorizontalAlignment="Left" VerticalAlignment="Top" Visibility="{Binding AvailabilityVisibility}">
                                                         <TextBlock Text="{Binding AvailabilityLabel}" FontSize="9.5" FontWeight="Bold" Foreground="{Binding AvailabilityFg}" />
                                                     </Border>
-                                                    <Border Margin="8" Padding="6,2.5" CornerRadius="6" Background="#CC0A0A0F" HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="{Binding RatingVisibility}">
-                                                        <TextBlock Text="{Binding RatingText}" FontSize="10.5" FontWeight="Bold" Foreground="#FFCC33" />
+                                                    <Border Margin="8" Padding="6,2.5" CornerRadius="6" Background="#CC0A0A0F" BorderBrush="#33FFFFFF" BorderThickness="0.8" HorizontalAlignment="Left" VerticalAlignment="Bottom" Visibility="{Binding RatingVisibility}">
+                                                        <TextBlock Text="{Binding RatingText}" FontSize="10" FontWeight="Bold" Foreground="#FFCC33" />
                                                     </Border>
                                                 </Grid>
                                             </Border>
                                             <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" Foreground="White" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{Binding YearTypeText}" FontSize="11" Foreground="{StaticResource ShTextSecondaryBrush}" />
+                                            <TextBlock Text="{Binding YearTypeText}" FontSize="11" Foreground="{StaticResource ShTextSecondaryBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                     </controls:ClickableSurface>
                                 </DataTemplate>

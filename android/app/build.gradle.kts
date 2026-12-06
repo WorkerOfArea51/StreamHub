@@ -44,8 +44,8 @@ android {
         minSdk = 24
         targetSdk = 35
         val envVersionName = System.getenv("VERSION_NAME")?.removePrefix("v")?.removePrefix("V")
-        versionCode = System.getenv("BUILD_NUMBER")?.toIntOrNull() ?: 465
-        versionName = if (!envVersionName.isNullOrBlank()) envVersionName else "4.8.465"
+        versionCode = System.getenv("BUILD_NUMBER")?.toIntOrNull() ?: 466
+        versionName = if (!envVersionName.isNullOrBlank()) envVersionName else "4.8.466"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
