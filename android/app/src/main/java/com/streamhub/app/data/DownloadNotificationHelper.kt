@@ -17,7 +17,7 @@ import com.streamhub.app.R
  */
 object DownloadNotificationHelper {
 
-    private const val CHANNEL_ID = "streamhub_downloads_channel"
+    internal const val CHANNEL_ID = "streamhub_downloads_channel"
     private const val CHANNEL_NAME = "Offline Downloads"
 
     const val ACTION_PAUSE_DOWNLOAD = "com.streamhub.app.ACTION_PAUSE_DOWNLOAD"

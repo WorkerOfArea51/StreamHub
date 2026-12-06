@@ -187,6 +187,7 @@ object DownloadManager {
                 mutableList
             }
             saveToDisk()
+        syncForegroundService()
             appContext?.let { processNextQueuedDownload(it) }
         }
     }
@@ -473,6 +474,18 @@ object DownloadManager {
         }
     }
 
+    private fun syncForegroundService(context: Context? = appContext) {
+        val ctx = context ?: return
+        val active = _downloads.value.firstOrNull {
+            !it.isCompleted && !it.isPaused && !it.isCanceled && !it.isQueued && !it.isFailed
+        }
+        if (active != null) {
+            DownloadForegroundService.start(ctx, active.mediaTitle)
+        } else {
+            DownloadForegroundService.stop(ctx)
+        }
+    }
+
     fun processNextQueuedDownload(context: Context) {
         val promotedItem: DownloadedItem = synchronized(queueLock) {
             if (hasActiveDownload()) {
@@ -495,6 +508,7 @@ object DownloadManager {
                 mutableList
             }
             saveToDisk()
+        syncForegroundService()
             nextItem.copy(isQueued = false, isFailed = false, errorMessage = "")
         }
 
@@ -647,6 +661,7 @@ object DownloadManager {
                     mutableList
                 }
                 saveToDisk()
+        syncForegroundService()
                 Log.i(TAG, "Attached completed download for ${mediaItem.title}: ${effectiveFile.absolutePath} (${sizeMb} MB)")
                 processNextQueuedDownload(context)
                 return
@@ -698,6 +713,7 @@ object DownloadManager {
                 mutableList
             }
             saveToDisk()
+        syncForegroundService()
             Triple(anotherActive, created, bytes)
         }
 
@@ -718,6 +734,7 @@ object DownloadManager {
                 downloadedMb = initialBytes / (1024.0 * 1024.0),
                 totalMb = estimatedMb
             )
+            syncForegroundService(ctx)
         }
 
         HttpRangeResumeEngine.download(
@@ -780,6 +797,7 @@ object DownloadManager {
                         mutableList
                     }
                     saveToDisk()
+        syncForegroundService()
                     appContext?.let { ctx ->
                         DownloadNotificationHelper.showCompleted(
                             context = ctx,
@@ -788,6 +806,7 @@ object DownloadManager {
                             episodeTitle = epTitle
                         )
                         processNextQueuedDownload(ctx)
+                        syncForegroundService(ctx)
                     }
                 } else if (!result.completed && result.error != "cancelled") {
                     val errText = result.error?.takeIf { it.isNotBlank() } ?: "Download interrupted"
@@ -808,6 +827,7 @@ object DownloadManager {
                         mutableList
                     }
                     saveToDisk()
+        syncForegroundService()
                     appContext?.let { ctx ->
                         val currentPercent = _downloads.value.firstOrNull { it.mediaId == mediaItem.id && it.episodeIndex == episodeIndex }?.progressPercent ?: 0
                         DownloadNotificationHelper.showPaused(
@@ -820,6 +840,7 @@ object DownloadManager {
                             progressPercent = currentPercent
                         )
                         processNextQueuedDownload(ctx)
+                        syncForegroundService(ctx)
                     }
                 }
             }
@@ -871,6 +892,7 @@ object DownloadManager {
             mutableList
         }
         saveToDisk()
+        syncForegroundService()
 
         appContext?.let { ctx ->
             DownloadNotificationHelper.showPaused(
@@ -883,6 +905,7 @@ object DownloadManager {
                 progressPercent = item.progressPercent
             )
             if (processQueue) processNextQueuedDownload(ctx)
+            syncForegroundService(ctx)
         }
     }
 
@@ -909,6 +932,7 @@ object DownloadManager {
                     mutableList
                 }
                 saveToDisk()
+        syncForegroundService()
                 Log.i(TAG, "Another download is running; queued ${item.mediaTitle} Ep ${item.episodeIndex + 1}")
                 return
             }
@@ -928,6 +952,7 @@ object DownloadManager {
                 mutableList
             }
             saveToDisk()
+        syncForegroundService()
         }
 
         val url = item.streamUrl
@@ -956,6 +981,7 @@ object DownloadManager {
         val partFile = File(item.localFilePath + ".part")
         val key = getDownloadKey(item.mediaId, item.episodeIndex)
         val notifId = getNotificationId(item.mediaId, item.episodeIndex)
+        syncForegroundService(ctx)
 
         HttpRangeResumeEngine.download(
             key = key,
@@ -1007,6 +1033,7 @@ object DownloadManager {
                             }
                         }
                         saveToDisk()
+        syncForegroundService()
                         return@download
                     }
                     val realMb = existingFinal.length() / (1024.0 * 1024.0)
@@ -1028,6 +1055,7 @@ object DownloadManager {
                         mutableList
                     }
                     saveToDisk()
+        syncForegroundService()
                     DownloadNotificationHelper.showCompleted(
                         context = ctx,
                         downloadId = notifId,
@@ -1035,6 +1063,7 @@ object DownloadManager {
                         episodeTitle = item.episodeTitle
                     )
                     processNextQueuedDownload(ctx)
+                    syncForegroundService(ctx)
                 } else if (!result.completed && result.error != "cancelled") {
                     val errText = result.error?.takeIf { it.isNotBlank() } ?: "Download interrupted"
                     Log.w(TAG, "Resume engine stopped for ${item.mediaTitle}: $errText")
@@ -1054,6 +1083,7 @@ object DownloadManager {
                         mutableList
                     }
                     saveToDisk()
+        syncForegroundService()
                     DownloadNotificationHelper.showPaused(
                         context = ctx,
                         downloadId = notifId,
@@ -1064,6 +1094,7 @@ object DownloadManager {
                         progressPercent = _downloads.value.firstOrNull { it.mediaId == item.mediaId && it.episodeIndex == item.episodeIndex }?.progressPercent ?: 0
                     )
                     processNextQueuedDownload(ctx)
+                    syncForegroundService(ctx)
                 }
             }
         )
@@ -1079,6 +1110,7 @@ object DownloadManager {
             mutableList
         }
         saveToDisk()
+        syncForegroundService()
         Log.w(TAG, "Resume failed for ${item.mediaTitle} — marked as paused instead of deleting")
         appContext?.let { processNextQueuedDownload(it) }
     }
@@ -1125,6 +1157,7 @@ object DownloadManager {
             mutableList
         }
         saveToDisk()
+        syncForegroundService()
 
         scope.launch {
             try {
