@@ -1,6 +1,6 @@
 # .github/workflows/release.yml
 #
-# Runs on pushes to main, v* tags, or manual workflow_dispatch.
+# Runs on v* tags or manual workflow_dispatch (avoids duplicate main + tag runs).
 # Builds both:
 #   1. Signed Android Release APKs (arm64 + arm32)
 #   2. Native Windows x64 Installer (StreamHub-Setup-x64.exe with libmpv-2.dll)
@@ -9,8 +9,6 @@ name: Build & Publish Dual-Platform Release (Android + Windows)
 
 on:
   push:
-    branches:
-      - main
     tags:
       - 'v*'
   workflow_dispatch:
