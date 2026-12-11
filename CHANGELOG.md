@@ -4,6 +4,18 @@ All notable architectural milestones, performance optimizations, and visual upda
 
 ---
 
+### What's New in StreamHub v4.8.470 (Android + Windows PC) 🚀
+
+- 🛡️ **Device & VIP Audit v2 Enrichment & Global Ban Enforcement (`cloudflare/worker.js`, `DeviceAuditManager.kt`, `DeviceAuditDialog.kt`, `CloudSyncManager.kt`, `CloudflareCatalogClient.cs`, `PairingAndSyncClient.cs`)**:
+  - Enriched `device_audit` with `device_name`, `app_version`, profile `holderName` (`user_sync`), and `voucherNote`/`expiresAt` (`vouchers`), plus `DELETE /api/admin/audit/device/:deviceId` for removing stale entries.
+  - Added KV-cached (`cacheTtl: 60`) `isIpBanned` and `isDeviceRevoked` enforcement on `/api/catalog` and streaming/proxy routes.
+  - Upgraded `DeviceAuditDialog.kt` with clickable 3×2 summary filter tiles, `- | input | + | Save` VIP device limit stepper, live search, copyable full Device ID & IP, confirmation dialogs for **Ban Device** / **Ban IP**, and M3E card polish across `AdminToolsTab.kt` / `AdminToolsDialog.kt`.
+- 🎨 **Windows DetailsPage & Minimize Stability Fixes (`DetailsPage.xaml`, `DetailsPage.xaml.cs`, `DetailsModels.cs`, `MainWindow.xaml.cs`, `HeroCarouselControl.xaml.cs`)**:
+  - Switched Franchise relation badges to a wrapping `ItemsControl` + `ItemsWrapGrid` so multi-tag labels never truncate, and fixed **More Like This** card padding & `LineHeight` so release years never clip.
+  - Paused/guarded `MainWindow`, `HeroCarouselControl`, and `DetailsPage` timers and focus/bounds handlers while minimized to prevent idle background auto-close.
+
+---
+
 ### What's New in StreamHub v4.8.469 (Android + Windows PC) 🚀
 
 - 🛠️ **R8/ProGuard Fix for Device & VIP Audit (`DeviceAuditManager.kt`, `proguard-rules.pro`)**:

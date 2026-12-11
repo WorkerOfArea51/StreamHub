@@ -51,6 +51,7 @@ public sealed partial class HeroCarouselControl : UserControl
         _autoTimer.Interval = TimeSpan.FromMilliseconds(5500);
         _autoTimer.Tick += (_, _) =>
         {
+            if (MainWindow.ActiveInstance is { } win && NativeOS.WindowBackdropHelper.IsWindowMinimized(win)) return;
             if (_slides.Count <= 1 || _isHovered || _isDragging) return;
             _activeIndex = (_activeIndex + 1) % _slides.Count;
             RenderActiveSlide();
@@ -60,6 +61,7 @@ public sealed partial class HeroCarouselControl : UserControl
         _pulseTimer.Interval = TimeSpan.FromMilliseconds(900);
         _pulseTimer.Tick += (_, _) =>
         {
+            if (MainWindow.ActiveInstance is { } win && NativeOS.WindowBackdropHelper.IsWindowMinimized(win)) return;
             _pulseBright = !_pulseBright;
             SpotlightPulseDot.Opacity = _pulseBright ? 1.0 : 0.35;
         };

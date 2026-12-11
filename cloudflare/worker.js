@@ -349,7 +349,7 @@ export default {
     const allowedWebOrigin = env.ALLOWED_WEB_ORIGIN || "";
     const corsHeaders = {
       "Access-Control-Allow-Methods": "GET, HEAD, POST, PUT, DELETE, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Range, Authorization, User-Agent, X-Device-Id, X-Sync-Token, X-Voucher-Code",
+      "Access-Control-Allow-Headers": "Content-Type, Range, Authorization, User-Agent, X-Device-Id, X-Sync-Token, X-Voucher-Code, X-Device-Name, X-App-Version, X-Platform",
       "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges, ETag",
       ...(isPublicReadOrStream
         ? { "Access-Control-Allow-Origin": "*" }
@@ -375,8 +375,10 @@ export default {
       if (!env.DB || AUDIT_SCHEMA_READY) return;
       try {
         await env.DB.prepare(
-          "CREATE TABLE IF NOT EXISTS device_audit (device_id TEXT PRIMARY KEY, platform TEXT NOT NULL, account_type TEXT NOT NULL, account_ref TEXT NOT NULL, last_ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '', first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, is_banned INTEGER NOT NULL DEFAULT 0)"
+          "CREATE TABLE IF NOT EXISTS device_audit (device_id TEXT PRIMARY KEY, platform TEXT NOT NULL, account_type TEXT NOT NULL, account_ref TEXT NOT NULL, last_ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '', device_name TEXT NOT NULL DEFAULT '', app_version TEXT NOT NULL DEFAULT '', first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, is_banned INTEGER NOT NULL DEFAULT 0)"
         ).run();
+        try { await env.DB.prepare("ALTER TABLE device_audit ADD COLUMN device_name TEXT NOT NULL DEFAULT ''").run(); } catch (_) {}
+        try { await env.DB.prepare("ALTER TABLE device_audit ADD COLUMN app_version TEXT NOT NULL DEFAULT ''").run(); } catch (_) {}
         await env.DB.prepare(
           "CREATE TABLE IF NOT EXISTS banned_ips (ip TEXT PRIMARY KEY, reason TEXT NOT NULL DEFAULT '', banned_at INTEGER NOT NULL)"
         ).run();
@@ -392,7 +394,9 @@ export default {
     async function isIpBanned(ip) {
       if (!ip || ip === "unknown") return false;
       try {
-        if (env.CATALOG_KV && await env.CATALOG_KV.get("banned_ip:" + ip, { cacheTtl: 60 })) return true;
+        if (env.CATALOG_KV) {
+          return Boolean(await env.CATALOG_KV.get("banned_ip:" + ip, { cacheTtl: 60 }));
+        }
         if (env.DB) {
           await ensureAuditSchema();
           const row = await env.DB.prepare("SELECT ip FROM banned_ips WHERE ip = ?").bind(ip).first();
@@ -405,7 +409,9 @@ export default {
     async function isDeviceRevoked(deviceId) {
       if (!deviceId || deviceId === "*") return false;
       try {
-        if (env.CATALOG_KV && await env.CATALOG_KV.get("revoked_pc:" + deviceId, { cacheTtl: 60 })) return true;
+        if (env.CATALOG_KV) {
+          return Boolean(await env.CATALOG_KV.get("revoked_pc:" + deviceId, { cacheTtl: 60 }));
+        }
         if (env.DB) {
           await ensureAuditSchema();
           const row = await env.DB.prepare("SELECT is_banned FROM device_audit WHERE device_id = ?").bind(deviceId).first();
@@ -448,7 +454,7 @@ export default {
       }
     }
 
-    async function recordDeviceAudit({ deviceId, platform, accountType, accountRef, force = false }) {
+    async function recordDeviceAudit({ deviceId, platform, accountType, accountRef, deviceName = "", appVersion = "", force = false }) {
       if (!env.DB || !deviceId || deviceId === "*") return;
       const now = Date.now();
       const prevWrite = DEVICE_AUDIT_WRITE_MAP.get(deviceId) || 0;
@@ -459,17 +465,21 @@ export default {
         await ensureAuditSchema();
         const ip = getClientIp(request);
         const ua = (request.headers.get("User-Agent") || "").slice(0, 120);
+        const dName = (deviceName || request.headers.get("X-Device-Name") || "").trim().slice(0, 80);
+        const aVer = (appVersion || request.headers.get("X-App-Version") || "").trim().slice(0, 24);
         await env.DB.prepare(`
-          INSERT INTO device_audit (device_id, platform, account_type, account_ref, last_ip, user_agent, first_seen, last_seen, is_banned)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+          INSERT INTO device_audit (device_id, platform, account_type, account_ref, last_ip, user_agent, device_name, app_version, first_seen, last_seen, is_banned)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
           ON CONFLICT(device_id) DO UPDATE SET
             platform = CASE WHEN excluded.platform != 'UNKNOWN' THEN excluded.platform ELSE device_audit.platform END,
             account_type = excluded.account_type,
             account_ref = excluded.account_ref,
             last_ip = excluded.last_ip,
             user_agent = CASE WHEN excluded.user_agent != '' THEN excluded.user_agent ELSE device_audit.user_agent END,
+            device_name = CASE WHEN excluded.device_name != '' THEN excluded.device_name ELSE device_audit.device_name END,
+            app_version = CASE WHEN excluded.app_version != '' THEN excluded.app_version ELSE device_audit.app_version END,
             last_seen = excluded.last_seen
-        `).bind(deviceId, platform || "UNKNOWN", accountType, accountRef || "", ip, ua, now, now).run();
+        `).bind(deviceId, platform || "UNKNOWN", accountType, accountRef || "", ip, ua, dName, aVer, now, now).run();
       } catch (e) {
         console.warn("[StreamHub Worker] recordDeviceAudit warning:", e);
       }
@@ -601,6 +611,13 @@ export default {
       pathname.startsWith("/api/file/") ||
       pathname.startsWith("/api/movies")
     ) {
+      if (await isIpBanned(getClientIp(request))) {
+        return jsonRes({ error: "IP_BANNED" }, 403);
+      }
+      const streamDevId = (request.headers.get("X-Device-Id") || "").trim();
+      if (streamDevId && await isDeviceRevoked(streamDevId)) {
+        return jsonRes({ error: "DEVICE_BANNED" }, 403);
+      }
       const targetHost = env.UPSTREAM_HOST || UPSTREAM_STREAMING_HOST;
       let currentUrl = new URL(request.url);
       currentUrl.host = targetHost;
@@ -687,6 +704,13 @@ export default {
 
     // GET /api/catalog (Served from KV category shards in parallel; 0 D1 reads for regular users)
     if (pathname === "/api/catalog" && request.method === "GET") {
+      if (await isIpBanned(getClientIp(request))) {
+        return jsonRes({ error: "IP_BANNED" }, 403);
+      }
+      const catDevId = (request.headers.get("X-Device-Id") || "").trim();
+      if (catDevId && await isDeviceRevoked(catDevId)) {
+        return jsonRes({ error: "DEVICE_BANNED" }, 403);
+      }
       let etag = `W/"1_0"`;
       if (env.CATALOG_KV) {
         const versionInfo = (await env.CATALOG_KV.get("catalog_version", { type: "json", cacheTtl: 60 })) || {
@@ -2311,28 +2335,73 @@ export default {
         await ensureAuditSchema();
         const vipMaxDevices = await getVipMaxDevices();
         const devRes = await env.DB.prepare(
-          "SELECT device_id, platform, account_type, account_ref, last_ip, user_agent, first_seen, last_seen, is_banned FROM device_audit ORDER BY last_seen DESC LIMIT 250"
+          "SELECT device_id, platform, account_type, account_ref, last_ip, user_agent, device_name, app_version, first_seen, last_seen, is_banned FROM device_audit ORDER BY last_seen DESC LIMIT 250"
         ).all();
         const ipRes = await env.DB.prepare(
           "SELECT ip, reason, banned_at FROM banned_ips ORDER BY banned_at DESC LIMIT 200"
         ).all();
-        const devices = (devRes?.results || []).map((r) => ({
-          deviceId: r.device_id,
-          platform: r.platform || "UNKNOWN",
-          accountType: r.account_type || "VOUCHER",
-          accountRef: r.account_ref || "",
-          lastIp: r.last_ip || "",
-          userAgent: r.user_agent || "",
-          firstSeen: Number(r.first_seen || 0),
-          lastSeen: Number(r.last_seen || 0),
-          isBanned: r.is_banned === 1,
-        }));
+
+        // Enrich with Voucher note/expiry + User Sync custom profile names (0 KV reads)
+        const voucherMap = new Map();
+        try {
+          const vRes = await env.DB.prepare("SELECT code, data_json FROM vouchers LIMIT 500").all();
+          for (const vr of (vRes?.results || [])) {
+            const parsedV = safeJsonParse(vr.data_json, null);
+            if (vr.code && parsedV) voucherMap.set(vr.code.toUpperCase(), parsedV);
+          }
+        } catch (_) {}
+
+        const syncNameMap = new Map();
+        try {
+          const sRes = await env.DB.prepare("SELECT sync_id, data_json FROM user_sync LIMIT 500").all();
+          for (const sr of (sRes?.results || [])) {
+            const parsedS = safeJsonParse(sr.data_json, null);
+            const customName = parsedS?.payload?.profile?.customName || "";
+            if (sr.sync_id && customName) syncNameMap.set(sr.sync_id, customName);
+          }
+        } catch (_) {}
+
+        let ownerSyncName = "";
+        let vipSyncName = "";
+        for (const [sid, sName] of syncNameMap.entries()) {
+          if (sid.startsWith("owner_") && !ownerSyncName) ownerSyncName = sName;
+          if (sid.startsWith("vip_perm_") && !vipSyncName) vipSyncName = sName;
+        }
+
+        const now = Date.now();
+        const devices = (devRes?.results || []).map((r) => {
+          const accountType = r.account_type || "VOUCHER";
+          const accountRef = r.account_ref || "";
+          const vInfo = accountType === "VOUCHER" ? voucherMap.get(accountRef.toUpperCase()) : null;
+          const holderName = accountType === "OWNER"
+            ? ownerSyncName
+            : (accountType === "VIP"
+                ? vipSyncName
+                : (syncNameMap.get(accountRef.toUpperCase()) || ""));
+          const voucherNote = vInfo?.note || vInfo?.label || "";
+          const expiresAt = Number(vInfo?.expiresAt || 0);
+          return {
+            deviceId: r.device_id,
+            platform: r.platform || "UNKNOWN",
+            accountType,
+            accountRef,
+            lastIp: r.last_ip || "",
+            userAgent: r.user_agent || "",
+            deviceName: r.device_name || "",
+            appVersion: r.app_version || "",
+            holderName,
+            voucherNote,
+            expiresAt,
+            firstSeen: Number(r.first_seen || 0),
+            lastSeen: Number(r.last_seen || 0),
+            isBanned: r.is_banned === 1,
+          };
+        });
         const bannedIps = (ipRes?.results || []).map((r) => ({
           ip: r.ip,
           reason: r.reason || "",
           bannedAt: Number(r.banned_at || 0),
         }));
-        const now = Date.now();
         const summary = {
           total: devices.length,
           active15m: devices.filter((d) => !d.isBanned && now - d.lastSeen <= 15 * 60_000).length,
@@ -2345,6 +2414,22 @@ export default {
           bannedCount: devices.filter((d) => d.isBanned).length + bannedIps.length,
         };
         return jsonRes({ ok: true, vipMaxDevices, summary, devices, bannedIps });
+      } catch (err) {
+        return jsonRes({ error: sanitizeError(err) }, 500);
+      }
+    }
+
+    if (pathname.startsWith("/api/admin/audit/device/") && request.method === "DELETE") {
+      const auth = await requireAdminAuth();
+      if (!auth.ok) return auth.response;
+      if (!env.DB) return jsonRes({ error: "D1 database not configured" }, 503);
+      try {
+        await ensureAuditSchema();
+        const targetId = decodeURIComponent(pathname.replace("/api/admin/audit/device/", "")).trim();
+        if (!targetId) return jsonRes({ error: "Missing deviceId" }, 400);
+        await env.DB.prepare("DELETE FROM device_audit WHERE device_id = ?").bind(targetId).run();
+        if (env.CATALOG_KV) await env.CATALOG_KV.delete("revoked_pc:" + targetId);
+        return jsonRes({ ok: true });
       } catch (err) {
         return jsonRes({ error: sanitizeError(err) }, 500);
       }
@@ -2432,7 +2517,7 @@ export default {
       JSON.stringify({
         status: "healthy",
         service: "StreamHub Edge Proxy & Hybrid D1/KV Sharded Catalog Server",
-        version: "4.8.459",
+        version: "4.8.470",
         database: env.DB ? "D1 Connected" : "KV Fallback",
       }),
       {

@@ -311,6 +311,9 @@ object CloudSyncManager {
                 .url("$baseUrl/api/sync/${android.net.Uri.encode(creds.syncId)}")
                 .get()
                 .header("X-Device-Id", deviceId)
+                .header("X-Platform", "ANDROID")
+                .header("X-Device-Name", resolveDeviceName())
+                .header("X-App-Version", com.streamhub.app.BuildConfig.VERSION_NAME)
             if (creds.syncToken.isNotBlank()) {
                 reqBuilder.header("X-Sync-Token", creds.syncToken)
             }
@@ -502,6 +505,9 @@ object CloudSyncManager {
                 .url("$baseUrl/api/sync/${android.net.Uri.encode(creds.syncId)}")
                 .put(bodyJson.toRequestBody(jsonMediaType))
                 .header("X-Device-Id", deviceId)
+                .header("X-Platform", "ANDROID")
+                .header("X-Device-Name", resolveDeviceName())
+                .header("X-App-Version", com.streamhub.app.BuildConfig.VERSION_NAME)
             if (creds.syncToken.isNotBlank()) {
                 reqBuilder.header("X-Sync-Token", creds.syncToken)
             }
@@ -516,6 +522,13 @@ object CloudSyncManager {
             syncDirty = true
             Log.w(TAG, "pushSnapshot failed: ${it.message}")
         }
+    }
+
+    private fun resolveDeviceName(): String {
+        val mfg = android.os.Build.MANUFACTURER.orEmpty().trim()
+        val model = android.os.Build.MODEL.orEmpty().trim()
+        if (model.isBlank()) return mfg.ifBlank { "Android" }
+        return if (mfg.isNotBlank() && !model.startsWith(mfg, ignoreCase = true)) "$mfg $model" else model
     }
 
     private fun resolveSyncCredentials(): SyncCredentials? {

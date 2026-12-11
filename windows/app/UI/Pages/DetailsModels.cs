@@ -166,6 +166,12 @@ public sealed class EpisodeRowViewModel : INotifyPropertyChanged
     }
 }
 
+public sealed record FranchiseRelationChipModel(
+    string Label,
+    Brush Bg,
+    Brush Border,
+    Brush Fg);
+
 public sealed record FranchiseCardModel(
     MediaItem Item,
     string Title,
@@ -175,11 +181,8 @@ public sealed record FranchiseCardModel(
     Brush BadgeBg,
     Brush BadgeFg,
     Brush BadgeBorder,
-    string RelationChip,
+    IReadOnlyList<FranchiseRelationChipModel> RelationChips,
     Visibility RelationVisibility,
-    Brush RelationBg,
-    Brush RelationBorder,
-    Brush RelationFg,
     string YearLabel,
     bool IsCurrent,
     Visibility CurrentVisibility,
