@@ -18,6 +18,11 @@ data class AuditDeviceEntry(
     @SerializedName("accountRef") val accountRef: String = "",
     @SerializedName("lastIp") val lastIp: String = "",
     @SerializedName("userAgent") val userAgent: String = "",
+    @SerializedName("deviceName") val deviceName: String = "",
+    @SerializedName("appVersion") val appVersion: String = "",
+    @SerializedName("holderName") val holderName: String = "",
+    @SerializedName("voucherNote") val voucherNote: String = "",
+    @SerializedName("expiresAt") val expiresAt: Long = 0L,
     @SerializedName("firstSeen") val firstSeen: Long = 0L,
     @SerializedName("lastSeen") val lastSeen: Long = 0L,
     @SerializedName("isBanned") val isBanned: Boolean = false
@@ -153,6 +158,21 @@ object DeviceAuditManager {
                 .build()
             SharedHttpClient.edgeClient.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) throw IllegalStateException("Unban failed: HTTP ${res.code}")
+            }
+        }
+    }
+
+    suspend fun removeDevice(deviceId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val token = AdminManager.getValidAdminToken()
+            ?: return@withContext Result.failure(IllegalStateException("Admin session required"))
+        runCatching {
+            val req = Request.Builder()
+                .url("$baseUrl/api/admin/audit/device/${android.net.Uri.encode(deviceId)}")
+                .delete()
+                .header("Authorization", "Bearer $token")
+                .build()
+            SharedHttpClient.edgeClient.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) throw IllegalStateException("Remove failed: HTTP ${res.code}")
             }
         }
     }

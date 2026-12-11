@@ -1,5 +1,6 @@
 package com.streamhub.app.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,6 +59,7 @@ fun AdminToolsTab(
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, Color(0x2EF59E0B)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -104,6 +106,7 @@ fun AdminToolsTab(
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, Color(0x2EEF4444)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -150,6 +153,7 @@ fun AdminToolsTab(
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, Color(0x2E38BDF8)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -228,6 +232,7 @@ fun AdminToolsTab(
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, Color(0x2E818CF8)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(

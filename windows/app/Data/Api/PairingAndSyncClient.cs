@@ -26,11 +26,23 @@ public sealed class PairingAndSyncClient
 
     private readonly HighThroughputHttpClient _http;
     private readonly string _userAgent;
+    private readonly string _appVersion;
 
     public PairingAndSyncClient(HighThroughputHttpClient http, string appVersion = "4.8.458")
     {
         _http = http;
+        _appVersion = appVersion;
         _userAgent = $"StreamHub/{appVersion} (Windows; Desktop)";
+    }
+
+    private void AttachAuditHeaders(HttpRequestMessage req, string? pcDeviceId = null)
+    {
+        req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+        req.Headers.TryAddWithoutValidation("X-Platform", "WINDOWS");
+        req.Headers.TryAddWithoutValidation("X-Device-Name", Environment.MachineName);
+        req.Headers.TryAddWithoutValidation("X-App-Version", _appVersion);
+        if (!string.IsNullOrWhiteSpace(pcDeviceId))
+            req.Headers.TryAddWithoutValidation("X-Device-Id", pcDeviceId);
     }
 
     public async Task<PairCreateResponse?> CreatePairSessionAsync(
@@ -181,8 +193,7 @@ public sealed class PairingAndSyncClient
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, BackendConfig.UserSyncUrl(syncId));
-            req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
-            req.Headers.TryAddWithoutValidation("X-Device-Id", pcDeviceId);
+            AttachAuditHeaders(req, pcDeviceId);
             if (!string.IsNullOrWhiteSpace(syncToken))
                 req.Headers.TryAddWithoutValidation("X-Sync-Token", syncToken);
             if (!string.IsNullOrWhiteSpace(adminToken))
@@ -228,8 +239,7 @@ public sealed class PairingAndSyncClient
             {
                 Content = new StringContent(bodyJson, Encoding.UTF8, "application/json")
             };
-            req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
-            req.Headers.TryAddWithoutValidation("X-Device-Id", pcDeviceId);
+            AttachAuditHeaders(req, pcDeviceId);
             if (!string.IsNullOrWhiteSpace(syncToken))
                 req.Headers.TryAddWithoutValidation("X-Sync-Token", syncToken);
             if (!string.IsNullOrWhiteSpace(adminToken))

@@ -4,6 +4,18 @@ Welcome to the official release notes for **StreamHub** — the high-performance
 
 ---
 
+### What's New in StreamHub v4.8.470 (Android + Windows PC) 🚀
+
+- 🛡️ **Upgraded Device & VIP Audit + Global Ban Enforcement**:
+  - Audit cards now display real device model/PC names, app versions, profile names, voucher holder notes, and expiry dates, with one-tap full Device ID / IP copy, confirmation dialogs for **Ban Device** / **Ban IP**, and stale-device removal.
+  - Banned devices and IPs are now blocked across catalog and streaming proxy routes in addition to auth/sync.
+  - Added clickable 3×2 summary filter tiles and a cleaner `- | number | + | Save` Permanent VIP Device Limit control.
+- 🎨 **Windows Details Screen & Taskbar Minimize Fix**:
+  - Fixed truncated Franchise relation tags (e.g. `SPECIAL`) and clipped release-year digits in **More Like This** on Windows.
+  - Fixed an issue where minimizing the Windows app to the taskbar and leaving it idle could cause the app to close unexpectedly.
+
+---
+
 ### What's New in StreamHub v4.8.469 (Android + Windows PC) 🚀
 
 - 🛠️ **Device & VIP Audit Release Build Fix**:

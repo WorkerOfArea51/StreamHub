@@ -35,18 +35,30 @@ public sealed class CloudflareCatalogClient
 
     private readonly HighThroughputHttpClient _http;
     private readonly string _userAgent;
+    private readonly string _appVersion;
     public Func<string>? AdminTokenProvider { get; set; }
 
     public CloudflareCatalogClient(HighThroughputHttpClient http, string appVersion = "4.8.458")
     {
         _http = http;
+        _appVersion = appVersion;
         _userAgent = $"StreamHub/{appVersion} (Windows; Desktop)";
+    }
+
+    private void AttachAuditHeaders(HttpRequestMessage req, string? deviceId = null)
+    {
+        req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+        req.Headers.TryAddWithoutValidation("X-Platform", "WINDOWS");
+        req.Headers.TryAddWithoutValidation("X-Device-Name", Environment.MachineName);
+        req.Headers.TryAddWithoutValidation("X-App-Version", _appVersion);
+        if (!string.IsNullOrWhiteSpace(deviceId))
+            req.Headers.TryAddWithoutValidation("X-Device-Id", deviceId);
     }
 
     public async Task<CatalogFetchResult> FetchCatalogAsync(string? currentETag = null, CancellationToken ct = default)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, BackendConfig.CatalogUrl);
-        req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+        AttachAuditHeaders(req, Core.Security.WindowsDeviceIdentity.GetHashedDeviceId());
         if (!string.IsNullOrWhiteSpace(currentETag) &&
             EntityTagHeaderValue.TryParse(currentETag, out var parsedEtag))
         {

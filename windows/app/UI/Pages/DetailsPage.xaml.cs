@@ -803,6 +803,12 @@ public sealed partial class DetailsPage : Page
             _glowTimer.Interval = TimeSpan.FromMilliseconds(500);
             _glowTimer.Tick += (_, _) =>
             {
+                if (!IsLoaded)
+                {
+                    _glowTimer?.Stop();
+                    return;
+                }
+                if (MainWindow.ActiveInstance is { } win && NativeOS.WindowBackdropHelper.IsWindowMinimized(win)) return;
                 _glowPulseStep++;
                 if (_glowPulseStep >= 10)
                 {
@@ -947,8 +953,7 @@ public sealed partial class DetailsPage : Page
             bool watching = prog is not null && !done && prog.PositionMs > 5_000 && prog.DurationMs > 0;
             double ratio = done ? 1.0 : (watching ? Math.Clamp((double)prog!.PositionMs / prog.DurationMs, 0.05, 1.0) : 0.0);
 
-            string relLabel = cur ? "CURRENT" : (!string.IsNullOrWhiteSpace(r.RelationType) ? r.RelationType.Trim().ToUpperInvariant() : string.Empty);
-            var (relFg, relBg, relBorder) = ResolveFranchiseRelationColors(cur, relLabel);
+            var relationChips = BuildFranchiseRelationChips(cur, r.RelationType);
             var posterBadge = FranchiseService.GetPosterBadge(r);
             var subtitle = FranchiseService.GetSeasonCardSubtitle(r, includeDuration: false);
             var metaLine = string.IsNullOrWhiteSpace(subtitle) ? r.ReleaseYear : subtitle;
@@ -963,11 +968,8 @@ public sealed partial class DetailsPage : Page
                 BadgeBg: cur ? FranchiseGoldBrush : FranchiseDarkBadgeBg,
                 BadgeFg: cur ? BlackTextBrush : ActiveTitleBrush,
                 BadgeBorder: cur ? TransparentBrush : FranchiseDarkBadgeBorder,
-                RelationChip: relLabel,
-                RelationVisibility: string.IsNullOrEmpty(relLabel) ? Visibility.Collapsed : Visibility.Visible,
-                RelationBg: relBg,
-                RelationBorder: relBorder,
-                RelationFg: relFg,
+                RelationChips: relationChips,
+                RelationVisibility: relationChips.Count == 0 ? Visibility.Collapsed : Visibility.Visible,
                 YearLabel: metaLine,
                 IsCurrent: cur,
                 CurrentVisibility: cur ? Visibility.Visible : Visibility.Collapsed,
@@ -988,6 +990,27 @@ public sealed partial class DetailsPage : Page
             if (scrollIdx > 0)
                 FranchiseScroll.ChangeView(Math.Max(0, scrollIdx * 300.0 - 120.0), null, null, disableAnimation: true);
         });
+    }
+
+    private static List<FranchiseRelationChipModel> BuildFranchiseRelationChips(bool isCurrent, string? relationType)
+    {
+        var chips = new List<FranchiseRelationChipModel>();
+        if (isCurrent)
+        {
+            var (fg, bg, border) = ResolveFranchiseRelationColors(true, "CURRENT");
+            chips.Add(new FranchiseRelationChipModel("CURRENT", bg, border, fg));
+            return chips;
+        }
+        if (string.IsNullOrWhiteSpace(relationType)) return chips;
+        var tokens = relationType.Split(new[] { '·', ',', '/', '|' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        foreach (var raw in tokens)
+        {
+            var upper = raw.ToUpperInvariant();
+            if (string.IsNullOrWhiteSpace(upper)) continue;
+            var (fg, bg, border) = ResolveFranchiseRelationColors(false, upper);
+            chips.Add(new FranchiseRelationChipModel(upper, bg, border, fg));
+        }
+        return chips;
     }
 
     private static (Brush fg, Brush bg, Brush border) ResolveFranchiseRelationColors(bool isCurrent, string relUpper)

@@ -436,18 +436,28 @@
                                                     </Grid>
                                                 </Border>
 
-                                                <!-- Right: Relation Pill, Full Title & Metadata -->
+                                                <!-- Right: Wrapping Relation Pills, Full Title & Metadata -->
                                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="6" Margin="0,0,2,0">
-                                                    <Border
-                                                        HorizontalAlignment="Left"
-                                                        Padding="7,2.5"
-                                                        CornerRadius="6"
-                                                        Background="{Binding RelationBg}"
-                                                        BorderBrush="{Binding RelationBorder}"
-                                                        BorderThickness="1"
-                                                        Visibility="{Binding RelationVisibility}">
-                                                        <TextBlock Text="{Binding RelationChip}" FontSize="9" FontWeight="Black" CharacterSpacing="40" Foreground="{Binding RelationFg}" />
-                                                    </Border>
+                                                    <ItemsControl ItemsSource="{Binding RelationChips}" Visibility="{Binding RelationVisibility}">
+                                                        <ItemsControl.ItemsPanel>
+                                                            <ItemsPanelTemplate>
+                                                                <ItemsWrapGrid Orientation="Horizontal" />
+                                                            </ItemsPanelTemplate>
+                                                        </ItemsControl.ItemsPanel>
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Border
+                                                                    Margin="0,0,5,4"
+                                                                    Padding="6,2"
+                                                                    CornerRadius="6"
+                                                                    Background="{Binding Bg}"
+                                                                    BorderBrush="{Binding Border}"
+                                                                    BorderThickness="1">
+                                                                    <TextBlock Text="{Binding Label}" FontSize="8.5" FontWeight="Black" CharacterSpacing="35" Foreground="{Binding Fg}" />
+                                                                </Border>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
 
                                                     <TextBlock
                                                         Text="{Binding Title}"
@@ -759,7 +769,7 @@
                             <ItemsRepeater.ItemTemplate>
                                 <DataTemplate>
                                     <controls:ClickableSurface
-                                        Padding="0"
+                                        Padding="6"
                                         Background="Transparent"
                                         BorderThickness="0"
                                         HoverBackground="#0EFFFFFF"
@@ -767,7 +777,7 @@
                                         Tag="{Binding}"
                                         Clicked="OnRecommendationClicked"
                                         RightTapped="OnRecommendationRightTapped">
-                                        <StackPanel Spacing="6">
+                                        <StackPanel Spacing="5">
                                             <Border Height="228" CornerRadius="12" Background="#14161F" BorderBrush="#1FFFFFFF" BorderThickness="1">
                                                 <Grid>
                                                     <Image controls:ImgCache.Url="{Binding PosterUrl}" Stretch="UniformToFill" />
@@ -787,8 +797,8 @@
                                                     </Border>
                                                 </Grid>
                                             </Border>
-                                            <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" Foreground="White" MaxLines="1" TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{Binding YearTypeText}" FontSize="11" Foreground="{StaticResource ShTextSecondaryBrush}" MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" Foreground="White" LineHeight="18" MaxLines="1" TextTrimming="CharacterEllipsis" Padding="0,1,0,0" />
+                                            <TextBlock Text="{Binding YearTypeText}" FontSize="11" Foreground="{StaticResource ShTextSecondaryBrush}" LineHeight="16" MaxLines="1" TextTrimming="CharacterEllipsis" Padding="0,1,0,2" />
                                         </StackPanel>
                                     </controls:ClickableSurface>
                                 </DataTemplate>

@@ -132,7 +132,7 @@ fun AdminToolsDialog(
                                 )
                             )
                             Text(
-                                text = "VIP Vouchers, KV Backup & Domain Migrator",
+                                text = "VIP Vouchers, Device Audit, KV Backup & Migrator",
                                 style = MaterialTheme.typography.bodySmall.copy(
                                     color = TextSecondary
                                 )

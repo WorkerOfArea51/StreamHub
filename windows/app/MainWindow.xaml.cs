@@ -81,14 +81,18 @@ public sealed partial class MainWindow : Window
 
     public void EnsureCurrentPageKeyboardFocus()
     {
-        if (RootLayout.XamlRoot is null) return;
-        var focused = FocusManager.GetFocusedElement(RootLayout.XamlRoot);
-        if (focused is TextBox or PasswordBox) return;
-        if (RootFrame.Content is Control page)
+        try
         {
-            page.IsTabStop = true;
-            page.Focus(FocusState.Programmatic);
+            if (WindowBackdropHelper.IsWindowMinimized(this) || RootLayout.XamlRoot is null) return;
+            var focused = FocusManager.GetFocusedElement(RootLayout.XamlRoot);
+            if (focused is TextBox or PasswordBox) return;
+            if (RootFrame.Content is Control page)
+            {
+                page.IsTabStop = true;
+                page.Focus(FocusState.Programmatic);
+            }
         }
+        catch { }
     }
 
     private void OnPinAlwaysOnTopClicked(object sender, RoutedEventArgs e)
@@ -141,26 +145,42 @@ public sealed partial class MainWindow : Window
         SetTitleBar(TitleBarDragArea);
         AppWindow.Changed += (_, args) =>
         {
-            bool isMinimized = WindowBackdropHelper.IsWindowMinimized(this);
-            if (!isMinimized && (args.DidPositionChange || args.DidSizeChange || args.DidPresenterChange))
+            try
             {
-                _lastNonMinimizedBounds = WindowBackdropHelper.GetWindowBounds(this);
-                _lastWorkArea = WindowBackdropHelper.GetWorkAreaForWindow(this);
+                bool isMinimized = WindowBackdropHelper.IsWindowMinimized(this);
+                if (isMinimized)
+                {
+                    if (_sessionHealthTimer is { IsRunning: true }) _sessionHealthTimer.Stop();
+                }
+                else if (_sessionHealthTimer is { IsRunning: false })
+                {
+                    _sessionHealthTimer.Start();
+                }
+
+                if (!isMinimized && (args.DidPositionChange || args.DidSizeChange || args.DidPresenterChange))
+                {
+                    _lastNonMinimizedBounds = WindowBackdropHelper.GetWindowBounds(this);
+                    _lastWorkArea = WindowBackdropHelper.GetWorkAreaForWindow(this);
+                }
+
+                if (args.DidPositionChange || args.DidSizeChange || args.DidPresenterChange)
+                    BoundsChanged?.Invoke();
+
+                if (args.DidPresenterChange &&
+                    AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op &&
+                    op.State == Microsoft.UI.Windowing.OverlappedPresenterState.Minimized &&
+                    _miniPlayerWindow is null &&
+                    AppServices.Current.AccessGate.IsUnlocked &&
+                    AppServices.Current.StorageAndPrefs.AutoPipEnabled &&
+                    RootFrame.Content is PlayerPage activePlayer &&
+                    !AppServices.Current.PlayerEngine.IsPaused)
+                {
+                    activePlayer.TryEnterMiniPlayer();
+                }
             }
-
-            if (args.DidPositionChange || args.DidSizeChange || args.DidPresenterChange)
-                BoundsChanged?.Invoke();
-
-            if (args.DidPresenterChange &&
-                AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op &&
-                op.State == Microsoft.UI.Windowing.OverlappedPresenterState.Minimized &&
-                _miniPlayerWindow is null &&
-                AppServices.Current.AccessGate.IsUnlocked &&
-                AppServices.Current.StorageAndPrefs.AutoPipEnabled &&
-                RootFrame.Content is PlayerPage activePlayer &&
-                !AppServices.Current.PlayerEngine.IsPaused)
+            catch (Exception ex)
             {
-                activePlayer.TryEnterMiniPlayer();
+                Core.Diagnostics.SecureLogger.Warn("MainWindow", $"AppWindow.Changed ignored: {ex.Message}");
             }
         };
 
@@ -467,6 +487,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnSessionHealthTick(DispatcherQueueTimer sender, object args)
     {
+        if (WindowBackdropHelper.IsWindowMinimized(this)) return;
         await VerifyAndSyncSessionAsync(forceSync: false);
     }
 
