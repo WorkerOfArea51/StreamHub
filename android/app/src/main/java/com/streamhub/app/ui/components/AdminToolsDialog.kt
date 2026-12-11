@@ -73,6 +73,12 @@ fun AdminToolsDialog(
         )
     }
 
+    if (state.showDeviceAuditDialog) {
+        DeviceAuditDialog(
+            onDismiss = { state.showDeviceAuditDialog = false }
+        )
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
