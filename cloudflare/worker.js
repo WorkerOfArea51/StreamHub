@@ -56,6 +56,18 @@ function getClientIp(request) {
   return (request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown").split(",")[0].trim();
 }
 
+const DEVICE_AUDIT_WRITE_MAP = new Map();
+let AUDIT_SCHEMA_READY = false;
+
+function detectDevicePlatform(request, explicitPlatform = "") {
+  const hint = (explicitPlatform || request.headers.get("X-Platform") || "").trim().toUpperCase();
+  if (hint === "ANDROID" || hint === "WINDOWS") return hint;
+  const ua = (request.headers.get("User-Agent") || "").toLowerCase();
+  if (ua.includes("android") || ua.includes("dalvik") || ua.includes("okhttp")) return "ANDROID";
+  if (ua.includes("windows") || ua.includes("winui") || ua.includes("dotnet")) return "WINDOWS";
+  return "UNKNOWN";
+}
+
 function isRateLimited(bucket, ip, maxRequests, windowMs) {
   const now = Date.now();
   if (RATE_LIMIT_MAP.size > 5000) {
@@ -359,12 +371,107 @@ export default {
 
     const isValidDeviceId = (id) => typeof id === "string" && /^[a-zA-Z0-9_-]{16,128}$/.test(id);
 
-    async function isDeviceRevoked(deviceId) {
-      if (!env.CATALOG_KV || !deviceId || deviceId === "*") return false;
+    async function ensureAuditSchema() {
+      if (!env.DB || AUDIT_SCHEMA_READY) return;
       try {
-        return Boolean(await env.CATALOG_KV.get("revoked_pc:" + deviceId, { cacheTtl: 60 }));
+        await env.DB.prepare(
+          "CREATE TABLE IF NOT EXISTS device_audit (device_id TEXT PRIMARY KEY, platform TEXT NOT NULL, account_type TEXT NOT NULL, account_ref TEXT NOT NULL, last_ip TEXT NOT NULL DEFAULT '', user_agent TEXT NOT NULL DEFAULT '', first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL, is_banned INTEGER NOT NULL DEFAULT 0)"
+        ).run();
+        await env.DB.prepare(
+          "CREATE TABLE IF NOT EXISTS banned_ips (ip TEXT PRIMARY KEY, reason TEXT NOT NULL DEFAULT '', banned_at INTEGER NOT NULL)"
+        ).run();
+        await env.DB.prepare(
+          "CREATE TABLE IF NOT EXISTS system_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        ).run();
+        AUDIT_SCHEMA_READY = true;
+      } catch (e) {
+        console.warn("[StreamHub Worker] ensureAuditSchema warning:", e);
+      }
+    }
+
+    async function isIpBanned(ip) {
+      if (!ip || ip === "unknown") return false;
+      try {
+        if (env.CATALOG_KV && await env.CATALOG_KV.get("banned_ip:" + ip, { cacheTtl: 60 })) return true;
+        if (env.DB) {
+          await ensureAuditSchema();
+          const row = await env.DB.prepare("SELECT ip FROM banned_ips WHERE ip = ?").bind(ip).first();
+          return Boolean(row);
+        }
+      } catch (_) {}
+      return false;
+    }
+
+    async function isDeviceRevoked(deviceId) {
+      if (!deviceId || deviceId === "*") return false;
+      try {
+        if (env.CATALOG_KV && await env.CATALOG_KV.get("revoked_pc:" + deviceId, { cacheTtl: 60 })) return true;
+        if (env.DB) {
+          await ensureAuditSchema();
+          const row = await env.DB.prepare("SELECT is_banned FROM device_audit WHERE device_id = ?").bind(deviceId).first();
+          return Boolean(row && row.is_banned === 1);
+        }
+      } catch (_) {}
+      return false;
+    }
+
+    async function getVipMaxDevices() {
+      if (!env.DB) return 0;
+      try {
+        await ensureAuditSchema();
+        const row = await env.DB.prepare("SELECT value FROM system_meta WHERE key = 'vip_max_devices'").first();
+        const parsed = parseInt(row?.value ?? "0", 10);
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
       } catch (_) {
-        return false;
+        return 0;
+      }
+    }
+
+    async function checkVipDeviceCap(deviceId) {
+      const maxDevices = await getVipMaxDevices();
+      if (maxDevices <= 0 || !env.DB || !deviceId || deviceId === "*") return { allowed: true, maxDevices };
+      try {
+        await ensureAuditSchema();
+        const existing = await env.DB.prepare(
+          "SELECT device_id, is_banned FROM device_audit WHERE device_id = ? AND account_type = 'VIP'"
+        ).bind(deviceId).first();
+        if (existing) {
+          return { allowed: existing.is_banned !== 1, maxDevices };
+        }
+        const countRow = await env.DB.prepare(
+          "SELECT COUNT(*) AS cnt FROM device_audit WHERE account_type = 'VIP' AND is_banned = 0"
+        ).first();
+        const activeCount = Number(countRow?.cnt || 0);
+        return { allowed: activeCount < maxDevices, maxDevices, activeCount };
+      } catch (_) {
+        return { allowed: true, maxDevices };
+      }
+    }
+
+    async function recordDeviceAudit({ deviceId, platform, accountType, accountRef, force = false }) {
+      if (!env.DB || !deviceId || deviceId === "*") return;
+      const now = Date.now();
+      const prevWrite = DEVICE_AUDIT_WRITE_MAP.get(deviceId) || 0;
+      if (!force && now - prevWrite < 600_000) return; // 10-minute D1 write throttle
+      if (DEVICE_AUDIT_WRITE_MAP.size > 5000) DEVICE_AUDIT_WRITE_MAP.clear();
+      DEVICE_AUDIT_WRITE_MAP.set(deviceId, now);
+      try {
+        await ensureAuditSchema();
+        const ip = getClientIp(request);
+        const ua = (request.headers.get("User-Agent") || "").slice(0, 120);
+        await env.DB.prepare(`
+          INSERT INTO device_audit (device_id, platform, account_type, account_ref, last_ip, user_agent, first_seen, last_seen, is_banned)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+          ON CONFLICT(device_id) DO UPDATE SET
+            platform = CASE WHEN excluded.platform != 'UNKNOWN' THEN excluded.platform ELSE device_audit.platform END,
+            account_type = excluded.account_type,
+            account_ref = excluded.account_ref,
+            last_ip = excluded.last_ip,
+            user_agent = CASE WHEN excluded.user_agent != '' THEN excluded.user_agent ELSE device_audit.user_agent END,
+            last_seen = excluded.last_seen
+        `).bind(deviceId, platform || "UNKNOWN", accountType, accountRef || "", ip, ua, now, now).run();
+      } catch (e) {
+        console.warn("[StreamHub Worker] recordDeviceAudit warning:", e);
       }
     }
 
@@ -405,6 +512,7 @@ export default {
         const input = (body.password || body.code || "").trim();
         const rawDeviceId = (body.deviceId || "").trim();
         const deviceId = rawDeviceId || "*";
+        const platform = detectDevicePlatform(request, body.platform || "");
         if (!input) return jsonRes({ ok: false, error: "INVALID_CODE" }, 401);
 
         const ownerCheck = await verifyConfiguredSecret(input, {
@@ -423,6 +531,7 @@ export default {
           if (env.CATALOG_KV && rawDeviceId) {
             await env.CATALOG_KV.delete("revoked_pc:" + rawDeviceId);
           }
+          await recordDeviceAudit({ deviceId: rawDeviceId, platform, accountType: "OWNER", accountRef: "owner", force: true });
           return jsonRes({
             ok: true,
             role: "OWNER",
@@ -436,12 +545,22 @@ export default {
         }
 
         if (pathname === "/api/auth/unlock") {
+          if (await isIpBanned(ip)) {
+            return jsonRes({ ok: false, error: "IP_BANNED" }, 403);
+          }
+          if (rawDeviceId && await isDeviceRevoked(rawDeviceId)) {
+            return jsonRes({ ok: false, error: "DEVICE_BANNED" }, 403);
+          }
           const vipCheck = await verifyConfiguredSecret(input, {
             plain: env.VIP_ACCESS_CODE,
             sha256HexVal: env.VIP_ACCESS_CODE_SHA256,
             pbkdf2Val: env.VIP_ACCESS_CODE_HASH,
           });
           if (vipCheck.valid) {
+            const capCheck = await checkVipDeviceCap(rawDeviceId);
+            if (!capCheck.allowed) {
+              return jsonRes({ ok: false, error: `VIP_DEVICE_LIMIT_REACHED (max ${capCheck.maxDevices})` }, 403);
+            }
             const now = Date.now();
             const syncExp = now + SYNC_TOKEN_TTL_MS;
             const syncId = "vip_perm_" + (await sha256HexGlobal(`${env.AUTH_SIGNING_SECRET}:vip_sync`)).slice(0, 20);
@@ -449,6 +568,7 @@ export default {
             if (env.CATALOG_KV && rawDeviceId) {
               await env.CATALOG_KV.delete("revoked_pc:" + rawDeviceId);
             }
+            await recordDeviceAudit({ deviceId: rawDeviceId, platform, accountType: "VIP", accountRef: "vip_perm", force: true });
             return jsonRes({
               ok: true,
               role: "VIP_PERMANENT",
@@ -1182,8 +1302,12 @@ export default {
 
     // POST /api/vouchers/redeem (Device: Redeem code & bind hardware — supports Dual-Slot Phone + PC)
     if (pathname === "/api/vouchers/redeem" && request.method === "POST") {
-      if (isRateLimited("voucher_redeem", getClientIp(request), 12, 60_000)) {
+      const redeemIp = getClientIp(request);
+      if (isRateLimited("voucher_redeem", redeemIp, 12, 60_000)) {
         return jsonRes({ result: "ERROR", error: "Too many attempts. Please wait a minute." }, 429);
+      }
+      if (await isIpBanned(redeemIp)) {
+        return jsonRes({ result: "ERROR", error: "IP_BANNED" }, 403);
       }
       try {
         const body = await request.json();
@@ -1358,6 +1482,13 @@ export default {
 
             const daysRemaining = Math.max(1, Math.ceil((voucher.expiresAt - now) / (24 * 60 * 60 * 1000)));
             const syncToken = await issueVoucherSyncToken();
+            await recordDeviceAudit({
+              deviceId,
+              platform: detectDevicePlatform(request, body.platform || ""),
+              accountType: "VOUCHER",
+              accountRef: code,
+              force: true,
+            });
             return jsonRes({
               result: "SUCCESS",
               daysRemaining: daysRemaining,
@@ -1750,6 +1881,12 @@ export default {
         await env.CATALOG_KV.put("pair:token:" + token, JSON.stringify(approvedSession), { expirationTtl: 120 });
 
         if (env.CATALOG_KV && syncId && session.pcDeviceId) {
+          if (syncId.startsWith("vip_perm_")) {
+            const capCheck = await checkVipDeviceCap(session.pcDeviceId);
+            if (!capCheck.allowed) {
+              return jsonRes({ ok: false, error: `VIP_DEVICE_LIMIT_REACHED (max ${capCheck.maxDevices})` }, 403);
+            }
+          }
           await env.CATALOG_KV.delete("revoked_pc:" + session.pcDeviceId);
           const linkedKey = "linked_pcs:" + syncId;
           const existingList = safeJsonParse(await env.CATALOG_KV.get(linkedKey), []);
@@ -1769,6 +1906,13 @@ export default {
           await env.CATALOG_KV.put(linkedKey, JSON.stringify(merged));
         }
 
+        await recordDeviceAudit({
+          deviceId: session.pcDeviceId,
+          platform: "WINDOWS",
+          accountType: syncId.startsWith("owner_") ? "OWNER" : (syncId.startsWith("vip_perm_") ? "VIP" : "VOUCHER"),
+          accountRef: syncId.startsWith("owner_") ? "owner" : (syncId.startsWith("vip_perm_") ? "vip_perm" : syncId),
+          force: true,
+        });
         return jsonRes({ ok: true, pcDeviceModel: session.pcDeviceModel, syncId });
       } catch (err) {
         return jsonRes({ ok: false, error: sanitizeError(err) }, 500);
@@ -1925,8 +2069,7 @@ export default {
         const devId = (url.searchParams.get("deviceId") || "").trim();
         if (!devId) return jsonRes({ active: true, status: "ACTIVE" });
 
-        const revoked = await env.CATALOG_KV.get("revoked_pc:" + devId);
-        if (revoked) {
+        if (await isIpBanned(getClientIp(request)) || await isDeviceRevoked(devId)) {
           return jsonRes({ active: false, status: "REVOKED" });
         }
 
@@ -2033,6 +2176,9 @@ export default {
       }
 
       const now = Date.now();
+      if (!syncId.startsWith("owner_") && await isIpBanned(getClientIp(request))) {
+        return jsonRes({ error: "IP_BANNED" }, 403);
+      }
       if (await isDeviceRevoked(deviceId)) {
         return jsonRes({ error: "SESSION_REVOKED" }, 403);
       }
@@ -2075,6 +2221,14 @@ export default {
       if (!isAuthorized) {
         return jsonRes({ error: "Unauthorized sync session" }, 403);
       }
+
+      await recordDeviceAudit({
+        deviceId,
+        platform: detectDevicePlatform(request),
+        accountType: syncId.startsWith("owner_") ? "OWNER" : (syncId.startsWith("vip_perm_") ? "VIP" : "VOUCHER"),
+        accountRef: syncId.startsWith("owner_") ? "owner" : (syncId.startsWith("vip_perm_") ? "vip_perm" : syncId),
+        force: false,
+      });
 
       if (env.DB) {
         await env.DB.prepare(
@@ -2143,6 +2297,133 @@ export default {
           await env.CATALOG_KV.put("user_sync:" + syncId, serialized);
         }
         return jsonRes({ ok: true, updatedAt: syncEnvelope.updatedAt });
+      }
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // ADMIN DEVICE & VIP AUDIT + DYNAMIC BAN / UNBAN
+    // ─────────────────────────────────────────────────────────────
+    if (pathname === "/api/admin/audit/devices" && request.method === "GET") {
+      const auth = await requireAdminAuth();
+      if (!auth.ok) return auth.response;
+      if (!env.DB) return jsonRes({ error: "D1 database not configured" }, 503);
+      try {
+        await ensureAuditSchema();
+        const vipMaxDevices = await getVipMaxDevices();
+        const devRes = await env.DB.prepare(
+          "SELECT device_id, platform, account_type, account_ref, last_ip, user_agent, first_seen, last_seen, is_banned FROM device_audit ORDER BY last_seen DESC LIMIT 250"
+        ).all();
+        const ipRes = await env.DB.prepare(
+          "SELECT ip, reason, banned_at FROM banned_ips ORDER BY banned_at DESC LIMIT 200"
+        ).all();
+        const devices = (devRes?.results || []).map((r) => ({
+          deviceId: r.device_id,
+          platform: r.platform || "UNKNOWN",
+          accountType: r.account_type || "VOUCHER",
+          accountRef: r.account_ref || "",
+          lastIp: r.last_ip || "",
+          userAgent: r.user_agent || "",
+          firstSeen: Number(r.first_seen || 0),
+          lastSeen: Number(r.last_seen || 0),
+          isBanned: r.is_banned === 1,
+        }));
+        const bannedIps = (ipRes?.results || []).map((r) => ({
+          ip: r.ip,
+          reason: r.reason || "",
+          bannedAt: Number(r.banned_at || 0),
+        }));
+        const now = Date.now();
+        const summary = {
+          total: devices.length,
+          active15m: devices.filter((d) => !d.isBanned && now - d.lastSeen <= 15 * 60_000).length,
+          active24h: devices.filter((d) => !d.isBanned && now - d.lastSeen <= 24 * 3600_000).length,
+          phones: devices.filter((d) => d.platform === "ANDROID").length,
+          pcs: devices.filter((d) => d.platform === "WINDOWS").length,
+          ownerCount: devices.filter((d) => d.accountType === "OWNER" && !d.isBanned).length,
+          vipCount: devices.filter((d) => d.accountType === "VIP" && !d.isBanned).length,
+          voucherCount: devices.filter((d) => d.accountType === "VOUCHER" && !d.isBanned).length,
+          bannedCount: devices.filter((d) => d.isBanned).length + bannedIps.length,
+        };
+        return jsonRes({ ok: true, vipMaxDevices, summary, devices, bannedIps });
+      } catch (err) {
+        return jsonRes({ error: sanitizeError(err) }, 500);
+      }
+    }
+
+    if (pathname === "/api/admin/audit/vip-limit" && request.method === "PUT") {
+      const auth = await requireAdminAuth();
+      if (!auth.ok) return auth.response;
+      if (!env.DB) return jsonRes({ error: "D1 database not configured" }, 503);
+      try {
+        await ensureAuditSchema();
+        const body = await request.json();
+        const maxDevices = Math.max(0, Math.min(500, parseInt(body?.maxDevices ?? 0, 10) || 0));
+        await env.DB.prepare(
+          "INSERT INTO system_meta (key, value) VALUES ('vip_max_devices', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+        ).bind(String(maxDevices)).run();
+        return jsonRes({ ok: true, vipMaxDevices: maxDevices });
+      } catch (err) {
+        return jsonRes({ error: sanitizeError(err) }, 500);
+      }
+    }
+
+    if (pathname === "/api/admin/audit/ban" && request.method === "POST") {
+      const auth = await requireAdminAuth();
+      if (!auth.ok) return auth.response;
+      try {
+        await ensureAuditSchema();
+        const body = await request.json();
+        const targetDeviceId = (body?.deviceId || "").trim();
+        const targetIp = (body?.ip || "").trim();
+        const banDevice = body?.banDevice !== false && Boolean(targetDeviceId);
+        const banIp = Boolean(body?.banIp && targetIp && targetIp !== "unknown");
+        const reason = (body?.reason || "Banned by Admin").slice(0, 140);
+        const now = Date.now();
+
+        if (banDevice) {
+          if (env.CATALOG_KV) await env.CATALOG_KV.put("revoked_pc:" + targetDeviceId, "1");
+          if (env.DB) {
+            await env.DB.prepare("UPDATE device_audit SET is_banned = 1 WHERE device_id = ?").bind(targetDeviceId).run();
+          }
+        }
+        if (banIp) {
+          if (env.CATALOG_KV) await env.CATALOG_KV.put("banned_ip:" + targetIp, "1");
+          if (env.DB) {
+            await env.DB.prepare(
+              "INSERT INTO banned_ips (ip, reason, banned_at) VALUES (?, ?, ?) ON CONFLICT(ip) DO UPDATE SET reason = excluded.reason, banned_at = excluded.banned_at"
+            ).bind(targetIp, reason, now).run();
+          }
+        }
+        return jsonRes({ ok: true, bannedDevice: banDevice, bannedIp: banIp });
+      } catch (err) {
+        return jsonRes({ error: sanitizeError(err) }, 500);
+      }
+    }
+
+    if (pathname === "/api/admin/audit/unban" && request.method === "POST") {
+      const auth = await requireAdminAuth();
+      if (!auth.ok) return auth.response;
+      try {
+        await ensureAuditSchema();
+        const body = await request.json();
+        const targetDeviceId = (body?.deviceId || "").trim();
+        const targetIp = (body?.ip || "").trim();
+
+        if (targetDeviceId) {
+          if (env.CATALOG_KV) await env.CATALOG_KV.delete("revoked_pc:" + targetDeviceId);
+          if (env.DB) {
+            await env.DB.prepare("UPDATE device_audit SET is_banned = 0 WHERE device_id = ?").bind(targetDeviceId).run();
+          }
+        }
+        if (targetIp) {
+          if (env.CATALOG_KV) await env.CATALOG_KV.delete("banned_ip:" + targetIp);
+          if (env.DB) {
+            await env.DB.prepare("DELETE FROM banned_ips WHERE ip = ?").bind(targetIp).run();
+          }
+        }
+        return jsonRes({ ok: true });
+      } catch (err) {
+        return jsonRes({ error: sanitizeError(err) }, 500);
       }
     }
 
