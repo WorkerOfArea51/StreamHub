@@ -91,6 +91,8 @@
 -keep class com.streamhub.app.data.MyListItem { *; }
 -keep class com.streamhub.app.data.UserProfile { *; }
 -keep class com.streamhub.app.data.DownloadSettings { *; }
+-keep class com.streamhub.app.data.Audit* { *; }
+-keep class com.streamhub.app.data.DeviceAuditSnapshot { *; }
 -keep class com.streamhub.app.data.api.CatalogEdgeClient$ServerAuthResult { *; }
 -keep class com.streamhub.app.ui.theme.AppThemeAccent { *; }
 

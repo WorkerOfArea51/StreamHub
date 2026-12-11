@@ -4,6 +4,13 @@ All notable architectural milestones, performance optimizations, and visual upda
 
 ---
 
+### What's New in StreamHub v4.8.469 (Android + Windows PC) 🚀
+
+- 🛠️ **R8/ProGuard Fix for Device & VIP Audit (`DeviceAuditManager.kt`, `proguard-rules.pro`)**:
+  - Annotated `AuditDeviceEntry`, `AuditBannedIpEntry`, `AuditSummary`, and `DeviceAuditSnapshot` with `@Keep` + `@SerializedName` and added ProGuard keep rules so Gson deserializes `/api/admin/audit/devices` cleanly in minified Release APKs.
+
+---
+
 ### What's New in StreamHub v4.8.468 (Android + Windows PC) 🚀
 
 - ✨ **Device & VIP Audit UI Polish (`DeviceAuditDialog.kt`, `DeviceAuditManager.kt`)**:

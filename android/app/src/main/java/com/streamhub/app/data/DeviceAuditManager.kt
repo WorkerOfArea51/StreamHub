@@ -1,6 +1,8 @@
 package com.streamhub.app.data
 
+import androidx.annotation.Keep
 import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
 import com.streamhub.app.data.api.SharedHttpClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -8,43 +10,47 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
+@Keep
 data class AuditDeviceEntry(
-    val deviceId: String = "",
-    val platform: String = "UNKNOWN",
-    val accountType: String = "VOUCHER",
-    val accountRef: String = "",
-    val lastIp: String = "",
-    val userAgent: String = "",
-    val firstSeen: Long = 0L,
-    val lastSeen: Long = 0L,
-    val isBanned: Boolean = false
+    @SerializedName("deviceId") val deviceId: String = "",
+    @SerializedName("platform") val platform: String = "UNKNOWN",
+    @SerializedName("accountType") val accountType: String = "VOUCHER",
+    @SerializedName("accountRef") val accountRef: String = "",
+    @SerializedName("lastIp") val lastIp: String = "",
+    @SerializedName("userAgent") val userAgent: String = "",
+    @SerializedName("firstSeen") val firstSeen: Long = 0L,
+    @SerializedName("lastSeen") val lastSeen: Long = 0L,
+    @SerializedName("isBanned") val isBanned: Boolean = false
 )
 
+@Keep
 data class AuditBannedIpEntry(
-    val ip: String = "",
-    val reason: String = "",
-    val bannedAt: Long = 0L
+    @SerializedName("ip") val ip: String = "",
+    @SerializedName("reason") val reason: String = "",
+    @SerializedName("bannedAt") val bannedAt: Long = 0L
 )
 
+@Keep
 data class AuditSummary(
-    val total: Int = 0,
-    val active15m: Int = 0,
-    val active24h: Int = 0,
-    val phones: Int = 0,
-    val pcs: Int = 0,
-    val ownerCount: Int = 0,
-    val vipCount: Int = 0,
-    val voucherCount: Int = 0,
-    val bannedCount: Int = 0
+    @SerializedName("total") val total: Int = 0,
+    @SerializedName("active15m") val active15m: Int = 0,
+    @SerializedName("active24h") val active24h: Int = 0,
+    @SerializedName("phones") val phones: Int = 0,
+    @SerializedName("pcs") val pcs: Int = 0,
+    @SerializedName("ownerCount") val ownerCount: Int = 0,
+    @SerializedName("vipCount") val vipCount: Int = 0,
+    @SerializedName("voucherCount") val voucherCount: Int = 0,
+    @SerializedName("bannedCount") val bannedCount: Int = 0
 )
 
+@Keep
 data class DeviceAuditSnapshot(
-    val ok: Boolean = false,
-    val vipMaxDevices: Int = 0,
-    val summary: AuditSummary = AuditSummary(),
-    val devices: List<AuditDeviceEntry> = emptyList(),
-    val bannedIps: List<AuditBannedIpEntry> = emptyList(),
-    val error: String? = null
+    @SerializedName("ok") val ok: Boolean = false,
+    @SerializedName("vipMaxDevices") val vipMaxDevices: Int = 0,
+    @SerializedName("summary") val summary: AuditSummary = AuditSummary(),
+    @SerializedName("devices") val devices: List<AuditDeviceEntry> = emptyList(),
+    @SerializedName("bannedIps") val bannedIps: List<AuditBannedIpEntry> = emptyList(),
+    @SerializedName("error") val error: String? = null
 )
 
 /**
