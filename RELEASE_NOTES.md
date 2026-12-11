@@ -4,6 +4,13 @@ Welcome to the official release notes for **StreamHub** — the high-performance
 
 ---
 
+### What's New in StreamHub v4.8.469 (Android + Windows PC) 🚀
+
+- 🛠️ **Device & VIP Audit Release Build Fix**:
+  - Added `@Keep`, `@SerializedName`, and ProGuard/R8 keep rules for the Device & VIP Audit DTOs (`DeviceAuditSnapshot`, `AuditSummary`, `AuditDeviceEntry`, `AuditBannedIpEntry`) so Release APKs parse the live Cloudflare Worker response properly.
+
+---
+
 ### What's New in StreamHub v4.8.468 (Android + Windows PC) 🚀
 
 - ✨ **Upgraded Device & VIP Audit UI**:
