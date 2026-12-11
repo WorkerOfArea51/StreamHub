@@ -4,6 +4,13 @@ All notable architectural milestones, performance optimizations, and visual upda
 
 ---
 
+### What's New in StreamHub v4.8.468 (Android + Windows PC) 🚀
+
+- ✨ **Device & VIP Audit UI Polish (`DeviceAuditDialog.kt`, `DeviceAuditManager.kt`)**:
+  - Replaced `IconButton` controls with `CompactCircleAction` `Surface` buttons to eliminate 48dp touch-box overlap, upgraded the summary strip to a 3×2 grid, added direct numeric `BasicTextField` input (`0`–`500`) for Permanent VIP Limit, and added a `!parsed.ok` guard in `DeviceAuditManager`.
+
+---
+
 ### What's New in StreamHub v4.8.467 (Android + Windows PC) 🚀
 
 - 🛡️ **Cloudflare D1 Device & VIP Audit + Dynamic Ban/Unban (`cloudflare/worker.js`, `DeviceAuditManager.kt`, `DeviceAuditDialog.kt`, `AdminToolsTab.kt`, `AdminToolsDialog.kt`, `AdminEditorState.kt`)**:

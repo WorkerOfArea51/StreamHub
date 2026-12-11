@@ -4,6 +4,15 @@ Welcome to the official release notes for **StreamHub** — the high-performance
 
 ---
 
+### What's New in StreamHub v4.8.468 (Android + Windows PC) 🚀
+
+- ✨ **Upgraded Device & VIP Audit UI**:
+  - Replaced overlapping header and stepper buttons with clean non-overlapping circular controls and a 3×2 summary grid (`Active 15m`, `VIP Users`, `Vouchers`, `Phones`, `PCs`, `Banned`).
+  - Added direct numeric keyboard input (`0` / `∞` to `500`) alongside `-` / `+` for setting the Permanent VIP Device Limit.
+  - Added a clear Worker deployment check if `/api/admin/audit/devices` is not yet live.
+
+---
+
 ### What's New in StreamHub v4.8.467 (Android + Windows PC) 🚀
 
 - 🛡️ **D1 Device & VIP Audit, Optional VIP Limit & Dynamic Ban/Unban**:
