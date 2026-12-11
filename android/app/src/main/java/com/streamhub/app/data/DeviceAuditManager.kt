@@ -72,7 +72,11 @@ object DeviceAuditManager {
                     val parsed = runCatching { gson.fromJson(body, DeviceAuditSnapshot::class.java) }.getOrNull()
                     throw IllegalStateException(parsed?.error ?: "HTTP ${res.code}")
                 }
-                gson.fromJson(body, DeviceAuditSnapshot::class.java)
+                val parsed = gson.fromJson(body, DeviceAuditSnapshot::class.java)
+                if (!parsed.ok) {
+                    throw IllegalStateException(parsed.error ?: "Audit endpoint not active — deploy latest cloudflare/worker.js")
+                }
+                parsed
             }
         }
     }
