@@ -325,12 +325,19 @@ public sealed partial class DownloadManagerService : IDisposable
                 if (_activeTokens.Remove(key, out var cts)) ctsList.Add(cts);
                 if (_activeTasks.TryGetValue(key, out var t)) tasks.Add(t);
                 if (_items.Remove(key, out var item) && !string.IsNullOrWhiteSpace(item.LocalFilePath))
+                {
                     paths.Add(item.LocalFilePath);
+                    paths.Add(item.LocalFilePath + ".part");
+                }
             }
             if (keys.Count > 0) SaveRegistry();
         }
 
-        foreach (var cts in ctsList) cts.Cancel();
+        foreach (var cts in ctsList)
+        {
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
 
         if (paths.Count > 0 || ctsList.Count > 0)
         {
@@ -340,10 +347,7 @@ public sealed partial class DownloadManagerService : IDisposable
                 {
                     try { await Task.WhenAny(Task.WhenAll(tasks), Task.Delay(3000)).ConfigureAwait(false); } catch { }
                 }
-                else
-                {
-                    foreach (var cts in ctsList) { try { cts.Dispose(); } catch { } }
-                }
+                foreach (var cts in ctsList) { try { cts.Dispose(); } catch { } }
                 foreach (var p in paths) DeleteFileBypassingRecycleBin(p);
             });
             NotifyDownloadsUpdated(force: true);
@@ -592,6 +596,12 @@ public sealed partial class DownloadManagerService : IDisposable
 
                 lock (_lock)
                 {
+                    if (_disposed || cts.IsCancellationRequested ||
+                        !_activeTokens.TryGetValue(key, out var activeCts) ||
+                        !ReferenceEquals(activeCts, cts))
+                    {
+                        return;
+                    }
                     item.Status = DownloadItemStatus.Downloading;
                     item.BytesDownloaded = existingBytes;
                     item.LastError = string.Empty;
@@ -699,6 +709,9 @@ public sealed partial class DownloadManagerService : IDisposable
                         }
                         await fs.FlushAsync(cts.Token).ConfigureAwait(false);
                     }
+
+                    if (totalBytes > 0 && existingBytes < totalBytes)
+                        throw new IOException($"Download truncated ({existingBytes}/{totalBytes} bytes)");
 
                     FinalizeDownload(key, item, partPath, existingBytes);
                     return;
@@ -1094,24 +1107,38 @@ public sealed partial class DownloadManagerService : IDisposable
         try { NetworkInformation.NetworkStatusChanged -= OnNetworkStatusChanged; } catch { }
 
         List<CancellationTokenSource> toCancel;
+        List<Task> activeTasks;
         string finalJson;
         lock (_lock)
         {
             toCancel = _activeTokens.Values.ToList();
+            activeTasks = _activeTasks.Values.ToList();
             _activeTokens.Clear();
             finalJson = JsonSerializer.Serialize(_items.Values.ToList(), JsonOpts);
         }
-        foreach (var c in toCancel) { try { c.Cancel(); } catch { } }
-        try
+        foreach (var c in toCancel) { try { c.Cancel(); } catch (ObjectDisposedException) { } catch { } }
+        if (_saveGate.Wait(0))
         {
-            if (_saveGate.Wait(800))
-            {
-                try { WriteRegistryPayload(finalJson); }
-                finally { _saveGate.Release(); }
-            }
+            try { WriteRegistryPayload(finalJson); }
+            finally { _saveGate.Release(); }
         }
-        catch { }
-        _saveGate.Dispose();
-        _workerGate.Dispose();
+        else if (activeTasks.Count > 0)
+        {
+            _ = Task.Run(async () =>
+            {
+                try { await Task.WhenAny(Task.WhenAll(activeTasks), Task.Delay(1500)).ConfigureAwait(false); } catch { }
+                try
+                {
+                    if (await _saveGate.WaitAsync(800).ConfigureAwait(false))
+                    {
+                        try { WriteRegistryPayload(finalJson); }
+                        finally { _saveGate.Release(); }
+                    }
+                }
+                catch { }
+            });
+        }
+        try { _saveGate.Dispose(); } catch { }
+        try { _workerGate.Dispose(); } catch { }
     }
 }

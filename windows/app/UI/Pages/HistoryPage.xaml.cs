@@ -172,6 +172,11 @@ public sealed partial class HistoryPage : Page
     private void OnHistoryChanged() => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) RefreshList(); });
     private void OnCatalogChanged(IReadOnlyList<MediaItem> _) => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) RefreshList(); });
 
+    public void RefreshOnShellReturn()
+    {
+        if (IsLoaded) RefreshList();
+    }
+
     private void RefreshList()
     {
         UpdateFilterButtons();

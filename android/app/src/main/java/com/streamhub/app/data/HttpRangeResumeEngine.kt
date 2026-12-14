@@ -10,6 +10,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -74,6 +75,8 @@ object HttpRangeResumeEngine {
         } catch (_: Exception) {}
     }
 
+    fun isRunning(key: String): Boolean = activeJobs[key]?.isActive == true
+
     /**
      * Executes or resumes a high-speed download with detailed progress and auto-retry.
      */
@@ -87,10 +90,12 @@ object HttpRangeResumeEngine {
         onProgress: ((progressPercent: Int, bytesWritten: Long, totalBytes: Long) -> Unit)? = null,
         onFinished: (ResumeResult) -> Unit
     ): Job {
-        cancel(key)
-        acquireWakeLock(context)
+        val previousJob = cancel(key)
 
         val job = engineScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            if (previousJob != null) {
+                runCatching { withTimeoutOrNull(2000L) { previousJob.join() } }
+            }
             val currentJob = coroutineContext[Job]
             var error: String? = null
             var completed = false
@@ -130,13 +135,28 @@ object HttpRangeResumeEngine {
                                 206 -> {
                                     val body = response.body ?: throw IOException("Empty body on HTTP 206")
                                     val contentLength = body.contentLength()
-                                    if (contentLength == 0L && alreadyHave > 0L) {
-                                        total = alreadyHave
-                                        completed = true
+                                    val crHeader = response.header("Content-Range") ?: ""
+                                    val rangeStart = crHeader.lowercase().substringAfter("bytes ", "")
+                                        .substringBefore("-", "").trim().toLongOrNull()
+                                    if (alreadyHave > 0L && (rangeStart == null || (rangeStart != 0L && rangeStart != alreadyHave))) {
+                                        Log.w(TAG, "HTTP 206 Content-Range start mismatch ($rangeStart vs $alreadyHave) for $key — restarting clean")
+                                        runCatching { if (partFile.exists()) partFile.delete() }
+                                        error = "Server returned mismatched range offset ($rangeStart != $alreadyHave)"
+                                    } else if (contentLength == 0L && alreadyHave > 0L) {
+                                        val serverTotal = crHeader.substringAfter("/", "").trim().toLongOrNull() ?: 0L
+                                        if (serverTotal > 0L && alreadyHave >= serverTotal) {
+                                            total = serverTotal
+                                            completed = true
+                                        } else {
+                                            error = "HTTP 206 empty body without full Content-Range match"
+                                        }
                                     } else {
-                                        total = if (contentLength > 0) alreadyHave + contentLength else 0L
+                                        val effectiveBase = if (rangeStart == 0L) 0L else alreadyHave
+                                        val appendMode = effectiveBase > 0L
+                                        written = effectiveBase
+                                        total = if (contentLength > 0) effectiveBase + contentLength else 0L
                                         var reachedEof = false
-                                        BufferedOutputStream(FileOutputStream(partFile, true), DISK_STREAM_BUFFER).use { out ->
+                                        BufferedOutputStream(FileOutputStream(partFile, appendMode), DISK_STREAM_BUFFER).use { out ->
                                             val src = body.byteStream()
                                             val buf = ByteArray(BUFFER_SIZE)
                                             var lastReportTime = 0L
@@ -158,7 +178,7 @@ object HttpRangeResumeEngine {
                                             out.flush()
                                         }
                                         completed = isActive && reachedEof &&
-                                            ((total > 0L && written >= total) || (total <= 0L && written > alreadyHave))
+                                            ((total > 0L && written >= total) || (total <= 0L && written > effectiveBase))
                                         if (!completed && isActive) {
                                             error = "Incomplete transfer: $written/${if (total > 0) total else "?"} bytes"
                                         }
@@ -229,6 +249,9 @@ object HttpRangeResumeEngine {
                         error = "cancelled"
                         break
                     }
+                    if (!permanentFailure && attempt < MAX_AUTO_RETRIES && isActive) {
+                        delay(1000L * attempt)
+                    }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     error = "cancelled"
                     break
@@ -239,7 +262,7 @@ object HttpRangeResumeEngine {
                     }
                     error = e.message ?: e.javaClass.simpleName
                     Log.w(TAG, "Download attempt $attempt failed for $key: $error")
-                    if (attempt < MAX_AUTO_RETRIES && isActive) {
+                    if (!permanentFailure && attempt < MAX_AUTO_RETRIES && isActive) {
                         delay(1000L * attempt)
                     }
                 }
@@ -280,6 +303,7 @@ object HttpRangeResumeEngine {
         }
 
         activeJobs[key] = job
+        acquireWakeLock(context)
         job.start()
         return job
     }
@@ -306,9 +330,11 @@ object HttpRangeResumeEngine {
         )
     }
 
-    fun cancel(key: String) {
+    fun cancel(key: String): Job? {
         activeCalls.remove(key)?.cancel()
-        activeJobs.remove(key)?.cancel()
+        val job = activeJobs.remove(key)
+        job?.cancel()
         releaseWakeLockIfIdle()
+        return job
     }
 }

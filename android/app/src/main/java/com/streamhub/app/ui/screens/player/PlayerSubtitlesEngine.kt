@@ -253,25 +253,38 @@ fun DedicatedSubtitleView(
     modifier: Modifier = Modifier
 ) {
     var rememberSubtitleViewRef by remember { mutableStateOf<SubtitleView?>(null) }
+    val latestSubtitleOffsetMs by androidx.compose.runtime.rememberUpdatedState(subtitleOffsetMs)
+    // Isolate styling/cue keys from bottomPaddingFraction so vertical drag only moves graphicsLayer
+    val stylingConfig = remember(
+        subConfig.fontSizeSp,
+        subConfig.textColorArgb,
+        subConfig.backgroundColorArgb,
+        subConfig.edgeType,
+        subConfig.alignment,
+        subConfig.bold,
+        subConfig.italic,
+        subConfig.forceCleanTypography,
+        subConfig.scaleByWindow
+    ) { subConfig.copy(bottomPaddingFraction = 0f) }
 
     // Live Subtitle Styling Engine
-    LaunchedEffect(subConfig, rememberSubtitleViewRef, isSubOff) {
+    LaunchedEffect(stylingConfig, rememberSubtitleViewRef, isSubOff) {
         val sv = rememberSubtitleViewRef ?: return@LaunchedEffect
         if (isSubOff) {
             sv.setCues(emptyList())
             sv.visibility = View.GONE
         } else {
             sv.visibility = View.VISIBLE
-            applySubtitleStyling(sv, subConfig)
-            if (subtitleOffsetMs <= 0L) {
+            applySubtitleStyling(sv, stylingConfig)
+            if (latestSubtitleOffsetMs <= 0L) {
                 val currentCues = player?.currentCues?.cues ?: emptyList()
-                sv.setCues(currentCues.map { transformCue(it, subConfig) })
+                sv.setCues(currentCues.map { transformCue(it, stylingConfig) })
             }
         }
     }
 
     // Real-Time PGS, ASS & Universal Subtitle Processing Pipeline
-    DisposableEffect(player, subConfig, rememberSubtitleViewRef, isSubOff, subtitleOffsetMs) {
+    DisposableEffect(player, stylingConfig, rememberSubtitleViewRef, isSubOff) {
         val p = player
         val sv = rememberSubtitleViewRef
         if (p == null || sv == null) return@DisposableEffect onDispose {}
@@ -284,23 +297,28 @@ fun DedicatedSubtitleView(
             sv.visibility = View.VISIBLE
         }
 
-        var pendingCueRunnable: Runnable? = null
+        val pendingCueRunnables = mutableListOf<Runnable>()
         val cueListener = object : Player.Listener {
             override fun onCues(cueGroup: CueGroup) {
-                pendingCueRunnable?.let { sv.removeCallbacks(it) }
                 if (isSubOff) {
+                    pendingCueRunnables.forEach { sv.removeCallbacks(it) }
+                    pendingCueRunnables.clear()
                     sv.setCues(emptyList())
                     return
                 }
-                val transformed = cueGroup.cues.map { transformCue(it, subConfig) }
-                val offset = subtitleOffsetMs
+                val transformed = cueGroup.cues.map { transformCue(it, stylingConfig) }
+                val offset = latestSubtitleOffsetMs
                 if (offset > 0L) {
-                    val runnable = Runnable {
+                    lateinit var runnable: Runnable
+                    runnable = Runnable {
+                        pendingCueRunnables.remove(runnable)
                         if (!isSubOff) sv.setCues(transformed)
                     }
-                    pendingCueRunnable = runnable
+                    pendingCueRunnables.add(runnable)
                     sv.postDelayed(runnable, offset)
                 } else {
+                    pendingCueRunnables.forEach { sv.removeCallbacks(it) }
+                    pendingCueRunnables.clear()
                     sv.setCues(transformed)
                 }
             }
@@ -309,12 +327,13 @@ fun DedicatedSubtitleView(
 
         val currentCues = p.currentCues.cues
         if (currentCues.isNotEmpty() && !isSubOff) {
-            val transformed = currentCues.map { transformCue(it, subConfig) }
+            val transformed = currentCues.map { transformCue(it, stylingConfig) }
             sv.setCues(transformed)
         }
 
         onDispose {
-            pendingCueRunnable?.let { sv.removeCallbacks(it) }
+            pendingCueRunnables.forEach { sv.removeCallbacks(it) }
+            pendingCueRunnables.clear()
             p.removeListener(cueListener)
         }
     }
@@ -331,13 +350,13 @@ fun DedicatedSubtitleView(
                 },
             factory = { ctx ->
                 SubtitleView(ctx).apply {
-                    applySubtitleStyling(this, subConfig)
+                    applySubtitleStyling(this, stylingConfig)
                     rememberSubtitleViewRef = this
                 }
             },
             update = { sv ->
                 rememberSubtitleViewRef = sv
-                applySubtitleStyling(sv, subConfig)
+                applySubtitleStyling(sv, stylingConfig)
             }
         )
     }

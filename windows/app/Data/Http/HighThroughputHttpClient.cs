@@ -65,7 +65,7 @@ public sealed class HighThroughputHttpClient : IDisposable
             _streamingClient = CreateTunedClient(timeoutSeconds: 0, maxConnectionsPerServer: 4, decompress: false);
             _upstreamProxyClient = CreateTunedClient(timeoutSeconds: 0, maxConnectionsPerServer: 4, allowAutoRedirect: false, decompress: false);
         }
-        _ = System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(25)).ContinueWith(_ =>
+        _ = System.Threading.Tasks.Task.Delay(TimeSpan.FromSeconds(120)).ContinueWith(_ =>
         {
             try { oldStream.Dispose(); } catch { }
             try { oldProxy.Dispose(); } catch { }

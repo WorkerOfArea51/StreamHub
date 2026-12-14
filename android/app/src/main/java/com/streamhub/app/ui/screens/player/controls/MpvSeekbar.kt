@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
@@ -95,7 +96,7 @@ fun MpvSeekbar(
     }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(currentPositionMs, isUserInteracting) {
+    LaunchedEffect(currentPositionMs, totalDuration, isUserInteracting) {
         if (!isUserInteracting) {
             userPositionMs = currentPositionMs
             val targetFrac = (currentPositionMs.toFloat() / totalDuration.toFloat()).coerceIn(0f, 1f)
@@ -183,43 +184,65 @@ fun MpvSeekbar(
                 .padding(horizontal = 4.dp),
             contentAlignment = Alignment.Center
         ) {
+            val latestTotalDuration by rememberUpdatedState(totalDuration)
+            val latestOnSeek by rememberUpdatedState(onSeek)
+            val latestOnScrubbingChanged by rememberUpdatedState(onScrubbingChanged)
+            val latestOnScrubPositionChanged by rememberUpdatedState(onScrubPositionChanged)
+
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                onDispose {
+                    if (isUserInteracting) {
+                        isUserInteracting = false
+                        latestOnScrubbingChanged?.invoke(false)
+                    }
+                }
+            }
+
+            val wavePath = remember { Path() }
             // 1. High-Precision Expanded Touch Hit-Box (64.dp) with 120fps Unified Gesture Engine
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(64.dp)
-                    .pointerInput(totalDuration) {
+                    .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             down.consume()
                             isUserInteracting = true
-                            onScrubbingChanged?.invoke(true)
+                            latestOnScrubbingChanged?.invoke(true)
                             val width = size.width.toFloat().coerceAtLeast(1f)
                             var currentFrac = (down.position.x / width).coerceIn(0f, 1f)
-                            userPositionMs = (currentFrac.toDouble() * totalDuration).toLong()
-                            onScrubPositionChanged?.invoke(userPositionMs)
+                            userPositionMs = (currentFrac.toDouble() * latestTotalDuration).toLong()
+                            latestOnScrubPositionChanged?.invoke(userPositionMs)
 
                             val pointerId = down.id
+                            var releasedNormally = false
                             try {
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull()
                                     if (change == null || !change.pressed) {
+                                        releasedNormally = true
                                         break
                                     }
                                     change.consume()
                                     currentFrac = (change.position.x / width).coerceIn(0f, 1f)
-                                    userPositionMs = (currentFrac.toDouble() * totalDuration).toLong()
-                                    onScrubPositionChanged?.invoke(userPositionMs)
+                                    userPositionMs = (currentFrac.toDouble() * latestTotalDuration).toLong()
+                                    latestOnScrubPositionChanged?.invoke(userPositionMs)
                                 }
                             } finally {
-                                val target = userPositionMs
-                                onSeek(target)
-                                scope.launch {
-                                    animatedProgress.snapTo(currentFrac)
-                                    delay(120L)
+                                if (releasedNormally) {
+                                    val target = userPositionMs
+                                    latestOnSeek(target)
+                                    scope.launch {
+                                        animatedProgress.snapTo(currentFrac)
+                                        delay(120L)
+                                        isUserInteracting = false
+                                        latestOnScrubbingChanged?.invoke(false)
+                                    }
+                                } else {
                                     isUserInteracting = false
-                                    onScrubbingChanged?.invoke(false)
+                                    latestOnScrubbingChanged?.invoke(false)
                                 }
                             }
                         }
@@ -259,7 +282,8 @@ fun MpvSeekbar(
                             return sign * heightFraction * lineAmplitude * coeff
                         }
 
-                        val path = Path()
+                        wavePath.rewind()
+                        val path = wavePath
                         val waveStart = -phaseOffset - waveLength / 2f
                         val waveEnd = totalWidth
                         path.moveTo(waveStart, centerY)

@@ -78,14 +78,19 @@ public sealed class CatalogRepository
         }
     }
 
+    private readonly SemaphoreSlim _syncGate = new(1, 1);
+
     public async Task<bool> SyncFromCloudAsync(CancellationToken ct = default)
     {
+        if (!await _syncGate.WaitAsync(0, ct).ConfigureAwait(false))
+            return false;
+
         IsSyncing = true;
         LastSyncError = null;
-        SyncStateChanged?.Invoke();
+        bool wasEmpty = _items.Count == 0;
+        if (wasEmpty) SyncStateChanged?.Invoke();
         try
         {
-            _ = RefreshBroadcastAsync(ct);
             string? etag;
             int currentCount;
             lock (_syncLock)
@@ -116,7 +121,9 @@ public sealed class CatalogRepository
         finally
         {
             IsSyncing = false;
-            SyncStateChanged?.Invoke();
+            if (wasEmpty || !string.IsNullOrWhiteSpace(LastSyncError))
+                SyncStateChanged?.Invoke();
+            _syncGate.Release();
         }
     }
 
@@ -178,14 +185,32 @@ public sealed class CatalogRepository
 
     private async Task PersistCacheToDiskAsync(List<MediaItem> items, string? etag)
     {
-        var tmp = _catalogCacheFile + ".tmp";
-        await using (var fs = File.Create(tmp))
+        var tmp = $"{_catalogCacheFile}.{Guid.NewGuid():N}.tmp";
+        try
         {
-            await JsonSerializer.SerializeAsync(fs, items).ConfigureAwait(false);
-        }
-        File.Move(tmp, _catalogCacheFile, overwrite: true);
+            await using (var fs = File.Create(tmp))
+            {
+                await JsonSerializer.SerializeAsync(fs, items).ConfigureAwait(false);
+            }
+            File.Move(tmp, _catalogCacheFile, overwrite: true);
 
-        if (!string.IsNullOrWhiteSpace(etag))
-            await File.WriteAllTextAsync(_etagFile, etag).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(etag))
+            {
+                var tmpEtag = $"{_etagFile}.{Guid.NewGuid():N}.tmp";
+                try
+                {
+                    await File.WriteAllTextAsync(tmpEtag, etag).ConfigureAwait(false);
+                    File.Move(tmpEtag, _etagFile, overwrite: true);
+                }
+                finally
+                {
+                    try { if (File.Exists(tmpEtag)) File.Delete(tmpEtag); } catch { }
+                }
+            }
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+        }
     }
 }

@@ -47,6 +47,11 @@ public sealed partial class ProfilePage : Page
         AppServices.Current.WatchHistory.HistoryUpdated -= OnDataUpdated;
     }
 
+    public void RefreshOnShellReturn()
+    {
+        if (IsLoaded) RefreshAll();
+    }
+
     private void OnDataUpdated() => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) RefreshAll(); });
 
     private async void RefreshAll()
@@ -205,11 +210,15 @@ public sealed partial class ProfilePage : Page
 
     private void OnCopyIdClicked(object sender, RoutedEventArgs e)
     {
-        var pkg = new DataPackage();
-        pkg.SetText(_memberId);
-        Clipboard.SetContent(pkg);
-        CopyStatusText.Text = "Copied!";
-        CopyStatusText.Visibility = Visibility.Visible;
+        try
+        {
+            var pkg = new DataPackage();
+            pkg.SetText(_memberId);
+            Clipboard.SetContent(pkg);
+            CopyStatusText.Text = "Copied!";
+            CopyStatusText.Visibility = Visibility.Visible;
+        }
+        catch { }
     }
 
     private void OnOpenHistoryClicked(object sender, RoutedEventArgs e) =>

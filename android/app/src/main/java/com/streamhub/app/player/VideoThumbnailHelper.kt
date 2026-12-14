@@ -66,6 +66,7 @@ object VideoThumbnailHelper {
                         try {
                             newRetriever.setDataSource(cleanPath)
                         } catch (e: Exception) {
+                            runCatching { newRetriever.release() }
                             Log.d(TAG, "setDataSource failed for local file: ${e.message}")
                             return@withLock null
                         }
@@ -97,7 +98,11 @@ object VideoThumbnailHelper {
                         val fullFrame = retriever?.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
                             ?: retriever?.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                             ?: retriever?.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_PREVIOUS_SYNC)
-                        fullFrame?.let { Bitmap.createScaledBitmap(it, 240, 135, true) }
+                        fullFrame?.let {
+                            val scaled = Bitmap.createScaledBitmap(it, 240, 135, true)
+                            if (scaled !== it) it.recycle()
+                            scaled
+                        }
                     }
 
                     if (frame != null) {
@@ -123,12 +128,15 @@ object VideoThumbnailHelper {
         released = true
         currentSourceUrl = null
         memoryCache.evictAll()
+        // Grab reference atomically via tryLock on coroutine mutex or swap when idle; fallback to background lock
         helperScope.launch {
             retrieverMutex.withLock {
-                try {
-                    retriever?.release()
-                } catch (_: Exception) {}
-                retriever = null
+                if (released) {
+                    try {
+                        retriever?.release()
+                    } catch (_: Exception) {}
+                    retriever = null
+                }
             }
         }
     }

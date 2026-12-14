@@ -24,9 +24,21 @@ object PlayerHolder {
     @Volatile
     var currentBandwidthTracker: StreamBandwidthTracker? = null
     @Volatile
+    var currentVolumeBoostManager: VolumeBoostManager? = null
+    @Volatile
+    var currentAudioDelayProcessor: AudioDelayAudioProcessor? = null
+    @Volatile
     var currentMediaId: String? = null
     @Volatile
     var currentEpisodeIndex: Int = 0
+    @Volatile
+    var currentStreamUrl: String = ""
+    @Volatile
+    var hasActiveUiClient: Boolean = false
+    @Volatile
+    var isBackgroundAudioActive: Boolean = false
+    @Volatile
+    var isOfflinePlayback: Boolean = false
 
     var onPlayNextAction: (() -> Unit)? = null
     var onPlayPrevAction: (() -> Unit)? = null
@@ -47,8 +59,14 @@ object PlayerHolder {
     fun clear() {
         _currentPlayerFlow.value = null
         currentBandwidthTracker = null
+        currentVolumeBoostManager = null
+        currentAudioDelayProcessor = null
         currentMediaId = null
         currentEpisodeIndex = 0
+        currentStreamUrl = ""
+        hasActiveUiClient = false
+        isBackgroundAudioActive = false
+        isOfflinePlayback = false
         onPlayNextAction = null
         onPlayPrevAction = null
         ownsCacheReaderLock = false

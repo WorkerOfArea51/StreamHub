@@ -74,6 +74,7 @@ public sealed partial class PlayerPage : Page
     private bool _surfaceDragged;
     private global::Windows.Foundation.Point _surfaceDragStart;
     private global::Windows.Foundation.Point _surfaceDragLast;
+    private XamlRoot? _subscribedXamlRoot;
 
     private bool IsAnyHudHovered => _hoverBottomBar || _isPopupOpen || _contextMenuOpen;
 
@@ -85,10 +86,11 @@ public sealed partial class PlayerPage : Page
         Loaded += (_, _) =>
         {
             if (_isUnloaded) return;
-            if (!_xamlRootSubscribed && VideoHostSurface.XamlRoot is not null)
+            if (!_xamlRootSubscribed && VideoHostSurface.XamlRoot is { } xamlRoot)
             {
                 _xamlRootSubscribed = true;
-                VideoHostSurface.XamlRoot.Changed += OnXamlRootChanged;
+                _subscribedXamlRoot = xamlRoot;
+                xamlRoot.Changed += OnXamlRootChanged;
             }
             UpdateHostBounds();
             RepositionOwnedOverlays();
@@ -186,9 +188,11 @@ public sealed partial class PlayerPage : Page
 
         try
         {
-            if (_xamlRootSubscribed && VideoHostSurface.XamlRoot is not null)
+            if (_xamlRootSubscribed)
             {
-                VideoHostSurface.XamlRoot.Changed -= OnXamlRootChanged;
+                var xr = _subscribedXamlRoot ?? VideoHostSurface.XamlRoot;
+                if (xr is not null) xr.Changed -= OnXamlRootChanged;
+                _subscribedXamlRoot = null;
                 _xamlRootSubscribed = false;
             }
         }
@@ -1166,6 +1170,8 @@ public sealed partial class PlayerPage : Page
 
     private void OnFullscreenChanged(bool isFs)
     {
+        try { DockedBottomBar.CloseOpenPopup(); } catch { }
+        try { _fullscreenBarWindow?.ControlBar.CloseOpenPopup(); } catch { }
         _hoverBottomBar = false;
         _lastFsBarPx = default;
         DockedBottomBar.Visibility = isFs ? Visibility.Collapsed : Visibility.Visible;
@@ -1305,7 +1311,8 @@ public sealed partial class PlayerPage : Page
 
         bool errorShown = PlaybackErrorOverlay.Visibility == Visibility.Visible;
         bool scrubActive = _scrubHoverActive || DockedBottomBar.IsScrubbing || (_fullscreenBarWindow?.ControlBar.IsScrubbing == true);
-        bool connectingOrBuffering = !errorShown && !scrubActive && !t.IsPaused &&
+        bool toastBlocking = _toastActive && DateTimeOffset.UtcNow <= _toastUntilUtc;
+        bool connectingOrBuffering = _firstFrameReady && !errorShown && !scrubActive && !t.IsPaused && !toastBlocking &&
             (AppServices.Current.PlayerEngine.DurationSec <= 1.5 || (t.IsBuffering && t.CacheDurationSec < 10.0));
         // Center-Top Cyber Radar Buffering HUD (Inviolable TopCenter anchor; suppressed >=10s healthy buffer)
         if (connectingOrBuffering)
@@ -1552,6 +1559,7 @@ public sealed partial class PlayerPage : Page
         WindowBackdropHelper.SetHwndVisibilityNoActivate(_videoHostHwnd, showVideoStage);
 
         bool isFs = owner.IsFullscreen;
+        DockedBottomBar.SetHostVisible(!isFs && !minimized);
         bool showFsBar = !minimized && isFs && (_controlsVisible || SideDrawer.Visibility == Visibility.Visible);
         if (!showFsBar)
             _hoverBottomBar = false;
@@ -1677,7 +1685,10 @@ public sealed partial class PlayerPage : Page
         var (fx, fy, fw, fh) = FitVideoStageRect(cx, cy, cw, ch);
         WindowBackdropHelper.MoveVideoStageToClientRect(_videoHostHwnd, owner, fx, fy, fw, fh);
         if (!WindowBackdropHelper.IsWindowMinimized(owner))
-            WindowBackdropHelper.SetHwndVisibilityNoActivate(_videoHostHwnd, _firstFrameReady);
+        {
+            bool showStage = _firstFrameReady && !_isUnloaded && PlaybackErrorOverlay.Visibility != Visibility.Visible;
+            WindowBackdropHelper.SetHwndVisibilityNoActivate(_videoHostHwnd, showStage);
+        }
     }
 
     private Microsoft.UI.Xaml.Media.RadialGradientBrush? _ambientRadialBrush;
@@ -1776,9 +1787,11 @@ public sealed partial class PlayerPage : Page
     private void RepositionOwnedOverlays()
     {
         if (_isUnloaded || MainWindow.ActiveInstance is not { } owner || VideoHostSurface.XamlRoot is null) return;
+        if (WindowBackdropHelper.IsWindowMinimized(owner)) return;
         var (scaleX, scaleY) = GetClientScale(owner);
         var clientPt = VideoHostSurface.TransformToVisual(null).TransformPoint(new global::Windows.Foundation.Point(0, 0));
         var (sx, sy) = WindowBackdropHelper.ClientToScreenPx(owner, (int)(clientPt.X * scaleX), (int)(clientPt.Y * scaleY));
+        if (sx < -10000 || sy < -10000) return;
         int vw = Math.Max(320, (int)(VideoHostSurface.ActualWidth * scaleX));
         int vh = Math.Max(200, (int)(VideoHostSurface.ActualHeight * scaleY));
         bool isFs = owner.IsFullscreen;
@@ -1835,7 +1848,8 @@ public sealed partial class PlayerPage : Page
             {
                 var queued = _pendingStartupToast;
                 _pendingStartupToast = null;
-                ShowFloatingToast(queued);
+                if (AppServices.Current.PlayerEngine.DurationSec > 1.5)
+                    ShowFloatingToast(queued);
             }
         }
     }
@@ -1843,6 +1857,9 @@ public sealed partial class PlayerPage : Page
 
     private void ExitPlayer()
     {
+        if (MainWindow.ActiveInstance is { IsFullscreen: true } mw)
+            mw.ToggleFullscreen();
         if (Frame.CanGoBack) Frame.GoBack();
+        else MainWindow.ActiveInstance?.NavigateToShellSection("home");
     }
 }

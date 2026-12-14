@@ -569,7 +569,16 @@ object WatchHistoryManager {
                     else -> rawEntry.episodeNumber.coerceIn(0, ordered.lastIndex)
                 }
             } else {
-                if (fromWindows && rawEntry.episodeNumber > 0) rawEntry.episodeNumber - 1 else rawEntry.episodeNumber.coerceAtLeast(0)
+                val existing = currentMap[id]
+                if (existing != null && existing.episodeTitle.isNotBlank() &&
+                    existing.episodeTitle.equals(rawEntry.episodeTitle, ignoreCase = true)
+                ) {
+                    existing.episodeNumber
+                } else if (fromWindows && rawEntry.episodeNumber > 0) {
+                    rawEntry.episodeNumber - 1
+                } else {
+                    rawEntry.episodeNumber.coerceAtLeast(0)
+                }
             }
             val entry = rawEntry.copy(episodeNumber = resolvedEpIdx)
 

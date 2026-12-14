@@ -104,6 +104,10 @@ public partial class App : Application
             surfBrush.Color = theme.IsAmoledBlack
                 ? global::Windows.UI.Color.FromArgb(255, 8, 8, 12)
                 : global::Windows.UI.Color.FromArgb(255, 19, 19, 26);
+        if (Resources["ShSurfaceBrush"] is Microsoft.UI.Xaml.Media.SolidColorBrush shSurfBrush)
+            shSurfBrush.Color = theme.IsAmoledBlack
+                ? global::Windows.UI.Color.FromArgb(255, 8, 8, 12)
+                : global::Windows.UI.Color.FromArgb(255, 19, 19, 26);
         if (Resources["ShCardSurfaceBrush"] is Microsoft.UI.Xaml.Media.SolidColorBrush cardBrush)
             cardBrush.Color = theme.IsAmoledBlack
                 ? global::Windows.UI.Color.FromArgb(255, 10, 10, 16)

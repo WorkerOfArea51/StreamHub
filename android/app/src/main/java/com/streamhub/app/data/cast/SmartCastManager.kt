@@ -58,7 +58,7 @@ object SmartCastManager {
     private const val SSDP_ADDRESS = "239.255.255.250"
     private const val SCAN_TIMEOUT_MS = 3500
 
-    private val scope = CoroutineScope(Dispatchers.IO + Job())
+    private val scope = CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
 
     private val _discoveredDevices = MutableStateFlow<List<CastDevice>>(emptyList())
     val discoveredDevices: StateFlow<List<CastDevice>> = _discoveredDevices.asStateFlow()
@@ -93,54 +93,53 @@ object SmartCastManager {
                     acquire()
                 }
 
-                val socket = DatagramSocket(null).apply {
+                DatagramSocket(null).apply {
                     reuseAddress = true
                     bind(InetSocketAddress(0))
                     soTimeout = SCAN_TIMEOUT_MS
-                }
+                }.use { socket ->
+                    val mSearchPayload = (
+                        "M-SEARCH * HTTP/1.1\r\n" +
+                        "HOST: $SSDP_ADDRESS:$SSDP_PORT\r\n" +
+                        "MAN: \"ssdp:discover\"\r\n" +
+                        "MX: 3\r\n" +
+                        "ST: urn:schemas-upnp-org:service:AVTransport:1\r\n\r\n"
+                    ).toByteArray()
 
-                val mSearchPayload = (
-                    "M-SEARCH * HTTP/1.1\r\n" +
-                    "HOST: $SSDP_ADDRESS:$SSDP_PORT\r\n" +
-                    "MAN: \"ssdp:discover\"\r\n" +
-                    "MX: 3\r\n" +
-                    "ST: urn:schemas-upnp-org:service:AVTransport:1\r\n\r\n"
-                ).toByteArray()
+                    val group = InetAddress.getByName(SSDP_ADDRESS)
+                    val packet = DatagramPacket(mSearchPayload, mSearchPayload.size, group, SSDP_PORT)
+                    socket.send(packet)
 
-                val group = InetAddress.getByName(SSDP_ADDRESS)
-                val packet = DatagramPacket(mSearchPayload, mSearchPayload.size, group, SSDP_PORT)
-                socket.send(packet)
+                    // Also send a general query for MediaRenderers
+                    val mSearchRenderer = (
+                        "M-SEARCH * HTTP/1.1\r\n" +
+                        "HOST: $SSDP_ADDRESS:$SSDP_PORT\r\n" +
+                        "MAN: \"ssdp:discover\"\r\n" +
+                        "MX: 3\r\n" +
+                        "ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n"
+                    ).toByteArray()
+                    socket.send(DatagramPacket(mSearchRenderer, mSearchRenderer.size, group, SSDP_PORT))
 
-                // Also send a general query for MediaRenderers
-                val mSearchRenderer = (
-                    "M-SEARCH * HTTP/1.1\r\n" +
-                    "HOST: $SSDP_ADDRESS:$SSDP_PORT\r\n" +
-                    "MAN: \"ssdp:discover\"\r\n" +
-                    "MX: 3\r\n" +
-                    "ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n"
-                ).toByteArray()
-                socket.send(DatagramPacket(mSearchRenderer, mSearchRenderer.size, group, SSDP_PORT))
+                    val buffer = ByteArray(2048)
+                    val receivePacket = DatagramPacket(buffer, buffer.size)
+                    val endTime = System.currentTimeMillis() + SCAN_TIMEOUT_MS
 
-                val buffer = ByteArray(2048)
-                val receivePacket = DatagramPacket(buffer, buffer.size)
-                val endTime = System.currentTimeMillis() + SCAN_TIMEOUT_MS
-
-                while (isActive && System.currentTimeMillis() < endTime) {
-                    try {
-                        socket.receive(receivePacket)
-                        val response = String(receivePacket.data, 0, receivePacket.length)
-                        val location = extractHeader(response, "LOCATION")
-                        val ip = receivePacket.address.hostAddress ?: ""
-                        if (!location.isNullOrBlank()) {
-                            launch { parseDeviceDescription(location.trim(), ip) }
+                    while (isActive && System.currentTimeMillis() < endTime) {
+                        try {
+                            receivePacket.length = buffer.size
+                            socket.receive(receivePacket)
+                            val response = String(receivePacket.data, 0, receivePacket.length)
+                            val location = extractHeader(response, "LOCATION")
+                            val ip = receivePacket.address.hostAddress ?: ""
+                            if (!location.isNullOrBlank()) {
+                                launch { parseDeviceDescription(location.trim(), ip) }
+                            }
+                        } catch (e: Exception) {
+                            // SocketTimeoutException expected when scan window closes
+                            break
                         }
-                    } catch (e: Exception) {
-                        // SocketTimeoutException expected when scan window closes
-                        break
                     }
                 }
-
-                socket.close()
             } catch (e: Exception) {
                 Log.w(TAG, "Error during SSDP scan: ${e.message}")
             } finally {

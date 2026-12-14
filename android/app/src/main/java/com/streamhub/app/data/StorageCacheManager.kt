@@ -211,7 +211,11 @@ object StorageCacheManager {
     suspend fun clearVideoCache(): Boolean = withContext(Dispatchers.IO) {
         clearMutex.withLock {
             try {
-                StreamCacheManager.clearCache(appContext)
+                val cleared = StreamCacheManager.clearCache(appContext)
+                if (!cleared) {
+                    Log.w(TAG, "StreamCacheManager.clearCache reported failure; preserving metadata")
+                    return@withContext false
+                }
                 clearAllCachedMetadata()
                 val videoCacheDir = File(appContext.cacheDir, "media_stream_cache")
                 if (videoCacheDir.exists()) {
@@ -250,7 +254,11 @@ object StorageCacheManager {
     suspend fun clearAllCache(): Boolean = withContext(Dispatchers.IO) {
         clearMutex.withLock {
             try {
-                StreamCacheManager.clearCache(appContext)
+                val cleared = StreamCacheManager.clearCache(appContext)
+                if (!cleared) {
+                    Log.w(TAG, "clearAllCache deferred: StreamCacheManager has active readers")
+                    return@withContext false
+                }
                 clearAllCachedMetadata()
                 val imageLoader = Coil.imageLoader(appContext)
                 imageLoader.memoryCache?.clear()
@@ -468,8 +476,7 @@ object StorageCacheManager {
         val historyMap = WatchHistoryManager.historyFlow.value
         for ((_, progress) in historyMap) {
             if (progress.title.isNotBlank()) {
-                val matchesHistory = (fileId.isNotBlank() && progress.mediaId.contains(fileId, ignoreCase = true)) ||
-                    (historyMap.size == 1) // If only one item in watch history, associate it
+                val matchesHistory = fileId.isNotBlank() && progress.mediaId.contains(fileId, ignoreCase = true)
 
                 if (matchesHistory) {
                     val sub = when {

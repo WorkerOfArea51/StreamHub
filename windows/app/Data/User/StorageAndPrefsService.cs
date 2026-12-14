@@ -906,19 +906,24 @@ public sealed class StorageAndPrefsService : IDisposable
         }
     }
 
+    private volatile bool _disposed;
+
     private void SaveDebounced()
     {
-        _debounceSaveTimer.Change(350, System.Threading.Timeout.Infinite);
+        if (_disposed) return;
+        try { _debounceSaveTimer.Change(350, System.Threading.Timeout.Infinite); } catch (ObjectDisposedException) { }
     }
 
     public void FlushPendingSave()
     {
+        if (_disposed) return;
         lock (_lock) Save();
     }
 
     private void Save()
     {
-        _debounceSaveTimer.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
+        if (_disposed) return;
+        try { _debounceSaveTimer.Change(System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite); } catch (ObjectDisposedException) { }
         var tmp = $"{StoreFile}.{Guid.NewGuid():N}.tmp";
         try
         {
@@ -938,7 +943,9 @@ public sealed class StorageAndPrefsService : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
         FlushPendingSave();
-        _debounceSaveTimer.Dispose();
+        _disposed = true;
+        try { _debounceSaveTimer.Dispose(); } catch { }
     }
 }

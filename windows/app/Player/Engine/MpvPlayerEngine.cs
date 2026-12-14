@@ -89,92 +89,96 @@ public sealed class MpvPlayerEngine : IDisposable
 
     public bool Initialize(nint targetWindowHandle, bool hardwareDecode = true)
     {
-        if (_mpvHandle != IntPtr.Zero)
+        lock (_handleLock)
         {
-            AttachWindow(targetWindowHandle);
-            SetHardwareDecode(hardwareDecode);
-            return true;
-        }
-
-        var dllPath = Path.Combine(AppContext.BaseDirectory, "libmpv-2.dll");
-        if (!File.Exists(dllPath))
-        {
-            InitializationError = "libmpv-2.dll not found next to StreamHub.exe. Run windows/scripts/fetch-libmpv.ps1 to install native engine.";
-            SecureLogger.Warn("MpvEngine", InitializationError);
-            return false;
-        }
-
-        try
-        {
-            _mpvHandle = LibMpvInterop.mpv_create();
-            if (_mpvHandle == IntPtr.Zero)
+            if (_disposed) return false;
+            if (_mpvHandle != IntPtr.Zero)
             {
-                InitializationError = "mpv_create() returned null context.";
+                AttachWindow(targetWindowHandle);
+                SetHardwareDecode(hardwareDecode);
+                return true;
+            }
+
+            var dllPath = Path.Combine(AppContext.BaseDirectory, "libmpv-2.dll");
+            if (!File.Exists(dllPath))
+            {
+                InitializationError = "libmpv-2.dll not found next to StreamHub.exe. Run windows/scripts/fetch-libmpv.ps1 to install native engine.";
+                SecureLogger.Warn("MpvEngine", InitializationError);
                 return false;
             }
 
-            long wid = targetWindowHandle;
-            if (wid != 0)
+            try
             {
-                LibMpvInterop.mpv_set_option(_mpvHandle, "wid", MpvFormat.Int64, ref wid);
+                _mpvHandle = LibMpvInterop.mpv_create();
+                if (_mpvHandle == IntPtr.Zero)
+                {
+                    InitializationError = "mpv_create() returned null context.";
+                    return false;
+                }
+
+                long wid = targetWindowHandle;
+                if (wid != 0)
+                {
+                    LibMpvInterop.mpv_set_option(_mpvHandle, "wid", MpvFormat.Int64, ref wid);
+                }
+
+                var shaderCacheDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "StreamHub",
+                    "ShaderCache");
+                Directory.CreateDirectory(shaderCacheDir);
+
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "vo", "gpu-next");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "gpu-api", "d3d11");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "gpu-shader-cache-dir", shaderCacheDir);
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "hwdec", hardwareDecode ? "auto-safe" : "no");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "keep-open", "yes");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "idle", "yes");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "osc", "no");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "input-default-bindings", "no");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "cache", "yes");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "cache-on-disk", "no");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "demuxer-max-bytes", HardBufferCeilingBytes.ToString());
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "demuxer-max-back-bytes", BackBufferCeilingBytes.ToString());
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "demuxer-seekable-cache", "yes");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "demuxer-readahead-secs", "900");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "stream-buffer-size", "524288");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "demuxer-lavf-probesize", "65536");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "demuxer-lavf-analyzeduration", "0.1");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "demuxer-mkv-probe-start-time", "no");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "demuxer-mkv-probe-video-duration", "no");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "embeddedfonts", "yes");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "sid", "auto");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "cache-pause-initial", "no");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "cache-pause-wait", "0.15");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "cache-secs", "0.25");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "network-timeout", "10");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "tls-verify", "no");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=1,tcp_nodelay=1");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "sub-auto", "fuzzy");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "volume-max", "200");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "background-color", "#05060A");
+
+                var initErr = LibMpvInterop.mpv_initialize(_mpvHandle);
+                if (initErr < 0)
+                {
+                    InitializationError = $"mpv_initialize failed ({initErr}).";
+                    CleanupPartialHandle();
+                    return false;
+                }
+
+                ObserveProperties();
+                StartEventLoop();
+                IsNativeAvailable = true;
+                return true;
             }
-
-            var shaderCacheDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "StreamHub",
-                "ShaderCache");
-            Directory.CreateDirectory(shaderCacheDir);
-
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "vo", "gpu-next");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "gpu-api", "d3d11");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "gpu-shader-cache-dir", shaderCacheDir);
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "hwdec", hardwareDecode ? "auto-safe" : "no");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "keep-open", "yes");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "idle", "yes");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "osc", "no");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "input-default-bindings", "no");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "cache", "yes");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "cache-on-disk", "no");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "demuxer-max-bytes", HardBufferCeilingBytes.ToString());
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "demuxer-max-back-bytes", BackBufferCeilingBytes.ToString());
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "demuxer-seekable-cache", "yes");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "demuxer-readahead-secs", "900");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "stream-buffer-size", "524288");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "demuxer-lavf-probesize", "65536");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "demuxer-lavf-analyzeduration", "0.1");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "demuxer-mkv-probe-start-time", "no");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "demuxer-mkv-probe-video-duration", "no");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "embeddedfonts", "yes");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "sid", "auto");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "cache-pause-initial", "no");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "cache-pause-wait", "0.15");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "cache-secs", "0.25");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "network-timeout", "10");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "tls-verify", "no");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=1,tcp_nodelay=1");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "sub-auto", "fuzzy");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "volume-max", "200");
-            LibMpvInterop.mpv_set_option_string(_mpvHandle, "background-color", "#05060A");
-
-            var initErr = LibMpvInterop.mpv_initialize(_mpvHandle);
-            if (initErr < 0)
+            catch (Exception ex)
             {
-                InitializationError = $"mpv_initialize failed ({initErr}).";
+                InitializationError = ex.Message;
                 CleanupPartialHandle();
+                SecureLogger.Error("MpvEngine", "Failed to initialize libmpv", ex);
                 return false;
             }
-
-            ObserveProperties();
-            StartEventLoop();
-            IsNativeAvailable = true;
-            return true;
-        }
-        catch (Exception ex)
-        {
-            InitializationError = ex.Message;
-            CleanupPartialHandle();
-            SecureLogger.Error("MpvEngine", "Failed to initialize libmpv", ex);
-            return false;
         }
     }
 
@@ -193,64 +197,87 @@ public sealed class MpvPlayerEngine : IDisposable
 
     public void AttachWindow(nint targetWindowHandle)
     {
-        if (_mpvHandle == IntPtr.Zero || targetWindowHandle == 0) return;
-        long wid = targetWindowHandle;
-        LibMpvInterop.mpv_set_property(_mpvHandle, "wid", MpvFormat.Int64, ref wid);
+        if (targetWindowHandle == 0) return;
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            long wid = targetWindowHandle;
+            LibMpvInterop.mpv_set_property(_mpvHandle, "wid", MpvFormat.Int64, ref wid);
+        }
     }
 
     public void DetachWindow()
     {
-        if (_mpvHandle == IntPtr.Zero) return;
-        long zeroWid = 0;
-        LibMpvInterop.mpv_set_property(_mpvHandle, "wid", MpvFormat.Int64, ref zeroWid);
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            long zeroWid = 0;
+            LibMpvInterop.mpv_set_property(_mpvHandle, "wid", MpvFormat.Int64, ref zeroWid);
+        }
     }
 
     public void StopAndDetach()
     {
-        if (_mpvHandle == IntPtr.Zero) return;
-        LibMpvInterop.ExecuteCommand(_mpvHandle, "stop");
-        PositionSec = 0;
-        DurationSec = 0;
-        long zeroWid = 0;
-        LibMpvInterop.mpv_set_property(_mpvHandle, "wid", MpvFormat.Int64, ref zeroWid);
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            LibMpvInterop.ExecuteCommand(_mpvHandle, "stop");
+            PositionSec = 0;
+            DurationSec = 0;
+            long zeroWid = 0;
+            LibMpvInterop.mpv_set_property(_mpvHandle, "wid", MpvFormat.Int64, ref zeroWid);
+        }
     }
 
     public void LoadStream(string streamUrl, double startAtSeconds = 0, string? audioLangPref = null, string? subLangPref = null)
     {
-        if (_mpvHandle == IntPtr.Zero || string.IsNullOrWhiteSpace(streamUrl)) return;
+        if (string.IsNullOrWhiteSpace(streamUrl)) return;
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
 
-        _ignorePosUntilFileLoaded = true;
-        PositionSec = 0;
-        DurationSec = 0;
-        CacheDurationSec = 0;
-        DownloadSpeedBytesPerSec = 0;
-        Volatile.Write(ref _nativeVideoAspect, 16.0 / 9.0);
-        IsBuffering = true;
+            _ignorePosUntilFileLoaded = true;
+            PositionSec = 0;
+            DurationSec = 0;
+            CacheDurationSec = 0;
+            DownloadSpeedBytesPerSec = 0;
+            Volatile.Write(ref _nativeVideoAspect, 16.0 / 9.0);
+            IsBuffering = true;
 
-        SetPreferredTrackLanguages(audioLangPref, subLangPref);
-        SetPropCached("mute", IsMuted ? "yes" : "no");
-        LibMpvInterop.mpv_set_property_string(_mpvHandle, "start",
-            startAtSeconds > 1.0 ? $"+{startAtSeconds.ToString("F1", CultureInfo.InvariantCulture)}" : "none");
-        LibMpvInterop.ExecuteCommand(_mpvHandle, "loadfile", streamUrl, "replace");
-        SetPaused(false);
+            SetPreferredTrackLanguagesCore(audioLangPref, subLangPref);
+            SetPropCachedCore("mute", IsMuted ? "yes" : "no");
+            LibMpvInterop.mpv_set_property_string(_mpvHandle, "start",
+                startAtSeconds > 1.0 ? $"+{startAtSeconds.ToString("F1", CultureInfo.InvariantCulture)}" : "none");
+            LibMpvInterop.ExecuteCommand(_mpvHandle, "loadfile", streamUrl, "replace");
+            IsPaused = false;
+            LibMpvInterop.mpv_set_property_string(_mpvHandle, "pause", "no");
+        }
     }
 
     public void SetPreferredTrackLanguages(string? audioLangPref, string? subLangPref)
     {
-        if (_mpvHandle == IntPtr.Zero) return;
+        lock (_handleLock)
+        {
+            SetPreferredTrackLanguagesCore(audioLangPref, subLangPref);
+        }
+    }
+
+    private void SetPreferredTrackLanguagesCore(string? audioLangPref, string? subLangPref)
+    {
+        if (_disposed || _mpvHandle == IntPtr.Zero) return;
         var aList = BuildLangPriority(audioLangPref);
-        SetPropCached("alang", aList);
+        SetPropCachedCore("alang", aList);
 
         var subClean = (subLangPref ?? string.Empty).Trim();
         if (subClean.Equals("none", StringComparison.OrdinalIgnoreCase) ||
             subClean.Equals("off", StringComparison.OrdinalIgnoreCase))
         {
-            SetPropCached("slang", string.Empty);
+            SetPropCachedCore("slang", string.Empty);
             LibMpvInterop.mpv_set_property_string(_mpvHandle, "sid", "no");
         }
         else
         {
-            SetPropCached("slang", BuildLangPriority(subClean));
+            SetPropCachedCore("slang", BuildLangPriority(subClean));
             LibMpvInterop.mpv_set_property_string(_mpvHandle, "sid", "auto");
         }
     }
@@ -286,7 +313,12 @@ public sealed class MpvPlayerEngine : IDisposable
 
     private void SetPropCached(string name, string value)
     {
-        if (_mpvHandle == IntPtr.Zero) return;
+        lock (_handleLock) { SetPropCachedCore(name, value); }
+    }
+
+    private void SetPropCachedCore(string name, string value)
+    {
+        if (_disposed || _mpvHandle == IntPtr.Zero) return;
         lock (_propCache)
         {
             if (_propCache.TryGetValue(name, out var cur) && string.Equals(cur, value, StringComparison.Ordinal))
@@ -298,74 +330,100 @@ public sealed class MpvPlayerEngine : IDisposable
 
     public void SetPaused(bool paused)
     {
-        if (_mpvHandle == IntPtr.Zero) return;
-        IsPaused = paused;
-        LibMpvInterop.mpv_set_property_string(_mpvHandle, "pause", paused ? "yes" : "no");
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            IsPaused = paused;
+            LibMpvInterop.mpv_set_property_string(_mpvHandle, "pause", paused ? "yes" : "no");
+        }
     }
 
     public void TogglePause() => SetPaused(!IsPaused);
 
     public void SeekRelative(double deltaSeconds)
     {
-        if (_mpvHandle == IntPtr.Zero) return;
-        LibMpvInterop.ExecuteCommand(_mpvHandle, "seek", deltaSeconds.ToString("F1", CultureInfo.InvariantCulture), "relative");
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            LibMpvInterop.ExecuteCommand(_mpvHandle, "seek", deltaSeconds.ToString("F1", CultureInfo.InvariantCulture), "relative");
+        }
     }
 
     public void SeekAbsolute(double targetSeconds)
     {
-        if (_mpvHandle == IntPtr.Zero) return;
-        LibMpvInterop.ExecuteCommand(_mpvHandle, "seek", Math.Max(0, targetSeconds).ToString("F1", CultureInfo.InvariantCulture), "absolute");
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            LibMpvInterop.ExecuteCommand(_mpvHandle, "seek", Math.Max(0, targetSeconds).ToString("F1", CultureInfo.InvariantCulture), "absolute");
+        }
     }
 
     public void SetVolume(int volumePercent)
     {
-        if (_mpvHandle == IntPtr.Zero) return;
-        CurrentVolume = Math.Clamp(volumePercent, 0, 200);
-        LibMpvInterop.mpv_set_property_string(_mpvHandle, "volume", CurrentVolume.ToString());
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            CurrentVolume = Math.Clamp(volumePercent, 0, 200);
+            LibMpvInterop.mpv_set_property_string(_mpvHandle, "volume", CurrentVolume.ToString());
+        }
     }
 
     public void SetMute(bool muted)
     {
-        if (_mpvHandle == IntPtr.Zero) return;
-        IsMuted = muted;
-        LibMpvInterop.mpv_set_property_string(_mpvHandle, "mute", muted ? "yes" : "no");
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            IsMuted = muted;
+            SetPropCachedCore("mute", muted ? "yes" : "no");
+        }
     }
 
     public void SetSpeed(double speed)
     {
-        if (_mpvHandle == IntPtr.Zero) return;
-        CurrentSpeed = Math.Clamp(speed, 0.25, 4.0);
-        LibMpvInterop.mpv_set_property_string(_mpvHandle, "speed", CurrentSpeed.ToString("F2", CultureInfo.InvariantCulture));
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            CurrentSpeed = Math.Clamp(speed, 0.25, 4.0);
+            LibMpvInterop.mpv_set_property_string(_mpvHandle, "speed", CurrentSpeed.ToString("F2", CultureInfo.InvariantCulture));
+        }
     }
 
     public void StepFrame(bool forward = true)
     {
-        if (_mpvHandle == IntPtr.Zero) return;
-        LibMpvInterop.ExecuteCommand(_mpvHandle, forward ? "frame-step" : "frame-back-step");
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            LibMpvInterop.ExecuteCommand(_mpvHandle, forward ? "frame-step" : "frame-back-step");
+        }
     }
 
     public void SetAudioTrack(string trackId)
     {
-        if (_mpvHandle == IntPtr.Zero) return;
-        LibMpvInterop.mpv_set_property_string(_mpvHandle, "aid", trackId);
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            LibMpvInterop.mpv_set_property_string(_mpvHandle, "aid", trackId);
+        }
     }
 
     public void AddExternalAudio(string filePath)
     {
-        if (_mpvHandle == IntPtr.Zero || string.IsNullOrWhiteSpace(filePath)) return;
-        LibMpvInterop.ExecuteCommand(_mpvHandle, "audio-add", filePath, "select");
+        if (string.IsNullOrWhiteSpace(filePath)) return;
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            LibMpvInterop.ExecuteCommand(_mpvHandle, "audio-add", filePath, "select");
+        }
     }
 
     public void SetAudioDelayMs(int delayMs)
     {
-        if (_mpvHandle == IntPtr.Zero) return;
         var sec = (Math.Clamp(delayMs, -5000, 5000) / 1000.0).ToString("F3", CultureInfo.InvariantCulture);
         SetPropCached("audio-delay", sec);
     }
 
     public void SetAudioProfile(string profile, bool normalizeVolume)
     {
-        if (_mpvHandle == IntPtr.Zero) return;
         var norm = normalizeVolume ? ",dynaudnorm=f=150:g=15" : string.Empty;
         var filter = (profile?.ToUpperInvariant()) switch
         {
@@ -378,86 +436,102 @@ public sealed class MpvPlayerEngine : IDisposable
 
     public void SetSubtitleTrack(string trackId)
     {
-        if (_mpvHandle == IntPtr.Zero) return;
-        LibMpvInterop.mpv_set_property_string(_mpvHandle, "sid", trackId);
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            LibMpvInterop.mpv_set_property_string(_mpvHandle, "sid", trackId);
+        }
     }
 
     public void AddExternalSubtitle(string filePath)
     {
-        if (_mpvHandle == IntPtr.Zero || string.IsNullOrWhiteSpace(filePath)) return;
-        LibMpvInterop.ExecuteCommand(_mpvHandle, "sub-add", filePath, "select");
+        if (string.IsNullOrWhiteSpace(filePath)) return;
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            LibMpvInterop.ExecuteCommand(_mpvHandle, "sub-add", filePath, "select");
+        }
     }
 
     public void RemoveTrack(string trackId)
     {
-        if (_mpvHandle == IntPtr.Zero || string.IsNullOrWhiteSpace(trackId)) return;
-        LibMpvInterop.ExecuteCommand(_mpvHandle, "sub-remove", trackId);
+        if (string.IsNullOrWhiteSpace(trackId)) return;
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            LibMpvInterop.ExecuteCommand(_mpvHandle, "sub-remove", trackId);
+        }
     }
 
     public void SetSubtitleDelayMs(int delayMs)
     {
-        if (_mpvHandle == IntPtr.Zero) return;
         var sec = (Math.Clamp(delayMs, -5000, 5000) / 1000.0).ToString("F3", CultureInfo.InvariantCulture);
         SetPropCached("sub-delay", sec);
     }
 
     public void ApplySubtitleStyle(int fontSize, bool bold, bool italic, string align, string colorHex, int bgOpacityPct, int bottomPos)
     {
-        if (_mpvHandle == IntPtr.Zero) return;
-        SetPropCached("sub-font-size", Math.Clamp(fontSize, 18, 96).ToString());
-        SetPropCached("sub-bold", bold ? "yes" : "no");
-        SetPropCached("sub-italic", italic ? "yes" : "no");
-        var alignX = align?.ToLowerInvariant() switch { "left" => "left", "right" => "right", _ => "center" };
-        SetPropCached("sub-align-x", alignX);
-        SetPropCached("sub-color", string.IsNullOrWhiteSpace(colorHex) ? "#FFFFFF" : colorHex);
-        var alpha = Math.Clamp((int)Math.Round(bgOpacityPct / 100.0 * 255), 0, 220);
-        SetPropCached("sub-back-color", $"#{alpha:X2}000000");
-        SetPropCached("sub-pos", Math.Clamp(bottomPos, 40, 100).ToString());
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            SetPropCachedCore("sub-font-size", Math.Clamp(fontSize, 18, 96).ToString());
+            SetPropCachedCore("sub-bold", bold ? "yes" : "no");
+            SetPropCachedCore("sub-italic", italic ? "yes" : "no");
+            var alignX = align?.ToLowerInvariant() switch { "left" => "left", "right" => "right", _ => "center" };
+            SetPropCachedCore("sub-align-x", alignX);
+            SetPropCachedCore("sub-color", string.IsNullOrWhiteSpace(colorHex) ? "#FFFFFF" : colorHex);
+            var alpha = Math.Clamp((int)Math.Round(bgOpacityPct / 100.0 * 255), 0, 220);
+            SetPropCachedCore("sub-back-color", $"#{alpha:X2}000000");
+            SetPropCachedCore("sub-pos", Math.Clamp(bottomPos, 40, 100).ToString());
+        }
     }
 
     public void SetAspectRatio(string presetId, string? customRatio = null)
     {
-        if (_mpvHandle == IntPtr.Zero) return;
-        var p = presetId.ToUpperInvariant();
-        if (p == "FILL")
+        lock (_handleLock)
         {
-            LibMpvInterop.mpv_set_property_string(_mpvHandle, "keepaspect", "yes");
-            LibMpvInterop.mpv_set_property_string(_mpvHandle, "panscan", "1.0");
-            LibMpvInterop.mpv_set_property_string(_mpvHandle, "video-aspect-override", "-1");
-            return;
-        }
-        if (p == "STRETCH")
-        {
-            LibMpvInterop.mpv_set_property_string(_mpvHandle, "panscan", "0.0");
-            LibMpvInterop.mpv_set_property_string(_mpvHandle, "keepaspect", "no");
-            LibMpvInterop.mpv_set_property_string(_mpvHandle, "video-aspect-override", "-1");
-            return;
-        }
-        if (p is "DEFAULT" or "FIT")
-        {
-            LibMpvInterop.mpv_set_property_string(_mpvHandle, "panscan", "0.0");
-            LibMpvInterop.mpv_set_property_string(_mpvHandle, "keepaspect", "yes");
-            LibMpvInterop.mpv_set_property_string(_mpvHandle, "video-aspect-override", "-1");
-            return;
-        }
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            var p = presetId.ToUpperInvariant();
+            if (p == "FILL")
+            {
+                LibMpvInterop.mpv_set_property_string(_mpvHandle, "keepaspect", "yes");
+                LibMpvInterop.mpv_set_property_string(_mpvHandle, "panscan", "1.0");
+                LibMpvInterop.mpv_set_property_string(_mpvHandle, "video-aspect-override", "-1");
+                return;
+            }
+            if (p == "STRETCH")
+            {
+                LibMpvInterop.mpv_set_property_string(_mpvHandle, "panscan", "0.0");
+                LibMpvInterop.mpv_set_property_string(_mpvHandle, "keepaspect", "no");
+                LibMpvInterop.mpv_set_property_string(_mpvHandle, "video-aspect-override", "-1");
+                return;
+            }
+            if (p is "DEFAULT" or "FIT")
+            {
+                LibMpvInterop.mpv_set_property_string(_mpvHandle, "panscan", "0.0");
+                LibMpvInterop.mpv_set_property_string(_mpvHandle, "keepaspect", "yes");
+                LibMpvInterop.mpv_set_property_string(_mpvHandle, "video-aspect-override", "-1");
+                return;
+            }
 
-        // Fixed target ratio: keepaspect=yes honors video-aspect-override cleanly with native letterbox/pillarbox parity
-        LibMpvInterop.mpv_set_property_string(_mpvHandle, "panscan", "0.0");
-        LibMpvInterop.mpv_set_property_string(_mpvHandle, "keepaspect", "yes");
-        var val = p switch
-        {
-            "4_3" => "4:3",
-            "16_9" => "16:9",
-            "16_10" => "16:10",
-            "21_9" => "21:9",
-            "32_9" => "32:9",
-            "1_1" => "1:1",
-            "2.35_1" => "2.35:1",
-            "2.39_1" => "2.39:1",
-            "CUSTOM" when !string.IsNullOrWhiteSpace(customRatio) => customRatio,
-            _ => "-1"
-        };
-        LibMpvInterop.mpv_set_property_string(_mpvHandle, "video-aspect-override", val);
+            // Fixed target ratio: keepaspect=yes honors video-aspect-override cleanly with native letterbox/pillarbox parity
+            LibMpvInterop.mpv_set_property_string(_mpvHandle, "panscan", "0.0");
+            LibMpvInterop.mpv_set_property_string(_mpvHandle, "keepaspect", "yes");
+            var val = p switch
+            {
+                "4_3" => "4:3",
+                "16_9" => "16:9",
+                "16_10" => "16:10",
+                "21_9" => "21:9",
+                "32_9" => "32:9",
+                "1_1" => "1:1",
+                "2.35_1" => "2.35:1",
+                "2.39_1" => "2.39:1",
+                "CUSTOM" when !string.IsNullOrWhiteSpace(customRatio) => customRatio,
+                _ => "-1"
+            };
+            LibMpvInterop.mpv_set_property_string(_mpvHandle, "video-aspect-override", val);
+        }
     }
 
     public double GetNativeVideoAspect()
@@ -468,38 +542,47 @@ public sealed class MpvPlayerEngine : IDisposable
 
     public void SetVideoZoom(double zoomScale)
     {
-        if (_mpvHandle == IntPtr.Zero) return;
-        // mpv video-zoom is log2 scale (0 = 100%, 1 = 200%, 1.58 = 300%)
-        var clamped = Math.Clamp(zoomScale, 1.0, 3.0);
-        var log2 = Math.Log2(clamped);
-        LibMpvInterop.mpv_set_property_string(_mpvHandle, "video-zoom", log2.ToString("F3", CultureInfo.InvariantCulture));
-        if (clamped <= 1.01) SetVideoPan(0, 0);
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            // mpv video-zoom is log2 scale (0 = 100%, 1 = 200%, 1.58 = 300%)
+            var clamped = Math.Clamp(zoomScale, 1.0, 3.0);
+            var log2 = Math.Log2(clamped);
+            LibMpvInterop.mpv_set_property_string(_mpvHandle, "video-zoom", log2.ToString("F3", CultureInfo.InvariantCulture));
+            if (clamped <= 1.01) SetVideoPan(0, 0);
+        }
     }
 
     public void SetVideoPan(double panX, double panY)
     {
-        if (_mpvHandle == IntPtr.Zero) return;
-        var px = Math.Clamp(panX, -0.45, 0.45);
-        var py = Math.Clamp(panY, -0.45, 0.45);
-        LibMpvInterop.mpv_set_property_string(_mpvHandle, "video-pan-x", px.ToString("F3", CultureInfo.InvariantCulture));
-        LibMpvInterop.mpv_set_property_string(_mpvHandle, "video-pan-y", py.ToString("F3", CultureInfo.InvariantCulture));
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            var px = Math.Clamp(panX, -0.45, 0.45);
+            var py = Math.Clamp(panY, -0.45, 0.45);
+            LibMpvInterop.mpv_set_property_string(_mpvHandle, "video-pan-x", px.ToString("F3", CultureInfo.InvariantCulture));
+            LibMpvInterop.mpv_set_property_string(_mpvHandle, "video-pan-y", py.ToString("F3", CultureInfo.InvariantCulture));
+        }
     }
 
     public string? CaptureScreenshot()
     {
-        if (_mpvHandle == IntPtr.Zero) return null;
-        try
+        lock (_handleLock)
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "StreamHub");
-            Directory.CreateDirectory(dir);
-            var filePath = Path.Combine(dir, $"StreamHub_{DateTime.Now:yyyyMMdd_HHmmss_fff}.png");
-            LibMpvInterop.ExecuteCommand(_mpvHandle, "screenshot-to-file", filePath, "subtitles");
-            return filePath;
-        }
-        catch (Exception ex)
-        {
-            SecureLogger.Warn("MpvEngine", $"Screenshot failed: {ex.Message}");
-            return null;
+            if (_disposed || _mpvHandle == IntPtr.Zero) return null;
+            try
+            {
+                var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "StreamHub");
+                Directory.CreateDirectory(dir);
+                var filePath = Path.Combine(dir, $"StreamHub_{DateTime.Now:yyyyMMdd_HHmmss_fff}.png");
+                LibMpvInterop.ExecuteCommand(_mpvHandle, "screenshot-to-file", filePath, "subtitles");
+                return filePath;
+            }
+            catch (Exception ex)
+            {
+                SecureLogger.Warn("MpvEngine", $"Screenshot failed: {ex.Message}");
+                return null;
+            }
         }
     }
 
@@ -582,36 +665,42 @@ public sealed class MpvPlayerEngine : IDisposable
 
     public MpvStatsSnapshot GetStatsSnapshot()
     {
-        if (_mpvHandle == IntPtr.Zero)
-            return new MpvStatsSnapshot("—", "—", "—", 0, 0, "—", CacheDurationSec, DownloadSpeedBytesPerSec);
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero)
+                return new MpvStatsSnapshot("—", "—", "—", 0, 0, "—", CacheDurationSec, DownloadSpeedBytesPerSec);
 
-        var vcodec = GetPropStr("video-codec");
-        var hwdec = GetPropStr("hwdec-current");
-        var w = GetPropStr("width");
-        var h = GetPropStr("height");
-        var res = (!string.IsNullOrEmpty(w) && !string.IsNullOrEmpty(h)) ? $"{w}x{h}" : "—";
-        _ = double.TryParse(GetPropStr("estimated-vf-fps"), NumberStyles.Float, CultureInfo.InvariantCulture, out var fps);
-        _ = long.TryParse(GetPropStr("frame-drop-count"), out var drops);
-        var acodec = GetPropStr("audio-codec-name");
-        return new MpvStatsSnapshot(
-            string.IsNullOrWhiteSpace(vcodec) ? "HEVC" : vcodec.ToUpperInvariant(),
-            string.IsNullOrWhiteSpace(hwdec) ? "Software" : hwdec,
-            res, fps, drops,
-            string.IsNullOrWhiteSpace(acodec) ? "AAC" : acodec.ToUpperInvariant(),
-            CacheDurationSec,
-            DownloadSpeedBytesPerSec);
+            var vcodec = GetPropStrLocked("video-codec");
+            var hwdec = GetPropStrLocked("hwdec-current");
+            var w = GetPropStrLocked("width");
+            var h = GetPropStrLocked("height");
+            var res = (!string.IsNullOrEmpty(w) && !string.IsNullOrEmpty(h)) ? $"{w}x{h}" : "—";
+            _ = double.TryParse(GetPropStrLocked("estimated-vf-fps"), NumberStyles.Float, CultureInfo.InvariantCulture, out var fps);
+            _ = long.TryParse(GetPropStrLocked("frame-drop-count"), out var drops);
+            var acodec = GetPropStrLocked("audio-codec-name");
+            return new MpvStatsSnapshot(
+                string.IsNullOrWhiteSpace(vcodec) ? "HEVC" : vcodec.ToUpperInvariant(),
+                string.IsNullOrWhiteSpace(hwdec) ? "Software" : hwdec,
+                res, fps, drops,
+                string.IsNullOrWhiteSpace(acodec) ? "AAC" : acodec.ToUpperInvariant(),
+                CacheDurationSec,
+                DownloadSpeedBytesPerSec);
+        }
     }
 
-    private string GetPropStr(string name)
+    private string GetPropStrLocked(string name)
     {
-        if (_mpvHandle == IntPtr.Zero) return string.Empty;
+        if (_disposed || _mpvHandle == IntPtr.Zero) return string.Empty;
         return LibMpvInterop.ReadUtf8AndFree(LibMpvInterop.mpv_get_property_string(_mpvHandle, name));
     }
 
     public string GetRawTrackListJson()
     {
-        if (_mpvHandle == IntPtr.Zero) return "[]";
-        return LibMpvInterop.ReadUtf8AndFree(LibMpvInterop.mpv_get_property_string(_mpvHandle, "track-list"));
+        lock (_handleLock)
+        {
+            if (_disposed || _mpvHandle == IntPtr.Zero) return "[]";
+            return LibMpvInterop.ReadUtf8AndFree(LibMpvInterop.mpv_get_property_string(_mpvHandle, "track-list"));
+        }
     }
 
     private void ObserveProperties()
@@ -748,11 +837,11 @@ public sealed class MpvPlayerEngine : IDisposable
         try { loopCts?.Cancel(); } catch { }
         if (handleToDestroy != IntPtr.Zero)
         {
-            try { LibMpvInterop.mpv_wakeup(handleToDestroy); } catch { }
             // Never block the WinUI thread waiting synchronously on DXGI/lavf teardown (prevents AppHangB1)
             _ = Task.Run(() =>
             {
-                try { loopTask?.Wait(3500); } catch { }
+                try { LibMpvInterop.mpv_wakeup(handleToDestroy); } catch { }
+                try { loopTask?.Wait(); } catch { }
                 try { LibMpvInterop.mpv_terminate_destroy(handleToDestroy); } catch { }
                 try { loopCts?.Dispose(); } catch { }
             });

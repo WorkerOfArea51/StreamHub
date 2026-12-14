@@ -14,6 +14,7 @@ package com.streamhub.app
  */
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.util.Log
 import com.streamhub.app.data.AccessGateManager
 import com.streamhub.app.data.AdminManager
@@ -124,7 +125,7 @@ class StreamHubApplication : Application(), coil.ImageLoaderFactory {
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_RUNNING_LOW) {
+        if (level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && level >= TRIM_MEMORY_RUNNING_LOW) {
             Log.w(TAG, "Low memory detected (level=$level) — evicting thumbnail & image caches")
             runCatching { VideoThumbnailHelper.release() }
             runCatching { coil.Coil.imageLoader(this).memoryCache?.clear() }
@@ -170,10 +171,10 @@ class StreamHubApplication : Application(), coil.ImageLoaderFactory {
                 .onFailure { Log.e(TAG, "SubtitleSettingsManager.init failed", it) }
             runCatching { HomeScreenLayoutManager.init(applicationContext) }
                 .onFailure { Log.e(TAG, "HomeScreenLayoutManager.init failed", it) }
-            runCatching { DownloadManager.init(applicationContext) }
-                .onFailure { Log.e(TAG, "DownloadManager.init failed", it) }
             runCatching { com.streamhub.app.data.DownloadSettingsManager.init(applicationContext) }
                 .onFailure { Log.e(TAG, "DownloadSettingsManager.init failed", it) }
+            runCatching { DownloadManager.init(applicationContext) }
+                .onFailure { Log.e(TAG, "DownloadManager.init failed", it) }
             runCatching { UserStatsManager.init(applicationContext) }
                 .onFailure { Log.e(TAG, "UserStatsManager.init failed", it) }
             runCatching { YoutubeStreamExtractor.init(applicationContext) }

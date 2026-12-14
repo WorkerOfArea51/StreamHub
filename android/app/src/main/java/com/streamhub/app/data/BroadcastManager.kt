@@ -87,11 +87,14 @@ object BroadcastManager {
             return
         }
 
-        _activeBroadcast.value = bcast
-
         val cleanTitle = bcast.title.trim()
         val cleanMsg = bcast.message.trim()
-        if (cleanMsg.isBlank()) return
+        if (cleanMsg.isBlank()) {
+            _activeBroadcast.value = null
+            return
+        }
+
+        _activeBroadcast.value = bcast
 
         val signature = "$cleanTitle::$cleanMsg"
         val savedSignature = prefs?.getString(KEY_LAST_BROADCAST_SIGNATURE, "") ?: ""

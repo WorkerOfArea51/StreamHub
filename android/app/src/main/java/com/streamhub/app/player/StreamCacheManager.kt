@@ -93,16 +93,17 @@ object StreamCacheManager {
      */
     fun readCachedRange(key: String, startByte: Long, length: Int): ByteArray? {
         if (length <= 0 || startByte < 0L) return null
-        val cache = cacheLock.read { simpleCache }
-            ?: cachedContext?.let { getCache(it) }
-            ?: return null
-
         acquireReader()
         try {
-            val isFullyCached = try {
-                cache.isCached(key, startByte, length.toLong())
-            } catch (_: Exception) {
-                false
+            val cache = cacheLock.read { simpleCache }
+                ?: cachedContext?.let { getCache(it) }
+                ?: return null
+            val isFullyCached = cacheLock.read {
+                try {
+                    cache.isCached(key, startByte, length.toLong())
+                } catch (_: Exception) {
+                    false
+                }
             }
             if (!isFullyCached) return null
 

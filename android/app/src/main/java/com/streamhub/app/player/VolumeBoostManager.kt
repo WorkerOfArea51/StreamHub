@@ -21,6 +21,7 @@ class VolumeBoostManager {
 
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private val dialogueEnhancer = DialogueEnhancerManager()
+    private var attachedSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var currentBoostPercent: Int = 0
     private var isNormalizationEnabled: Boolean = false
 
@@ -28,18 +29,22 @@ class VolumeBoostManager {
      * Attach the LoudnessEnhancer and DialogueEnhancer to the player's active audio session ID.
      */
     fun attachToAudioSession(audioSessionId: Int) {
-        release()
-        if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId != 0) {
-            try {
-                val enhancer = LoudnessEnhancer(audioSessionId)
-                loudnessEnhancer = enhancer
-                applyGain(currentBoostPercent)
-                Log.i(TAG, "Attached LoudnessEnhancer to audioSessionId: $audioSessionId")
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to initialize LoudnessEnhancer: ${e.message}")
-            }
-            dialogueEnhancer.attachToAudioSession(audioSessionId)
+        if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId == 0) return
+        if (audioSessionId == attachedSessionId && loudnessEnhancer != null) {
+            applyGain(currentBoostPercent)
+            return
         }
+        release()
+        attachedSessionId = audioSessionId
+        try {
+            val enhancer = LoudnessEnhancer(audioSessionId)
+            loudnessEnhancer = enhancer
+            applyGain(currentBoostPercent)
+            Log.i(TAG, "Attached LoudnessEnhancer to audioSessionId: $audioSessionId")
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to initialize LoudnessEnhancer: ${e.message}")
+        }
+        dialogueEnhancer.attachToAudioSession(audioSessionId)
     }
 
     /**
@@ -118,5 +123,6 @@ class VolumeBoostManager {
             Log.w(TAG, "Error releasing LoudnessEnhancer: ${e.message}")
         }
         loudnessEnhancer = null
+        attachedSessionId = C.AUDIO_SESSION_ID_UNSET
     }
 }

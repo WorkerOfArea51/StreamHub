@@ -115,7 +115,21 @@ class StreamPlayerViewModel : ViewModel() {
 
     private var exoPlayer: ExoPlayer? = null
     private var trackSelector: DefaultTrackSelector? = null
-    private val volumeBoostManager = VolumeBoostManager()
+    private var volumeBoostManager = PlayerHolder.currentVolumeBoostManager ?: VolumeBoostManager().also {
+        PlayerHolder.currentVolumeBoostManager = it
+    }
+    private var audioDelayProcessor = PlayerHolder.currentAudioDelayProcessor ?: AudioDelayAudioProcessor().also {
+        PlayerHolder.currentAudioDelayProcessor = it
+    }
+
+    init {
+        viewModelScope.launch {
+            com.streamhub.app.data.PlayerSettingsManager.settingsFlow.collect { s ->
+                volumeBoostManager.setVolumeNormalization(s.volumeNormalization)
+                audioDelayProcessor.setDelayMs(s.defaultAudioDelayMs.toLong())
+            }
+        }
+    }
 
     private val _uiState = MutableStateFlow(
         PlayerUiState(
@@ -159,6 +173,7 @@ class StreamPlayerViewModel : ViewModel() {
     )
     private val subtitleTrackMap = mutableMapOf<String, TrackTarget>()
     private val audioTrackMap = mutableMapOf<String, TrackTarget>()
+    private var mediaSourceFactory: androidx.media3.exoplayer.source.MediaSource.Factory? = null
 
     init {
         viewModelScope.launch {
@@ -203,10 +218,17 @@ class StreamPlayerViewModel : ViewModel() {
     fun getPlayer(): ExoPlayer? = exoPlayer
 
     private fun adoptOrphanedPlayer(orphaned: ExoPlayer) {
-        Log.i("StreamPlayerViewModel", "Adopting active background player (state=${orphaned.playbackState}, isPlaying=${orphaned.isPlaying})")
+        Log.i("StreamPlayerViewModel", "Adopting active background player (state=${orphaned.playbackState}, playWhenReady=${orphaned.playWhenReady})")
         exoPlayer = orphaned
         currentPlayer = orphaned
         PlayerHolder.currentPlayer = orphaned
+        PlayerHolder.hasActiveUiClient = true
+        PlayerHolder.currentVolumeBoostManager?.let { volumeBoostManager = it } ?: run {
+            PlayerHolder.currentVolumeBoostManager = volumeBoostManager
+        }
+        PlayerHolder.currentAudioDelayProcessor?.let { audioDelayProcessor = it } ?: run {
+            PlayerHolder.currentAudioDelayProcessor = audioDelayProcessor
+        }
 
         if (!hasAcquiredReader) {
             if (PlayerHolder.consumeCacheReaderOwnership()) {
@@ -245,10 +267,12 @@ class StreamPlayerViewModel : ViewModel() {
             it.copy(
                 isPlaying = orphaned.playWhenReady && orphaned.playbackState != androidx.media3.common.Player.STATE_ENDED,
                 isBuffering = isBuffering,
+                isBackgroundAudioEnabled = PlayerHolder.isBackgroundAudioActive,
                 currentPositionMs = currentPos,
                 durationMs = if (duration > 0) duration else it.durationMs,
                 bufferedPositionMs = buffered,
                 currentEpisodeIndex = restoredEpisodeIndex,
+                resolvedStreamUrl = PlayerHolder.currentStreamUrl.ifBlank { it.resolvedStreamUrl },
                 playerError = null,
                 playerErrorInfo = null
             )
@@ -458,22 +482,36 @@ class StreamPlayerViewModel : ViewModel() {
         // StreamMediaService via PlayerHolder, ADOPT it instead of constructing a second
         // instance (which causes double-audio and leaks memory), provided it is playing the SAME media & episode.
         val orphanedPlayer = PlayerHolder.currentPlayer
-        if (exoPlayer == null && orphanedPlayer != null && orphanedPlayer.playbackState != Player.STATE_IDLE) {
+        if (exoPlayer == null && orphanedPlayer != null) {
             val orphanedMediaId = PlayerHolder.currentMediaId
                 ?: (orphanedPlayer.currentMediaItem?.localConfiguration?.tag as? String)
             val orphanedEpisodeIndex = PlayerHolder.currentEpisodeIndex
 
-            if (orphanedMediaId != null && orphanedMediaId == mediaItem.id && orphanedEpisodeIndex == initialEpisodeIndex) {
+            if (orphanedPlayer.playbackState != Player.STATE_IDLE &&
+                orphanedMediaId != null &&
+                orphanedMediaId == mediaItem.id &&
+                orphanedEpisodeIndex == initialEpisodeIndex
+            ) {
                 adoptOrphanedPlayer(orphanedPlayer)
                 return
             } else {
-                // Different media item or episode! Stop and clear orphaned player
-                Log.i("StreamPlayerViewModel", "Orphaned player playing different media/episode ($orphanedMediaId ep $orphanedEpisodeIndex != ${mediaItem.id} ep $initialEpisodeIndex) — stopping orphaned player")
+                // Different media/episode or idle orphaned player: stop background service cleanly and release all native handles
+                Log.i("StreamPlayerViewModel", "Releasing orphaned player ($orphanedMediaId ep $orphanedEpisodeIndex state=${orphanedPlayer.playbackState})")
+                runCatching { safeContext.stopService(android.content.Intent(safeContext, StreamMediaService::class.java)) }
                 orphanedPlayer.stop()
                 orphanedPlayer.clearMediaItems()
+                orphanedPlayer.release()
+                PlayerHolder.currentVolumeBoostManager?.release()
+                if (PlayerHolder.consumeCacheReaderOwnership()) {
+                    StreamCacheManager.releaseReader()
+                }
                 PlayerHolder.clear()
+                volumeBoostManager = VolumeBoostManager().also { PlayerHolder.currentVolumeBoostManager = it }
+                audioDelayProcessor = AudioDelayAudioProcessor().also { PlayerHolder.currentAudioDelayProcessor = it }
             }
         }
+
+        PlayerHolder.isOfflinePlayback = mediaItem.episodes.any { it.streamUrl.startsWith("/") || it.streamUrl.startsWith("file://") }
 
         if (exoPlayer == null) {
             val createResult = runCatching {
@@ -483,7 +521,19 @@ class StreamPlayerViewModel : ViewModel() {
                 val tracker = bandwidthTracker!!
                 PlayerHolder.currentBandwidthTracker = tracker
                 val dataSourceFactory = StreamDataSourceFactory(safeContext, tracker)
-                val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(safeContext).apply {
+                val renderersFactory = object : androidx.media3.exoplayer.DefaultRenderersFactory(safeContext) {
+                    override fun buildAudioSink(
+                        context: Context,
+                        enableFloatOutput: Boolean,
+                        enableAudioTrackPlaybackParams: Boolean
+                    ): androidx.media3.exoplayer.audio.AudioSink {
+                        return androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                            .setEnableFloatOutput(enableFloatOutput)
+                            .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                            .setAudioProcessors(arrayOf(audioDelayProcessor))
+                            .build()
+                    }
+                }.apply {
                     setEnableDecoderFallback(true) // Software decoder fallback if hardware EAC3/DTS/AC3 decoder missing
                     setExtensionRendererMode(androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
                     setEnableAudioTrackPlaybackParams(false) // Use Sonic software pitch/speed processor: buttery-smooth 2x playback, zero hardware AudioTrack stutter
@@ -550,6 +600,7 @@ class StreamPlayerViewModel : ViewModel() {
 
                 val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
                     .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                this@StreamPlayerViewModel.mediaSourceFactory = mediaSourceFactory
 
                 ExoPlayer.Builder(safeContext, renderersFactory)
                     .setTrackSelector(trackSelector!!)
@@ -574,6 +625,7 @@ class StreamPlayerViewModel : ViewModel() {
             exoPlayer = createResult.getOrNull()
             currentPlayer = exoPlayer
             PlayerHolder.currentPlayer = exoPlayer
+            PlayerHolder.hasActiveUiClient = true
 
             // FIX: Only acquire reader ONCE per ViewModel instance — releasePlayer releases once.
             if (!hasAcquiredReader) {
@@ -978,6 +1030,8 @@ class StreamPlayerViewModel : ViewModel() {
                 if (_uiState.value.selectedSubtitleTrack != matchedSubTrack) {
                     selectSubtitleTrack(matchedSubTrack)
                 }
+            } else if (_uiState.value.selectedSubtitleTrack.startsWith("[Ext]")) {
+                // Preserve newly added external subtitle configuration across TrackSelector updates
             } else {
                 _uiState.update { it.copy(selectedSubtitleTrack = "Off") }
                 trackSelector?.let { sel ->
@@ -987,7 +1041,7 @@ class StreamPlayerViewModel : ViewModel() {
                         .build()
                 }
             }
-        } else {
+        } else if (!_uiState.value.selectedSubtitleTrack.startsWith("[Ext]")) {
             // User did not explicitly choose a subtitle for this media/series — strictly Off by default
             _uiState.update { it.copy(selectedSubtitleTrack = "Off") }
             trackSelector?.let { sel ->
@@ -1033,7 +1087,8 @@ class StreamPlayerViewModel : ViewModel() {
         val isInitiallyPrecached = appContext?.let { ctx ->
             StreamPreloadManager.isStreamPrecached(ctx, rawUrl) || StreamPreloadManager.hasAnyCachedData(ctx, rawUrl)
         } ?: false
-        val savedDuration = WatchHistoryManager.getProgress(currentMediaItem?.id ?: "")?.durationMs ?: 0L
+        val savedProg = WatchHistoryManager.getProgress(currentMediaItem?.id ?: "")
+        val savedDuration = if (savedProg != null && savedProg.episodeNumber == index) savedProg.durationMs else 0L
         val fallbackDurationMs = when {
             episode.durationMs > 0L -> episode.durationMs
             savedDuration > 0L -> savedDuration
@@ -1062,11 +1117,6 @@ class StreamPlayerViewModel : ViewModel() {
             )
         }
 
-
-
-        // Cancel active preload jobs when starting a new episode — preloader will be eligible again.
-        StreamPreloadManager.cancelDetailsPrewarm()
-        StreamPreloadManager.cancelBingePrecache(resetCompleted = true)
         nextEpisodePreloadJob?.cancel()
         nextEpisodePreloadJob = null
 
@@ -1079,7 +1129,7 @@ class StreamPlayerViewModel : ViewModel() {
 
         resolutionJob?.cancel()
         resolutionJob = viewModelScope.launch {
-            // Await clean release of any active preload cache locks before ExoPlayer touches disk
+            // Cancel and await active preload writers so SimpleCache reader/writer locks are released cleanly
             StreamPreloadManager.cancelDetailsPrewarmAwait()
             StreamPreloadManager.cancelBingePrecacheAwait()
             // FIX: If rawUrl is already a local file path, bypass URL resolution entirely.
@@ -1155,6 +1205,7 @@ class StreamPlayerViewModel : ViewModel() {
 
             PlayerHolder.currentMediaId = currentMediaItem?.id
             PlayerHolder.currentEpisodeIndex = index
+            PlayerHolder.currentStreamUrl = _uiState.value.resolvedStreamUrl
 
             prepareStartTimeMs = System.currentTimeMillis()
             isStartupPerfLogged = false
@@ -1297,8 +1348,6 @@ class StreamPlayerViewModel : ViewModel() {
         val isPrecached = appContext?.let { ctx ->
             StreamPreloadManager.isStreamPrecached(ctx, playUrl)
         } ?: false
-        StreamPreloadManager.cancelDetailsPrewarm()
-        StreamPreloadManager.cancelBingePrecache(resetCompleted = true)
         nextEpisodePreloadJob?.cancel()
         nextEpisodePreloadJob = null
 
@@ -1309,7 +1358,8 @@ class StreamPlayerViewModel : ViewModel() {
         reconnectWatchdogJob = null
         autoRetryCount = 0
         val episode = episodesList.getOrNull(index)
-        val savedDuration = WatchHistoryManager.getProgress(currentMediaItem?.id ?: "")?.durationMs ?: 0L
+        val savedProg = WatchHistoryManager.getProgress(currentMediaItem?.id ?: "")
+        val savedDuration = if (savedProg != null && savedProg.episodeNumber == index) savedProg.durationMs else 0L
         val fallbackDurationMs = when {
             (episode?.durationMs ?: 0L) > 0L -> episode!!.durationMs
             savedDuration > 0L -> savedDuration
@@ -1335,7 +1385,12 @@ class StreamPlayerViewModel : ViewModel() {
             )
         }
         val uri = if (playUrl.startsWith("/")) android.net.Uri.fromFile(java.io.File(playUrl)) else android.net.Uri.parse(playUrl)
+        com.streamhub.app.player.extractor.SmartMatroskaExtractor.activeStreamUri = uri
         val cacheKey = StreamDataSourceFactory.sanitizeCacheKey(uri)
+        currentMediaItem?.let { m ->
+            val sub = if (episode != null && !episode.title.equals(m.title, ignoreCase = true)) episode.title else "Episode ${index + 1}"
+            com.streamhub.app.data.StorageCacheManager.registerCachedStream(cacheKey, m.id, m.title, sub, m.posterUrl)
+        }
         val mediaItem = ExoMediaItem.fromUri(uri)
             .buildUpon()
             .setTag(currentMediaItem?.id)
@@ -1344,6 +1399,8 @@ class StreamPlayerViewModel : ViewModel() {
 
         PlayerHolder.currentMediaId = currentMediaItem?.id
         PlayerHolder.currentEpisodeIndex = index
+        PlayerHolder.currentStreamUrl = playUrl
+        PlayerHolder.isOfflinePlayback = playUrl.startsWith("/") || playUrl.startsWith("file://")
 
         prepareStartTimeMs = System.currentTimeMillis()
         isStartupPerfLogged = false
@@ -1647,15 +1704,42 @@ class StreamPlayerViewModel : ViewModel() {
             .setSubtitleConfigurations(listOf(subtitleConfig))
             .build()
 
-        player.setMediaItem(updatedMediaItem, currentPosition)
-        player.prepare()
-        player.playWhenReady = wasPlayWhenReady
         _uiState.update {
             it.copy(
                 selectedSubtitleTrack = cleanLabel,
                 availableSubtitleTracks = (it.availableSubtitleTracks + cleanLabel).distinct()
             )
         }
+        currentMediaItem?.id?.takeIf { it.isNotBlank() }?.let { mId ->
+            com.streamhub.app.data.TrackPreferenceManager.saveSubtitlePreference(mId, cleanLabel, "und")
+        }
+        player.setMediaItem(updatedMediaItem, currentPosition)
+        player.prepare()
+        player.playWhenReady = wasPlayWhenReady
+    }
+
+    /**
+     * Dynamically merges an external audio file picked by user alongside the active video source.
+     */
+    fun addExternalAudio(uri: android.net.Uri) {
+        val player = exoPlayer ?: return
+        val currentItem = player.currentMediaItem ?: return
+        val factory = mediaSourceFactory ?: return
+        val ctx = appContext ?: return
+
+        val videoSource = factory.createMediaSource(currentItem)
+        val audioSource = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(
+            androidx.media3.datasource.DefaultDataSource.Factory(ctx),
+            com.streamhub.app.player.extractor.SmartExtractorsFactory()
+        ).createMediaSource(androidx.media3.common.MediaItem.Builder().setUri(uri).build())
+
+        val mergedSource = androidx.media3.exoplayer.source.MergingMediaSource(true, videoSource, audioSource)
+        val currentPosition = player.currentPosition
+        val wasPlayWhenReady = player.playWhenReady
+
+        player.setMediaSource(mergedSource, currentPosition)
+        player.prepare()
+        player.playWhenReady = wasPlayWhenReady
     }
 
     fun toggleAudioDialog() {
@@ -1905,6 +1989,7 @@ class StreamPlayerViewModel : ViewModel() {
 
     fun setBackgroundAudio(enabled: Boolean, context: Context? = null) {
         _uiState.update { it.copy(isBackgroundAudioEnabled = enabled) }
+        PlayerHolder.isBackgroundAudioActive = enabled
         val ctx = context ?: appContext
         if (ctx != null) {
             val intent = Intent(ctx, StreamMediaService::class.java)
@@ -1958,6 +2043,10 @@ class StreamPlayerViewModel : ViewModel() {
         val clamped = percent.coerceIn(0, 100)
         volumeBoostManager.setBoostPercent(clamped)
         _uiState.update { it.copy(volumeBoostPercent = clamped) }
+    }
+
+    fun setAudioDelayMs(delayMs: Long) {
+        audioDelayProcessor.setDelayMs(delayMs)
     }
 
     fun setAudioProfile(profile: com.streamhub.app.data.AudioProfile) {
@@ -2059,9 +2148,8 @@ class StreamPlayerViewModel : ViewModel() {
                         }
                     }
 
-                    // Natural playback completion backup: if position reaches or exceeds duration,
-                    // or within 1.5s of EOF and playback stopped/buffering, trigger end of playback.
-                    val isNearEof = totalDuration > 10_000L && (
+                    // Natural playback completion backup: only when playback is intended (playWhenReady == true)
+                    val isNearEof = player.playWhenReady && totalDuration > 10_000L && (
                         playerPos >= (totalDuration - 400L) ||
                         (playerPos >= (totalDuration - 1500L) && (!player.isPlaying || isBuffering))
                     )
@@ -2462,6 +2550,7 @@ class StreamPlayerViewModel : ViewModel() {
         // FIX: If background audio is enabled, DON'T release the player — hand it off to
         // StreamMediaService for background playback. The service owns the player lifecycle
         // until the user stops it from the notification.
+        PlayerHolder.hasActiveUiClient = false
         if (_uiState.value.isBackgroundAudioEnabled && exoPlayer != null) {
             Log.i("StreamPlayerViewModel", "Background audio enabled — keeping player alive for service")
             playerListener?.let { exoPlayer?.removeListener(it) }
@@ -2490,7 +2579,6 @@ class StreamPlayerViewModel : ViewModel() {
             pendingSeekTimeoutJob?.cancel()
             pendingSeekTimeoutJob = null
             pendingSeekTargetMs = null
-            volumeBoostManager.release()
             return
         }
 
@@ -2576,8 +2664,7 @@ class StreamPlayerViewModel : ViewModel() {
         playerListener = null
         exoPlayer = null
         currentPlayer = null
-        PlayerHolder.onPlayNextAction = null
-        PlayerHolder.onPlayPrevAction = null
+        PlayerHolder.clear()
         trackSelector = null
         pendingSeekTargetMs = null
         bandwidthTracker = null

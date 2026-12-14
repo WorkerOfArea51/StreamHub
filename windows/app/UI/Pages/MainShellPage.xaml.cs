@@ -7,23 +7,35 @@ namespace StreamHub.Windows.UI.Pages;
 public sealed partial class MainShellPage : Page
 {
     public static MainShellPage? ActiveInstance { get; private set; }
+    private bool _hasEnteredOnce;
     public string ActiveSectionTag { get; private set; } = "home";
     public bool CanGoBackInShell => ContentFrame.CanGoBack;
+    public Control? ActiveInnerPage => ContentFrame.Content as Control;
 
     public MainShellPage()
     {
         InitializeComponent();
         ActiveInstance = this;
+        ContentFrame.Navigated += (_, _) => MainWindow.ActiveInstance?.EnsureCurrentPageKeyboardFocus();
         NavigateSection("home");
     }
 
     protected override void OnNavigatedTo(Microsoft.UI.Xaml.Navigation.NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        if (e.NavigationMode == Microsoft.UI.Xaml.Navigation.NavigationMode.Back &&
-            ContentFrame.Content is HomePage home)
+        bool isReturning = _hasEnteredOnce || e.NavigationMode == Microsoft.UI.Xaml.Navigation.NavigationMode.Back;
+        _hasEnteredOnce = true;
+        if (isReturning)
         {
-            home.RefreshOnShellReturn();
+            if (ContentFrame.Content is HomePage home) home.RefreshOnShellReturn();
+            else if (ContentFrame.Content is MyListPage myList) myList.RefreshOnShellReturn();
+            else if (ContentFrame.Content is HistoryPage history) history.RefreshOnShellReturn();
+            else if (ContentFrame.Content is SearchPage search) search.RefreshOnShellReturn();
+            else if (ContentFrame.Content is NotificationsPage notifs) notifs.RefreshOnShellReturn();
+            else if (ContentFrame.Content is DownloadsPage downloads) downloads.RefreshOnShellReturn();
+            else if (ContentFrame.Content is ProfilePage profile) profile.RefreshOnShellReturn();
+            else if (ContentFrame.Content is MyProfilePage myProfile) myProfile.RefreshOnShellReturn();
+            else if (ContentFrame.Content is StorageManagementPage storage) storage.RefreshOnShellReturn();
         }
     }
 

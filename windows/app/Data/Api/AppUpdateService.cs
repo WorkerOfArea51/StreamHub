@@ -219,15 +219,19 @@ public static class AppUpdateService
             CloseButtonText = "Cancel"
         };
 
+        void OnDialogClosed(ContentDialog sender, ContentDialogClosedEventArgs args)
+        {
+            try { dlCts.Cancel(); } catch { }
+        }
+        dlDialog.Closed += OnDialogClosed;
         var dialogTask = DialogHostHelper.TryShowAsync(xamlRoot, dlDialog);
-        _ = dialogTask.ContinueWith(_ => { try { dlCts.Cancel(); } catch { } });
 
         try
         {
             var destPath = Path.Combine(Path.GetTempPath(), $"StreamHub-Setup-x64-{update.TagName}.exe");
             using var req = new HttpRequestMessage(HttpMethod.Get, update.InstallerDownloadUrl);
             req.Headers.TryAddWithoutValidation("User-Agent", "StreamHub-Windows-Updater");
-            using var res = await AppServices.Current.Http.ApiClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, dlCts.Token);
+            using var res = await AppServices.Current.Http.DownloadClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, dlCts.Token);
             res.EnsureSuccessStatusCode();
 
             long totalBytes = res.Content.Headers.ContentLength ?? update.InstallerSizeBytes;
@@ -266,6 +270,12 @@ public static class AppUpdateService
                 }
             }
 
+            if ((totalBytes > 0 && received < totalBytes) || received < 1_000_000)
+            {
+                try { if (File.Exists(destPath)) File.Delete(destPath); } catch { }
+                throw new IOException($"Installer download incomplete ({received}/{totalBytes} bytes)");
+            }
+
             dlDialog.DispatcherQueue.TryEnqueue(() => { try { dlDialog.Hide(); } catch { } });
             Process.Start(new ProcessStartInfo { FileName = destPath, UseShellExecute = true });
         }
@@ -276,6 +286,10 @@ public static class AppUpdateService
         {
             dlDialog.DispatcherQueue.TryEnqueue(() => { try { dlDialog.Hide(); } catch { } });
             try { await global::Windows.System.Launcher.LaunchUriAsync(new Uri(update.ReleasePageUrl)); } catch { }
+        }
+        finally
+        {
+            dlDialog.Closed -= OnDialogClosed;
         }
     }
 

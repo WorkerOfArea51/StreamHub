@@ -107,6 +107,7 @@ fun TrailerPlayerDialog(
 
     // 1. Try extracting direct playable stream URL
     LaunchedEffect(cleanVideoId) {
+        streamUrl = null
         isLoading = true
         useEmbeddedPlayer = false
         try {
@@ -150,15 +151,19 @@ fun TrailerPlayerDialog(
     }
 
     // 3. Sync playback with Activity lifecycle
+    var wasExoPlayingBeforePause by remember { mutableStateOf(false) }
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
+                    wasExoPlayingBeforePause = exoPlayer?.playWhenReady == true
                     exoPlayer?.pause()
                     webViewInstance?.onPause()
                 }
                 Lifecycle.Event.ON_RESUME -> {
-                    exoPlayer?.play()
+                    if (wasExoPlayingBeforePause) {
+                        exoPlayer?.play()
+                    }
                     webViewInstance?.onResume()
                 }
                 else -> {}
@@ -168,6 +173,7 @@ fun TrailerPlayerDialog(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             webViewInstance?.destroy()
+            webViewInstance = null
         }
     }
 
@@ -186,49 +192,8 @@ fun TrailerPlayerDialog(
             decorFitsSystemWindows = false
         )
     ) {
-        if (customFullscreenView != null) {
-            // True Immersive Fullscreen
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black)
-            ) {
-                AndroidView(
-                    factory = {
-                        customFullscreenView!!.apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                // Close / Minimize button on top left in fullscreen
-                IconButton(
-                    onClick = {
-                        customViewCallback?.onCustomViewHidden()
-                        customFullscreenView = null
-                        customViewCallback = null
-                    },
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(top = 28.dp, start = 20.dp)
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xAA181824))
-                        .border(1.dp, Color(0x44FFFFFF), CircleShape)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.FullscreenExit,
-                        contentDescription = "Exit Fullscreen",
-                        tint = Color.White
-                    )
-                }
-            }
-        } else {
-            // Normal 16:9 Cinema Card Mode (Clean, Big, Modernized)
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Normal 16:9 Cinema Card Mode (kept mounted underneath fullscreen so WebView is never destroyed/recreated)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -360,6 +325,49 @@ fun TrailerPlayerDialog(
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            if (customFullscreenView != null) {
+                // True Immersive Fullscreen overlay
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                ) {
+                    AndroidView(
+                        factory = {
+                            customFullscreenView!!.apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    // Close / Minimize button on top left in fullscreen
+                    IconButton(
+                        onClick = {
+                            customViewCallback?.onCustomViewHidden()
+                            customFullscreenView = null
+                            customViewCallback = null
+                        },
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(top = 28.dp, start = 20.dp)
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xAA181824))
+                            .border(1.dp, Color(0x44FFFFFF), CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FullscreenExit,
+                            contentDescription = "Exit Fullscreen",
+                            tint = Color.White
+                        )
                     }
                 }
             }

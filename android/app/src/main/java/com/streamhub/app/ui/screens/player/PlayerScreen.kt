@@ -1165,7 +1165,7 @@ fun PlayerScreen(
 
             // Stream Restored Pill Badge
             StreamRestoredPill(
-                visible = uiState.streamRestoredToast,
+                visible = uiState.streamRestoredToast && !uiState.isReconnecting && !isScrubbing,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
@@ -1205,13 +1205,16 @@ fun PlayerScreen(
                     try {
                         val videoView = pv.videoSurfaceView ?: findVideoSurfaceView(pv)
                         val saveScreenshotAsync: (Bitmap) -> Unit = { bitmap ->
-                            kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.NonCancellable).launch {
+                            scope.launch {
                                 try {
-                                    val screenshotDir = DownloadManager.getEffectiveScreenshotDir(context)
-                                    val screenshotFile = File(screenshotDir, "StreamHub_${System.currentTimeMillis()}.png")
-                                    FileOutputStream(screenshotFile).use { out ->
-                                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-                                        out.flush()
+                                    val screenshotFile = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+                                        val screenshotDir = DownloadManager.getEffectiveScreenshotDir(context)
+                                        val file = File(screenshotDir, "StreamHub_${System.currentTimeMillis()}.png")
+                                        FileOutputStream(file).use { out ->
+                                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                                            out.flush()
+                                        }
+                                        file
                                     }
                                     MediaScannerConnection.scanFile(
                                         context,
@@ -1219,17 +1222,14 @@ fun PlayerScreen(
                                         arrayOf("image/png"),
                                         null
                                     )
-                                    withContext(Dispatchers.Main) {
-                                        isSnapshotLoading = false
-                                        ToastManager.showToast("📸 Snapshot saved to Gallery")
-                                    }
+                                    ToastManager.showToast("📸 Snapshot saved to Gallery")
                                 } catch (e: Exception) {
                                     Log.w("PlayerScreen", "Saving screenshot failed", e)
-                                    withContext(Dispatchers.Main) {
-                                        isSnapshotLoading = false
-                                        ToastManager.showToast("Failed to save snapshot")
-                                    }
+                                    ToastManager.showToast("Failed to save snapshot")
                                 } finally {
+                                    withContext(kotlinx.coroutines.NonCancellable) {
+                                        isSnapshotLoading = false
+                                    }
                                     if (!bitmap.isRecycled) bitmap.recycle()
                                 }
                             }
@@ -1550,8 +1550,14 @@ fun PlayerScreen(
                 onSelectEpisode = { idx -> viewModel.playEpisode(idx) },
                 onDismissAudio = { showAudioSheet = false },
                 onSelectAudioTrack = { viewModel.selectAudioTrack(it) },
+                onAddExternalAudio = { uri ->
+                    viewModel.addExternalAudio(uri)
+                    triggerHudPill("External Audio Loaded")
+                    showAudioSheet = false
+                },
                 onAudioDelayChange = {
                     audioDelayMs = it
+                    viewModel.setAudioDelayMs(it)
                     PlayerSettingsManager.updateDefaultAudioDelayMs(it.toInt())
                 },
                 onOpenAudioDelaySheet = {

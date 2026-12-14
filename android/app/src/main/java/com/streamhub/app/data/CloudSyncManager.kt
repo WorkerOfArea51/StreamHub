@@ -35,7 +35,7 @@ object CloudSyncManager {
     private const val TAG = "CloudSyncManager"
     private const val META_PREFS = "streamhub_cloud_sync_meta"
     private const val KEY_META_JSON = "sync_meta_v1"
-    private const val FOREGROUND_POLL_MS = 3_000L
+    private const val FOREGROUND_POLL_MS = 15_000L
 
     private val gson = Gson()
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -82,7 +82,8 @@ object CloudSyncManager {
         val customTagline: String = "",
         val avatarPresetIndex: Int = 0,
         val memberId: String = "",
-        val avatarUri: String = ""
+        val avatarUri: String = "",
+        val backgroundUri: String = ""
     )
 
     private data class SyncedStatsDto(
@@ -115,9 +116,10 @@ object CloudSyncManager {
         val ctx = context.applicationContext
         appContext = ctx
         syncScope.launch {
+            withTimeoutOrNull(10_000L) { managersReady.await() }
             syncMutex.withLock {
                 pullAndMergeLocked(ctx)
-                if (syncDirty) {
+                if (syncDirty && AccessGateManager.isUnlocked.value) {
                     pushSnapshotLocked(ctx)
                 }
             }
@@ -259,6 +261,12 @@ object CloudSyncManager {
                 profile.avatarUri.startsWith("data:image/", ignoreCase = true) -> profile.avatarUri
             else -> UserProfileManager.getAvatarThumbnailBase64()
         }
+        val syncedBackgroundUri = when {
+            profile.backgroundUri.startsWith("https://", ignoreCase = true) ||
+                (profile.backgroundUri.startsWith("data:image/", ignoreCase = true) && profile.backgroundUri.length <= 49_152) ->
+                profile.backgroundUri
+            else -> ""
+        }
         return mapOf(
             "sourcePlatform" to "ANDROID",
             "profile" to mapOf(
@@ -266,7 +274,8 @@ object CloudSyncManager {
                 "customTagline" to profile.customTagline,
                 "avatarPresetIndex" to profile.avatarPresetIndex,
                 "memberId" to profile.memberId,
-                "avatarUri" to syncedAvatarUri
+                "avatarUri" to syncedAvatarUri,
+                "backgroundUri" to syncedBackgroundUri
             ),
             "userStats" to mapOf(
                 "totalWatchMs" to stats.totalWatchMs,
@@ -322,10 +331,26 @@ object CloudSyncManager {
             }
 
             SharedHttpClient.baseClient.newCall(reqBuilder.build()).execute().use { res ->
-                if (!res.isSuccessful) return@use
                 val body = res.body?.string().orEmpty()
+                if (res.code == 403 &&
+                    (body.contains("SESSION_REVOKED", ignoreCase = true) ||
+                        body.contains("DEVICE_BANNED", ignoreCase = true) ||
+                        body.contains("IP_BANNED", ignoreCase = true))
+                ) {
+                    Log.w(TAG, "Cloud sync rejected (${res.code}) — relocking app.")
+                    syncDirty = false
+                    AccessGateManager.lockApp()
+                    return@use
+                }
+                if (!res.isSuccessful) return@use
                 val json = JSONObject(body.ifBlank { "{}" })
-                val payloadObj = json.optJSONObject("payload") ?: return@use
+                val payloadObj = json.optJSONObject("payload")
+                if (payloadObj == null) {
+                    if (hasNonEmptyLocalSyncData()) {
+                        syncDirty = true
+                    }
+                    return@use
+                }
                 val dto = gson.fromJson(payloadObj.toString(), CloudSyncPayloadDto::class.java) ?: return@use
 
                 applyIncomingDto(dto)
@@ -333,6 +358,19 @@ object CloudSyncManager {
         }.onFailure {
             Log.w(TAG, "pullAndMerge failed: ${it.message}")
         }
+    }
+
+    private fun hasNonEmptyLocalSyncData(): Boolean {
+        val prof = UserProfileManager.profileFlow.value
+        return prof.customName.isNotBlank() ||
+            prof.customTagline.isNotBlank() ||
+            prof.avatarPresetIndex != 0 ||
+            prof.avatarUri.isNotBlank() ||
+            prof.backgroundUri.isNotBlank() ||
+            MyListManager.myListFlow.value.isNotEmpty() ||
+            WatchHistoryManager.historyFlow.value.isNotEmpty() ||
+            SearchHistoryManager.historyFlow.value.isNotEmpty() ||
+            UserStatsManager.exportStatsSnapshot().totalWatchMs > 0L
     }
 
     private fun applyIncomingDto(dto: CloudSyncPayloadDto) {
@@ -383,6 +421,7 @@ object CloudSyncManager {
                 }
 
                 // 3. MyList CRDT LWW-Element-Set + Clear watermark
+                val localListClearedBefore = meta.myListClearedAt
                 effListCleared = maxOf(meta.myListClearedAt, dto.myListClearedAt)
                 val localListDeletes = meta.deletedMyListIds ?: mutableMapOf()
                 val remoteListDeletes = dto.deletedMyListIds.orEmpty()
@@ -395,14 +434,17 @@ object CloudSyncManager {
                 if (dto.myListUpdatedAt > meta.myListUpdatedAt) {
                     meta.myListUpdatedAt = dto.myListUpdatedAt
                     metaChanged = true
-                } else if (meta.myListUpdatedAt > dto.myListUpdatedAt ||
-                    meta.myListClearedAt > dto.myListClearedAt ||
-                    hasExtraTombstones(localListDeletes, remoteListDeletes)
+                } else if (meta.myListUpdatedAt > dto.myListUpdatedAt) {
+                    shouldPushBack = true
+                }
+                if (localListClearedBefore > dto.myListClearedAt ||
+                    hasExtraTombstones(mergedListDeletes, remoteListDeletes)
                 ) {
                     shouldPushBack = true
                 }
 
                 // 4. WatchHistory CRDT LWW-Element-Set + Clear watermark
+                val localHistClearedBefore = meta.watchHistoryClearedAt
                 effHistCleared = maxOf(meta.watchHistoryClearedAt, dto.watchHistoryClearedAt)
                 val localHistDeletes = meta.deletedHistoryIds ?: mutableMapOf()
                 val remoteHistDeletes = dto.deletedHistoryIds.orEmpty()
@@ -415,9 +457,11 @@ object CloudSyncManager {
                 if (dto.watchHistoryUpdatedAt > meta.watchHistoryUpdatedAt) {
                     meta.watchHistoryUpdatedAt = dto.watchHistoryUpdatedAt
                     metaChanged = true
-                } else if (meta.watchHistoryUpdatedAt > dto.watchHistoryUpdatedAt ||
-                    meta.watchHistoryClearedAt > dto.watchHistoryClearedAt ||
-                    hasExtraTombstones(localHistDeletes, remoteHistDeletes)
+                } else if (meta.watchHistoryUpdatedAt > dto.watchHistoryUpdatedAt) {
+                    shouldPushBack = true
+                }
+                if (localHistClearedBefore > dto.watchHistoryClearedAt ||
+                    hasExtraTombstones(mergedHistDeletes, remoteHistDeletes)
                 ) {
                     shouldPushBack = true
                 }
@@ -431,7 +475,8 @@ object CloudSyncManager {
                         p.customName.isNotBlank() ||
                         p.customTagline.isNotBlank() ||
                         p.memberId.isNotBlank() ||
-                        p.avatarUri.isNotBlank()
+                        p.avatarUri.isNotBlank() ||
+                        p.backgroundUri.isNotBlank()
                     ) {
                         UserProfileManager.restoreProfile(
                             UserProfile(
@@ -439,7 +484,8 @@ object CloudSyncManager {
                                 customTagline = p.customTagline,
                                 avatarPresetIndex = p.avatarPresetIndex,
                                 memberId = p.memberId,
-                                avatarUri = p.avatarUri
+                                avatarUri = p.avatarUri,
+                                backgroundUri = p.backgroundUri
                             ),
                             allowBlankOverwrite = allowProfileBlankOverwrite
                         )
@@ -462,6 +508,15 @@ object CloudSyncManager {
             )
 
             dto.userStats?.let { s ->
+                val localStats = UserStatsManager.exportStatsSnapshot()
+                if (localStats.totalWatchMs > s.totalWatchMs ||
+                    localStats.animeWatchMs > s.animeWatchMs ||
+                    localStats.movieWatchMs > s.movieWatchMs ||
+                    localStats.seriesWatchMs > s.seriesWatchMs ||
+                    localStats.streakDays > s.streakDays
+                ) {
+                    shouldPushBack = true
+                }
                 UserStatsManager.mergeCloudStats(
                     UserStatsSnapshot(
                         totalWatchMs = s.totalWatchMs,
@@ -500,7 +555,26 @@ object CloudSyncManager {
         val creds = resolveSyncCredentials() ?: return
         runCatching {
             val deviceId = VoucherManager.getHashedDeviceId(ctx)
-            val bodyJson = gson.toJson(mapOf("payload" to buildSyncPayload()))
+            var payloadMap = buildSyncPayload()
+            var bodyJson = gson.toJson(mapOf("payload" to payloadMap))
+            if (bodyJson.toByteArray(Charsets.UTF_8).size > 124_000) {
+                val trimmed = payloadMap.toMutableMap()
+                val hist = (trimmed["watchHistory"] as? List<*>) ?: emptyList<Any>()
+                if (hist.size > 20) trimmed["watchHistory"] = hist.take(20)
+                bodyJson = gson.toJson(mapOf("payload" to trimmed))
+                if (bodyJson.toByteArray(Charsets.UTF_8).size > 124_000) {
+                    val prof = (trimmed["profile"] as? Map<*, *>)?.mapValues { (k, v) ->
+                        if ((k == "avatarUri" || k == "backgroundUri") && (v as? String)?.startsWith("data:image/") == true) "" else v
+                    }
+                    if (prof != null) trimmed["profile"] = prof
+                    bodyJson = gson.toJson(mapOf("payload" to trimmed))
+                }
+                if (bodyJson.toByteArray(Charsets.UTF_8).size > 128_000) {
+                    Log.w(TAG, "Cloud sync payload still exceeds 128 KB after trim — skipping push.")
+                    syncDirty = false
+                    return@runCatching
+                }
+            }
             val reqBuilder = Request.Builder()
                 .url("$baseUrl/api/sync/${android.net.Uri.encode(creds.syncId)}")
                 .put(bodyJson.toRequestBody(jsonMediaType))
@@ -516,11 +590,40 @@ object CloudSyncManager {
             }
 
             SharedHttpClient.baseClient.newCall(reqBuilder.build()).execute().use { res ->
-                syncDirty = !res.isSuccessful
+                val respBody = if (res.code == 403) res.body?.string().orEmpty() else ""
+                if (res.code == 403 &&
+                    (respBody.contains("SESSION_REVOKED", ignoreCase = true) ||
+                        respBody.contains("DEVICE_BANNED", ignoreCase = true) ||
+                        respBody.contains("IP_BANNED", ignoreCase = true))
+                ) {
+                    Log.w(TAG, "Cloud sync PUT rejected (${res.code}) — relocking app.")
+                    syncDirty = false
+                    AccessGateManager.lockApp()
+                    return@use
+                }
+                if (res.code == 413 || res.code == 400) {
+                    Log.w(TAG, "Cloud sync PUT rejected with HTTP ${res.code} — dropping retry loop.")
+                    syncDirty = false
+                    return@use
+                }
+                syncDirty = if (AccessGateManager.isUnlocked.value) !res.isSuccessful else false
             }
         }.onFailure {
-            syncDirty = true
+            if (AccessGateManager.isUnlocked.value) syncDirty = true
             Log.w(TAG, "pushSnapshot failed: ${it.message}")
+        }
+    }
+
+    fun resetSyncStateOnLock(context: Context? = appContext) {
+        pendingPushJob?.cancel()
+        pendingPushJob = null
+        foregroundSyncJob?.cancel()
+        foregroundSyncJob = null
+        syncDirty = false
+        synchronized(metaLock) {
+            cachedMeta = SyncMeta()
+            val ctx = context?.applicationContext ?: appContext
+            ctx?.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)?.edit()?.clear()?.apply()
         }
     }
 

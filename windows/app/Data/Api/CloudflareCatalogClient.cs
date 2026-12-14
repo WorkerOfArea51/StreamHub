@@ -96,7 +96,7 @@ public sealed class CloudflareCatalogClient
     public async Task<BroadcastPayload?> FetchActiveBroadcastAsync(CancellationToken ct = default)
     {
         using var req = new HttpRequestMessage(HttpMethod.Get, $"{BackendConfig.BroadcastUrl}/latest");
-        req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+        AttachAuditHeaders(req, Core.Security.WindowsDeviceIdentity.GetHashedDeviceId());
 
         using var res = await _http.ApiClient.SendAsync(req, ct).ConfigureAwait(false);
         if (!res.IsSuccessStatusCode) return null;
@@ -126,7 +126,7 @@ public sealed class CloudflareCatalogClient
             {
                 Content = new StringContent(payload, Encoding.UTF8, "application/json")
             };
-            req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+            AttachAuditHeaders(req, hashedDeviceId);
 
             using var res = await _http.ApiClient.SendAsync(req, ct).ConfigureAwait(false);
             var body = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
@@ -165,7 +165,7 @@ public sealed class CloudflareCatalogClient
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, $"{BackendConfig.VouchersUrl}/check/{Uri.EscapeDataString(hashedDeviceId)}");
-            req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+            AttachAuditHeaders(req, hashedDeviceId);
             if (!string.IsNullOrWhiteSpace(syncToken))
                 req.Headers.TryAddWithoutValidation("X-Sync-Token", syncToken);
             if (!string.IsNullOrWhiteSpace(voucherCode))
@@ -225,7 +225,7 @@ public sealed class CloudflareCatalogClient
             {
                 Content = new StringContent(payload, Encoding.UTF8, "application/json")
             };
-            req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+            AttachAuditHeaders(req, hashedDeviceId);
 
             using var res = await _http.ApiClient.SendAsync(req, ct).ConfigureAwait(false);
             var body = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
@@ -266,7 +266,7 @@ public sealed class CloudflareCatalogClient
         {
             Content = new StringContent(payload, Encoding.UTF8, "application/json")
         };
-        req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+        AttachAuditHeaders(req, Core.Security.WindowsDeviceIdentity.GetHashedDeviceId());
         var adminToken = AdminTokenProvider?.Invoke();
         if (!string.IsNullOrWhiteSpace(adminToken))
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
@@ -279,7 +279,7 @@ public sealed class CloudflareCatalogClient
     public async Task DeleteMediaItemAsync(string itemId, CancellationToken ct = default)
     {
         using var req = new HttpRequestMessage(HttpMethod.Delete, $"{BackendConfig.CatalogItemUrl}/{Uri.EscapeDataString(itemId)}");
-        req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+        AttachAuditHeaders(req, Core.Security.WindowsDeviceIdentity.GetHashedDeviceId());
         var adminToken = AdminTokenProvider?.Invoke();
         if (!string.IsNullOrWhiteSpace(adminToken))
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);

@@ -81,6 +81,7 @@ object StreamPreloadManager {
     /** Dedicated OkHttpClient for background preloader to isolate sockets from active player */
     private val preloadClient: okhttp3.OkHttpClient by lazy {
         SharedHttpClient.baseClient.newBuilder()
+            .dispatcher(okhttp3.Dispatcher())
             .socketFactory(com.streamhub.app.data.api.HighThroughputSocketFactory())
             .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(45, java.util.concurrent.TimeUnit.SECONDS)
@@ -114,6 +115,7 @@ object StreamPreloadManager {
         activePrewarmUrl = sanitizedUrl
 
         val job = scope.launch(Dispatchers.IO) {
+            StreamCacheManager.acquireReader()
             try {
                 // Short dwell debounce: 300ms ensures instant readiness even on quick taps
                 delay(300L)
@@ -191,6 +193,7 @@ object StreamPreloadManager {
             } catch (e: Exception) {
                 Log.w(TAG, "Details prewarm non-fatal error: ${e.message}")
             } finally {
+                StreamCacheManager.releaseReader()
                 synchronized(this@StreamPreloadManager) {
                     activeDetailsWriter = null
                     activeDetailsDataSource = null
@@ -223,6 +226,7 @@ object StreamPreloadManager {
         cancelDetailsPrewarm()
 
         val job = scope.launch(Dispatchers.IO) {
+            StreamCacheManager.acquireReader()
             try {
                 delay(300L)
 
@@ -307,6 +311,7 @@ object StreamPreloadManager {
             } catch (e: Exception) {
                 Log.w(TAG, "Batch prewarm non-fatal error: ${e.message}")
             } finally {
+                StreamCacheManager.releaseReader()
                 synchronized(this@StreamPreloadManager) {
                     activeDetailsWriter = null
                     activeDetailsDataSource = null
@@ -372,6 +377,7 @@ object StreamPreloadManager {
         cancelBingePrecache(resetCompleted = false)
 
         val job = scope.launch(Dispatchers.IO) {
+            StreamCacheManager.acquireReader()
             try {
                 if (!PlayerSettingsManager.settingsFlow.value.bingePrecacheEnabled) {
                     Log.d(TAG, "Binge precache skipped: bingePrecacheEnabled is OFF")
@@ -507,6 +513,7 @@ object StreamPreloadManager {
                     _bingePrecacheStatus.value = BingePrecacheStatus()
                 }
             } finally {
+                StreamCacheManager.releaseReader()
                 synchronized(this@StreamPreloadManager) {
                     activeBingeWriter = null
                     activeBingeDataSource = null

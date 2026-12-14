@@ -125,6 +125,11 @@ public sealed partial class StorageManagementPage : Page
         RefreshAll();
     });
 
+    public void RefreshOnShellReturn()
+    {
+        if (IsLoaded) RefreshAll();
+    }
+
     private void OnDataChanged() => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) RefreshAll(); });
 
     private void ApplyResponsiveLayout(double width)

@@ -60,13 +60,19 @@ public sealed class KeyboardShortcutRouter
         var ctrlDown = Microsoft.UI.Input.InputKeyboardSource
             .GetKeyStateForCurrentThread(VirtualKey.Control)
             .HasFlag(global::Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var altDown = Microsoft.UI.Input.InputKeyboardSource
+            .GetKeyStateForCurrentThread(VirtualKey.Menu)
+            .HasFlag(global::Windows.UI.Core.CoreVirtualKeyStates.Down);
 
-        if (ctrlDown && e.Key is VirtualKey.E or VirtualKey.S)
+        if (ctrlDown && !altDown && e.Key is VirtualKey.E or VirtualKey.S)
         {
             ScreenshotRequested?.Invoke();
             e.Handled = true;
             return true;
         }
+
+        if (ctrlDown || altDown)
+            return false;
 
         switch (e.Key)
         {
@@ -220,6 +226,15 @@ public sealed class KeyboardShortcutRouter
             _holdTimer.Tick += (_, _) =>
             {
                 if (_heldPlayKey is null) return;
+                var heldStillDown = Microsoft.UI.Input.InputKeyboardSource
+                    .GetKeyStateForCurrentThread(_heldPlayKey.Value)
+                    .HasFlag(global::Windows.UI.Core.CoreVirtualKeyStates.Down);
+                if (!heldStillDown)
+                {
+                    _heldPlayKey = null;
+                    _holdTriggered = false;
+                    return;
+                }
                 if (CanHold2xProvider is not null && !CanHold2xProvider()) return;
                 _holdTriggered = true;
                 HoldSpeedChanged?.Invoke(true);

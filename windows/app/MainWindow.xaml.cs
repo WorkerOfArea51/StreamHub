@@ -43,6 +43,7 @@ public sealed partial class MainWindow : Window
     private bool _isClosePromptOpen;
     private bool _isPinnedAlwaysOnTop;
     private bool _isWindowActive = true;
+    private bool _wasMinimized;
     private DateTimeOffset _lastOpenPlayerUtc = DateTimeOffset.MinValue;
     private global::Windows.Graphics.RectInt32? _lastNonMinimizedBounds;
     private global::Windows.Graphics.RectInt32? _lastWorkArea;
@@ -79,17 +80,23 @@ public sealed partial class MainWindow : Window
         PinAlwaysOnTopButton.Background = pinned ? MenuShortcutBg : MenuTransparentBrush;
     }
 
-    public void EnsureCurrentPageKeyboardFocus()
+    public void EnsureCurrentPageKeyboardFocus() => EnsureCurrentPageKeyboardFocus(force: true);
+
+    public void EnsureCurrentPageKeyboardFocus(bool force)
     {
         try
         {
             if (WindowBackdropHelper.IsWindowMinimized(this) || RootLayout.XamlRoot is null) return;
             var focused = FocusManager.GetFocusedElement(RootLayout.XamlRoot);
             if (focused is TextBox or PasswordBox) return;
-            if (RootFrame.Content is Control page)
+            if (!force && focused is not null) return;
+            var target = RootFrame.Content is MainShellPage shell && shell.ActiveInnerPage is Control inner
+                ? inner
+                : RootFrame.Content as Control;
+            if (target is not null)
             {
-                page.IsTabStop = true;
-                page.Focus(FocusState.Programmatic);
+                target.IsTabStop = true;
+                target.Focus(FocusState.Programmatic);
             }
         }
         catch { }
@@ -148,6 +155,8 @@ public sealed partial class MainWindow : Window
             try
             {
                 bool isMinimized = WindowBackdropHelper.IsWindowMinimized(this);
+                bool justMinimized = isMinimized && !_wasMinimized;
+                _wasMinimized = isMinimized;
                 if (isMinimized)
                 {
                     if (_sessionHealthTimer is { IsRunning: true }) _sessionHealthTimer.Stop();
@@ -155,6 +164,14 @@ public sealed partial class MainWindow : Window
                 else if (_sessionHealthTimer is { IsRunning: false })
                 {
                     _sessionHealthTimer.Start();
+                }
+
+                if (!isMinimized && _pendingFullscreenPresenterReset)
+                {
+                    _pendingFullscreenPresenterReset = false;
+                    WindowBackdropHelper.SetFullscreen(this, false, _wasMaximizedBeforeFullscreen, _boundsBeforeFullscreen);
+                    if (_isPinnedAlwaysOnTop)
+                        WindowBackdropHelper.SetWindowAlwaysOnTop(this, true);
                 }
 
                 if (!isMinimized && (args.DidPositionChange || args.DidSizeChange || args.DidPresenterChange))
@@ -166,9 +183,8 @@ public sealed partial class MainWindow : Window
                 if (args.DidPositionChange || args.DidSizeChange || args.DidPresenterChange)
                     BoundsChanged?.Invoke();
 
-                if (args.DidPresenterChange &&
-                    AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op &&
-                    op.State == Microsoft.UI.Windowing.OverlappedPresenterState.Minimized &&
+                if ((args.DidPresenterChange || justMinimized) &&
+                    isMinimized &&
                     _miniPlayerWindow is null &&
                     AppServices.Current.AccessGate.IsUnlocked &&
                     AppServices.Current.StorageAndPrefs.AutoPipEnabled &&
@@ -278,8 +294,18 @@ public sealed partial class MainWindow : Window
             .Any(d => d.Status is DownloadItemStatus.Downloading or DownloadItemStatus.Queued);
         if (!hasActiveDownloads) return;
 
+        if (_isClosePromptOpen)
+        {
+            args.Cancel = true;
+            return;
+        }
+        if (RootLayout.XamlRoot is null)
+        {
+            AppServices.Current.Downloads.PauseAll();
+            return;
+        }
+
         args.Cancel = true;
-        if (_isClosePromptOpen || RootLayout.XamlRoot is null) return;
         _isClosePromptOpen = true;
         try
         {
@@ -320,10 +346,22 @@ public sealed partial class MainWindow : Window
             if (AppServices.Current.AccessGate.IsUnlocked)
             {
                 UpdateSplashStatus("Syncing your profile & catalog...");
-                var syncTask = System.Threading.Tasks.Task.WhenAll(
-                    AppServices.Current.Catalog.SyncFromCloudAsync(),
-                    AppServices.Current.ProfileSync.PullAndMergeAsync());
-                await System.Threading.Tasks.Task.WhenAny(syncTask, System.Threading.Tasks.Task.Delay(900));
+                System.Threading.Tasks.Task syncTask;
+                if (AppServices.Current.Catalog.Items.Count == 0)
+                {
+                    syncTask = System.Threading.Tasks.Task.Run(async () =>
+                    {
+                        await AppServices.Current.Catalog.SyncFromCloudAsync().ConfigureAwait(false);
+                        await AppServices.Current.ProfileSync.PullAndMergeAsync().ConfigureAwait(false);
+                    });
+                }
+                else
+                {
+                    syncTask = System.Threading.Tasks.Task.WhenAll(
+                        AppServices.Current.Catalog.SyncFromCloudAsync(),
+                        AppServices.Current.ProfileSync.PullAndMergeAsync());
+                }
+                await System.Threading.Tasks.Task.WhenAny(syncTask, System.Threading.Tasks.Task.Delay(1200));
             }
 
             // Keep Splash visible for at least 650ms so transitions feel intentional like Steam (no flicker)
@@ -354,9 +392,21 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            var syncTask = System.Threading.Tasks.Task.WhenAll(
-                AppServices.Current.Catalog.SyncFromCloudAsync(),
-                AppServices.Current.ProfileSync.PullAndMergeAsync());
+            System.Threading.Tasks.Task syncTask;
+            if (AppServices.Current.Catalog.Items.Count == 0)
+            {
+                syncTask = System.Threading.Tasks.Task.Run(async () =>
+                {
+                    await AppServices.Current.Catalog.SyncFromCloudAsync().ConfigureAwait(false);
+                    await AppServices.Current.ProfileSync.PullAndMergeAsync().ConfigureAwait(false);
+                });
+            }
+            else
+            {
+                syncTask = System.Threading.Tasks.Task.WhenAll(
+                    AppServices.Current.Catalog.SyncFromCloudAsync(),
+                    AppServices.Current.ProfileSync.PullAndMergeAsync());
+            }
             await System.Threading.Tasks.Task.WhenAny(syncTask, System.Threading.Tasks.Task.Delay(2500));
         }
         catch (Exception ex)
@@ -530,32 +580,34 @@ public sealed partial class MainWindow : Window
         }
         if (AppServices.Current.AccessGate.IsUnlocked)
         {
-            if ((DateTimeOffset.UtcNow - _lastSessionCheckUtc).TotalSeconds >= 2)
+            if ((DateTimeOffset.UtcNow - _lastSessionCheckUtc).TotalSeconds >= 10)
                 _ = VerifyAndSyncSessionAsync(forceSync: true);
             else
-                TriggerSilentBackgroundSync(force: true);
+                TriggerSilentBackgroundSync(force: false);
         }
-        _uiQueue.TryEnqueue(EnsureCurrentPageKeyboardFocus);
+        _uiQueue.TryEnqueue(() => EnsureCurrentPageKeyboardFocus(force: false));
     }
 
     private void TriggerSilentBackgroundSync(bool force)
     {
         var now = DateTimeOffset.UtcNow;
-        if ((force && (now - _lastProfilePullUtc).TotalSeconds >= 1) || (_isWindowActive && (now - _lastProfilePullUtc).TotalSeconds >= 3))
+        if ((force && (now - _lastProfilePullUtc).TotalSeconds >= 10) || (_isWindowActive && (now - _lastProfilePullUtc).TotalSeconds >= 45))
         {
             _lastProfilePullUtc = now;
             _ = AppServices.Current.ProfileSync.PullAndMergeAsync();
         }
 
-        if ((force && (now - _lastBroadcastPullUtc).TotalSeconds >= 1) || (_isWindowActive && (now - _lastBroadcastPullUtc).TotalSeconds >= 5))
+        if ((force && (now - _lastBroadcastPullUtc).TotalSeconds >= 10) || (_isWindowActive && (now - _lastBroadcastPullUtc).TotalSeconds >= 60))
         {
             _lastBroadcastPullUtc = now;
             _ = AppServices.Current.Catalog.RefreshBroadcastAsync();
         }
 
-        if (!force && (!_isWindowActive || (now - _lastAutoSyncUtc).TotalSeconds < 15)) return;
-        _lastAutoSyncUtc = now;
-        _ = AppServices.Current.Catalog.SyncFromCloudAsync();
+        if ((force && (now - _lastAutoSyncUtc).TotalSeconds >= 20) || (_isWindowActive && (now - _lastAutoSyncUtc).TotalSeconds >= 90))
+        {
+            _lastAutoSyncUtc = now;
+            _ = AppServices.Current.Catalog.SyncFromCloudAsync();
+        }
     }
 
     private DateTimeOffset _lastOpenDetailsUtc = DateTimeOffset.MinValue;
@@ -624,7 +676,13 @@ public sealed partial class MainWindow : Window
     public void StartMiniPlayer(UI.Player.PlayerSessionController session)
     {
         _wasFullscreenBeforeMini = _isFullscreen;
-        if (_isFullscreen) ToggleFullscreen();
+        if (_isFullscreen)
+        {
+            if (WindowBackdropHelper.IsWindowMinimized(this))
+                ExitFullscreenStateWhileMinimized();
+            else
+                ToggleFullscreen();
+        }
         if (_miniPlayerWindow is not null)
         {
             _miniPlayerWindow.Close();
@@ -635,8 +693,11 @@ public sealed partial class MainWindow : Window
         var mini = new UI.Player.MiniPlayerWindow(this, session);
         mini.ClosedRequested += () => _uiQueue.TryEnqueue(() =>
         {
-            _miniPlayerWindow = null;
-            _wasFullscreenBeforeMini = false;
+            if (ReferenceEquals(_miniPlayerWindow, mini))
+            {
+                _miniPlayerWindow = null;
+                _wasFullscreenBeforeMini = false;
+            }
         });
         mini.ExpandRequested += s => _uiQueue.TryEnqueue(() =>
         {
@@ -646,14 +707,17 @@ public sealed partial class MainWindow : Window
             _miniPlayerWindow = null;
             WindowBackdropHelper.ShowWindowNoActivate(mini, false);
             mini.Cleanup();
-            if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op &&
-                op.State == Microsoft.UI.Windowing.OverlappedPresenterState.Minimized)
-            {
-                op.Restore();
-            }
+            WindowBackdropHelper.RestoreWindow(this);
             Activate();
             if (restoreFs && !_isFullscreen)
                 ToggleFullscreen();
+            else if (_pendingFullscreenPresenterReset && !WindowBackdropHelper.IsWindowMinimized(this))
+            {
+                _pendingFullscreenPresenterReset = false;
+                WindowBackdropHelper.SetFullscreen(this, false, _wasMaximizedBeforeFullscreen, _boundsBeforeFullscreen);
+                if (_isPinnedAlwaysOnTop)
+                    WindowBackdropHelper.SetWindowAlwaysOnTop(this, true);
+            }
             if (expandedFromMini.CurrentItem is not null)
                 RootFrame.Navigate(
                     typeof(PlayerPage),
@@ -669,6 +733,23 @@ public sealed partial class MainWindow : Window
     }
 
     private DateTimeOffset _lastFullscreenToggleUtc = DateTimeOffset.MinValue;
+    private bool _pendingFullscreenPresenterReset;
+
+    private void ExitFullscreenStateWhileMinimized()
+    {
+        _isFullscreen = false;
+        _pendingFullscreenPresenterReset = true;
+        _fullscreenHideTimer.Stop();
+        _isPointerInsideTitleBar = false;
+        FullscreenTopTrigger.Visibility = Visibility.Collapsed;
+        FullscreenCaptionPanel.Visibility = Visibility.Collapsed;
+        PinAlwaysOnTopButton.Visibility = RootFrame.CurrentSourcePageType == typeof(PlayerPage) ? Visibility.Visible : Visibility.Collapsed;
+        Grid.SetRow(TitleBarGrid, 0);
+        TitleBarRow.Height = new GridLength(36);
+        TitleBarGrid.Background = TransparentBrush;
+        TitleBarGrid.Visibility = Visibility.Visible;
+        FullscreenChanged?.Invoke(false);
+    }
 
     public void ToggleFullscreen()
     {
@@ -680,8 +761,12 @@ public sealed partial class MainWindow : Window
         if (!_isFullscreen)
         {
             _wasMaximizedBeforeFullscreen = WindowBackdropHelper.IsMaximized(this);
-            if (!_wasMaximizedBeforeFullscreen)
-                _boundsBeforeFullscreen = WindowBackdropHelper.GetWindowBounds(this);
+            if (!_wasMaximizedBeforeFullscreen && !WindowBackdropHelper.IsWindowMinimized(this))
+            {
+                var candidateBounds = WindowBackdropHelper.GetWindowBounds(this);
+                if (candidateBounds.X > -10000 && candidateBounds.Y > -10000 && candidateBounds.Width > 400 && candidateBounds.Height > 300)
+                    _boundsBeforeFullscreen = candidateBounds;
+            }
 
             _isFullscreen = true;
             WindowBackdropHelper.SetFullscreen(this, true);
@@ -700,6 +785,8 @@ public sealed partial class MainWindow : Window
             _fullscreenHideTimer.Stop();
             _isPointerInsideTitleBar = false;
             WindowBackdropHelper.SetFullscreen(this, false, _wasMaximizedBeforeFullscreen, _boundsBeforeFullscreen);
+            if (_isPinnedAlwaysOnTop)
+                WindowBackdropHelper.SetWindowAlwaysOnTop(this, true);
 
             FullscreenTopTrigger.Visibility = Visibility.Collapsed;
             FullscreenCaptionPanel.Visibility = Visibility.Collapsed;
@@ -710,7 +797,7 @@ public sealed partial class MainWindow : Window
             TitleBarGrid.Visibility = Visibility.Visible;
         }
         FullscreenChanged?.Invoke(_isFullscreen);
-        _uiQueue.TryEnqueue(EnsureCurrentPageKeyboardFocus);
+        _uiQueue.TryEnqueue(() => EnsureCurrentPageKeyboardFocus(force: false));
     }
 
     private void SetFullscreenBarVisible(bool visible)
@@ -786,6 +873,7 @@ public sealed partial class MainWindow : Window
 
     private void OnRootPointerPressed(object sender, PointerRoutedEventArgs e)
     {
+        if (e.Handled) return;
         var props = e.GetCurrentPoint(RootLayout).Properties;
         if (props.IsXButton1Pressed)
         {
@@ -993,7 +1081,7 @@ public sealed partial class MainWindow : Window
             _fullscreenHideTimer.Stop();
             _fullscreenHideTimer.Start();
         }
-        _uiQueue.TryEnqueue(EnsureCurrentPageKeyboardFocus);
+        _uiQueue.TryEnqueue(() => EnsureCurrentPageKeyboardFocus(force: false));
     }
 
     public void NavigateToShellSection(string sectionTag, object? parameter = null)

@@ -296,7 +296,7 @@ fun HomeScreen(
 
                     // Empty State: Total Catalog Empty
                     if (catalog.isEmpty() && catalogState is CatalogState.Ready) {
-                        item {
+                        item(key = "catalog_empty_state") {
                             EmptyStateCard(
                                 icon = Icons.Default.Movie,
                                 title = if (isAdminMode) "No shows yet" else "No content available",

@@ -149,6 +149,7 @@ public sealed partial class HomePage : Page
         {
             _pendingRestoreOffset = 0;
         }
+        _needsRenderOnLoad = false;
         RenderAll();
         _ = AppServices.Current.ProfileSync.PullAndMergeAsync();
 
@@ -162,6 +163,12 @@ public sealed partial class HomePage : Page
     {
         _ = AppServices.Current.ProfileSync.PullAndMergeAsync();
         _ = AppServices.Current.Catalog.RefreshBroadcastAsync();
+        var restoreOffset = _savedScrollOffset;
+        if (restoreOffset > 10)
+        {
+            _pendingRestoreOffset = restoreOffset;
+            _restoreExpiresAtTicks = Environment.TickCount64 + 1500;
+        }
         if (!IsLoaded)
         {
             _needsRenderOnLoad = true;
@@ -169,6 +176,8 @@ public sealed partial class HomePage : Page
         }
         _needsRenderOnLoad = false;
         RenderAll();
+        if (_pendingRestoreOffset > 10)
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, TryRestorePendingScroll);
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
@@ -225,8 +234,14 @@ public sealed partial class HomePage : Page
     });
     private void OnSyncStateChanged() => DispatcherQueue.TryEnqueue(() =>
     {
-        if (IsLoaded) RenderAll();
-        else _needsRenderOnLoad = true;
+        if (!IsLoaded) return;
+        var hasCatalog = AppServices.Current.Catalog.Items.Count > 0;
+        var isSyncing = AppServices.Current.Catalog.IsSyncing;
+        var err = AppServices.Current.Catalog.LastSyncError;
+        CatalogLoadingPanel.Visibility = (!hasCatalog && isSyncing) ? Visibility.Visible : Visibility.Collapsed;
+        bool showError = !hasCatalog && !isSyncing && !string.IsNullOrWhiteSpace(err);
+        CatalogErrorPanel.Visibility = showError ? Visibility.Visible : Visibility.Collapsed;
+        if (showError) CatalogErrorDetailText.Text = err;
     });
     private void OnNotificationsUpdated() => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) UpdateNotificationBadge(); });
     private void OnThemeUpdated() => DispatcherQueue.TryEnqueue(() =>
@@ -345,7 +360,7 @@ public sealed partial class HomePage : Page
                 AppServices.Current.StreamPrewarm.PrewarmOnDetailsOpen(string.IsNullOrWhiteSpace(ep.StreamUrl) ? ep.MirrorStreamUrl : ep.StreamUrl);
         }
 
-        ShelvesStack.Children.Clear();
+        var desiredShelves = new List<(string Title, IReadOnlyList<MediaItem> Items)>();
 
         var completedIds = AppServices.Current.Downloads.GetAll()
             .Where(d => d.Status == DownloadItemStatus.Completed && System.IO.File.Exists(d.LocalFilePath))
@@ -355,7 +370,7 @@ public sealed partial class HomePage : Page
         {
             var offlineItems = snapshot.FilteredCatalog.Where(i => completedIds.Contains(i.Id)).Take(20).ToList();
             if (offlineItems.Count > 0)
-                AddShelf("📥 Ready Offline", offlineItems);
+                desiredShelves.Add(("📥 Ready Offline", offlineItems));
         }
 
         if (prefs.ShowTrendingShelf && snapshot.TrendingItems.Count > 0)
@@ -367,31 +382,60 @@ public sealed partial class HomePage : Page
                 "SERIES" => "🔥 Trending Series",
                 _ => "🔥 Trending & Popular"
             };
-            AddShelf(trendingTitle, snapshot.TrendingItems);
+            desiredShelves.Add((trendingTitle, snapshot.TrendingItems));
         }
 
         if (prefs.ShowRecentlyAdded && snapshot.RecentlyAdded.Count > 0)
-            AddShelf("✨ Recently Added", snapshot.RecentlyAdded);
+            desiredShelves.Add(("✨ Recently Added", snapshot.RecentlyAdded));
 
         if (snapshot.BecauseYouWatched is { } byw)
-            AddShelf(byw.Title, byw.Items);
+            desiredShelves.Add((byw.Title, byw.Items));
 
         if (prefs.ShowCategoryShelves)
         {
             foreach (var catShelf in snapshot.CategoryShelves)
-                AddShelf(catShelf.Title, catShelf.Items);
+                desiredShelves.Add((catShelf.Title, catShelf.Items));
         }
 
         if (prefs.ShowMicroGenreShelves)
         {
             foreach (var (genreTitle, genreItems) in snapshot.MicroGenres)
-                AddShelf(genreTitle, genreItems);
+                desiredShelves.Add((genreTitle, genreItems));
+        }
+
+        bool canReuseInPlace = ShelvesStack.Children.Count == desiredShelves.Count;
+        if (canReuseInPlace)
+        {
+            for (int i = 0; i < desiredShelves.Count; i++)
+            {
+                if (ShelvesStack.Children[i] is not MediaShelfRow existingRow ||
+                    !string.Equals(existingRow.Tag as string, desiredShelves[i].Title, StringComparison.Ordinal))
+                {
+                    canReuseInPlace = false;
+                    break;
+                }
+            }
+        }
+
+        if (canReuseInPlace)
+        {
+            for (int i = 0; i < desiredShelves.Count; i++)
+            {
+                if (ShelvesStack.Children[i] is MediaShelfRow existingRow)
+                    existingRow.BindShelf(desiredShelves[i].Title, desiredShelves[i].Items);
+            }
+        }
+        else
+        {
+            ShelvesStack.Children.Clear();
+            foreach (var (shelfTitle, shelfItems) in desiredShelves)
+                AddShelf(shelfTitle, shelfItems);
         }
     }
 
     private void AddShelf(string title, IReadOnlyList<MediaItem> items)
     {
-        var row = new MediaShelfRow();
+        var row = new MediaShelfRow { Tag = title };
         row.BindShelf(title, items);
         row.ItemSelected += OnMediaDetailsRequested;
         ShelvesStack.Children.Add(row);

@@ -569,21 +569,6 @@ fun DetailsScreen(
             ) {
                 // Header Backdrop Container (Modern 16:9 Hero Trailer Player)
                 item {
-                    val activeVideoId = if (activeTrailerVideoId.isNotBlank()) activeTrailerVideoId else if (isTrailerPlaying) cleanTrailerId else ""
-                    val activeTitle = if (activeTrailerVideoId.isNotBlank()) activeTrailerTitle else mediaItem.title
-
-                    if (activeVideoId.isNotBlank()) {
-                        TrailerPlayerDialog(
-                            videoId = activeVideoId,
-                            title = activeTitle,
-                            onDismiss = {
-                                isTrailerPlaying = false
-                                activeTrailerVideoId = ""
-                                activeTrailerTitle = ""
-                            }
-                        )
-                    }
-
                     DetailsHeroBackdrop(
                         mediaItem = mediaItem,
                         backdropUrl = backdropUrl,
@@ -817,7 +802,15 @@ fun DetailsScreen(
                             }
                         }
                     } else {
-                        itemsIndexed(displayedEpisodes, key = { idx, episode -> "${episodeIndexMap[episode] ?: idx}_${episode.seasonNumber}_${episode.episodeNumber}" }) { index, episode ->
+                        val seen = HashMap<String, Int>(displayedEpisodes.size)
+                        val displayedEpisodeKeys = displayedEpisodes.mapIndexed { idx, ep ->
+                            val stableId = episodeIndexMap[ep] ?: idx
+                            val baseKey = "ep_${stableId}_${ep.seasonNumber}_${ep.episodeNumber}_${ep.streamUrl.hashCode()}"
+                            val occ = seen[baseKey] ?: 0
+                            seen[baseKey] = occ + 1
+                            if (occ == 0) baseKey else "${baseKey}_$occ"
+                        }
+                        itemsIndexed(displayedEpisodes, key = { idx, _ -> displayedEpisodeKeys[idx] }) { index, episode ->
                             val originalIndex = episodeIndexMap[episode] ?: index
                             val downloadItem = downloads.firstOrNull { it.mediaId == mediaItem.id && it.episodeIndex == originalIndex }
                             val isDownloaded = downloadItem?.isCompleted == true
@@ -918,6 +911,20 @@ fun DetailsScreen(
                 }
             }
         }
+    }
+
+    val activeTrailerIdForDialog = if (activeTrailerVideoId.isNotBlank()) activeTrailerVideoId else if (isTrailerPlaying) cleanTrailerId else ""
+    val activeTrailerTitleForDialog = if (activeTrailerVideoId.isNotBlank()) activeTrailerTitle else mediaItem.title
+    if (activeTrailerIdForDialog.isNotBlank()) {
+        TrailerPlayerDialog(
+            videoId = activeTrailerIdForDialog,
+            title = activeTrailerTitleForDialog,
+            onDismiss = {
+                isTrailerPlaying = false
+                activeTrailerVideoId = ""
+                activeTrailerTitle = ""
+            }
+        )
     }
 
     if (isSeasonSheetOpen) {

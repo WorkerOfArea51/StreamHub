@@ -30,10 +30,18 @@ object PcPairingManager {
     private val gson = Gson()
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val baseUrl = StreamBackendConfig.DEFAULT_BASE_URL
+    @Volatile
+    private var appContext: Context? = null
 
-    private fun attachSessionAuthHeaders(reqBuilder: Request.Builder) {
+    private fun attachSessionAuthHeaders(reqBuilder: Request.Builder, context: Context? = appContext) {
         val adminToken = AdminManager.getValidAdminToken()
         val (_, storedSyncToken) = AccessGateManager.getStoredSyncCredentials()
+        context?.let { ctx ->
+            val devId = VoucherManager.getHashedDeviceId(ctx)
+            if (devId.isNotBlank()) {
+                reqBuilder.header("X-Device-Id", devId)
+            }
+        }
         if (!adminToken.isNullOrBlank()) {
             reqBuilder.header("Authorization", "Bearer $adminToken")
         }
@@ -44,6 +52,7 @@ object PcPairingManager {
 
     suspend fun approvePcPairing(rawInput: String, context: Context): Result<String> =
         withContext(Dispatchers.IO) {
+            appContext = context.applicationContext
             runCatching {
                 val cleaned = rawInput.trim()
                 if (cleaned.isBlank()) throw IllegalArgumentException("Empty pairing code or QR")
@@ -53,7 +62,23 @@ object PcPairingManager {
                 val (_, storedSyncToken) = AccessGateManager.getStoredSyncCredentials()
                 val phoneDeviceId = VoucherManager.getHashedDeviceId(context)
                 val phoneModel = VoucherManager.getDeviceModel()
-                val syncPayload = CloudSyncManager.buildSyncPayload()
+                var syncPayload: Any? = CloudSyncManager.buildSyncPayload()
+                val testEnvelopeBytes = gson.toJson(syncPayload).toByteArray(Charsets.UTF_8).size
+                if (testEnvelopeBytes > 120_000) {
+                    @Suppress("UNCHECKED_CAST")
+                    val mutable = (syncPayload as? Map<String, Any>)?.toMutableMap()
+                    if (mutable != null) {
+                        val hist = (mutable["watchHistory"] as? List<*>) ?: emptyList<Any>()
+                        if (hist.size > 20) mutable["watchHistory"] = hist.take(20)
+                        if (gson.toJson(mutable).toByteArray(Charsets.UTF_8).size > 120_000) {
+                            val prof = (mutable["profile"] as? Map<*, *>)?.mapValues { (k, v) ->
+                                if ((k == "avatarUri" || k == "backgroundUri") && (v as? String)?.startsWith("data:image/") == true) "" else v
+                            }
+                            if (prof != null) mutable["profile"] = prof
+                        }
+                        syncPayload = if (gson.toJson(mutable).toByteArray(Charsets.UTF_8).size <= 124_000) mutable else null
+                    }
+                }
 
                 val requestPayload = mapOf(
                     "token" to token,
@@ -68,7 +93,7 @@ object PcPairingManager {
                 val reqBuilder = Request.Builder()
                     .url("$baseUrl/api/pair/approve")
                     .post(body)
-                attachSessionAuthHeaders(reqBuilder)
+                attachSessionAuthHeaders(reqBuilder, context)
                 val req = reqBuilder.build()
 
                 SharedHttpClient.baseClient.newCall(req).execute().use { res ->
@@ -91,11 +116,12 @@ object PcPairingManager {
 
     suspend fun fetchLinkedPcs(context: Context): Result<List<LinkedPcSession>> =
         withContext(Dispatchers.IO) {
+            appContext = context.applicationContext
             runCatching {
                 val reqBuilder = Request.Builder()
                     .url("$baseUrl/api/pair/sessions")
                     .get()
-                attachSessionAuthHeaders(reqBuilder)
+                attachSessionAuthHeaders(reqBuilder, context)
 
                 SharedHttpClient.baseClient.newCall(reqBuilder.build()).execute().use { res ->
                     val raw = res.body?.string().orEmpty()

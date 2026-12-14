@@ -50,6 +50,7 @@ data class DownloadedItem(
     val progressPercent: Int = 0,
     val isCompleted: Boolean = false,
     val isPaused: Boolean = false,
+    val isUserPaused: Boolean = false,
     val isCanceled: Boolean = false,
     val isQueued: Boolean = false,
     val isFailed: Boolean = false,
@@ -85,7 +86,7 @@ object DownloadManager {
     fun getDownloadKey(mediaId: String, episodeIndex: Int): String = "${mediaId}_${episodeIndex}"
 
     fun getNotificationId(mediaId: String, episodeIndex: Int): Long {
-        return ((mediaId.hashCode().toLong() and 0x3FFFFFFFL) * 100L) + episodeIndex
+        return ((mediaId.hashCode().toLong() and 0x7FFFFFL) * 10000L) + episodeIndex.coerceIn(0, 9999)
     }
 
     private val _downloads = MutableStateFlow<List<DownloadedItem>>(emptyList())
@@ -383,6 +384,7 @@ object DownloadManager {
                 var isQueued = obj.optBoolean("isQueued", false)
                 var isFailed = obj.optBoolean("isFailed", false)
                 val errorMessage = obj.optString("errorMessage", "")
+                val isUserPaused = obj.optBoolean("isUserPaused", isPaused && errorMessage.isBlank())
                 var downloadId = obj.optLong("downloadId", -1L)
                 var resumeFromBytes = obj.optLong("resumeFromBytes", 0L)
                 var progressPercent = obj.optInt("progressPercent", 0)
@@ -418,6 +420,7 @@ object DownloadManager {
                         progressPercent = progressPercent,
                         isCompleted = isCompleted,
                         isPaused = isPaused,
+                        isUserPaused = isUserPaused,
                         isCanceled = isCanceled,
                         isQueued = isQueued,
                         isFailed = isFailed,
@@ -454,6 +457,7 @@ object DownloadManager {
                 put("progressPercent", item.progressPercent)
                 put("isCompleted", item.isCompleted)
                 put("isPaused", item.isPaused)
+                put("isUserPaused", item.isUserPaused)
                 put("isCanceled", item.isCanceled)
                 put("isQueued", item.isQueued)
                 put("isFailed", item.isFailed)
@@ -652,7 +656,8 @@ object DownloadManager {
                     isCompleted = true,
                     isPaused = false,
                     isQueued = false,
-                    streamUrl = rawUrl
+                    streamUrl = rawUrl,
+                    completedAt = System.currentTimeMillis()
                 )
                 _downloads.update { currentList ->
                     val mutableList = currentList.toMutableList()
@@ -685,6 +690,7 @@ object DownloadManager {
             }
 
             val anotherActive = hasActiveDownload()
+            val wifiBlocked = DownloadSettingsManager.settingsFlow.value.downloadOverWifiOnly && !NetworkMonitor.isWifiConnected(context)
             val bytes = if (partFile.exists()) partFile.length() else 0L
 
             val created = DownloadedItem(
@@ -698,10 +704,11 @@ object DownloadManager {
                 downloadId = notifId,
                 progressPercent = if (estimatedMb > 0) ((bytes * 100.0) / (estimatedMb * 1024.0 * 1024.0)).toInt().coerceIn(0, 99) else 0,
                 isCompleted = false,
-                isPaused = false,
+                isPaused = wifiBlocked && !anotherActive,
+                isUserPaused = false,
                 isQueued = anotherActive,
                 isFailed = false,
-                errorMessage = "",
+                errorMessage = if (wifiBlocked && !anotherActive) "Waiting for Wi-Fi connection" else "",
                 streamUrl = resolvedUrl,
                 resumeFromBytes = bytes
             )
@@ -714,7 +721,7 @@ object DownloadManager {
             }
             saveToDisk()
         syncForegroundService()
-            Triple(anotherActive, created, bytes)
+            Triple(anotherActive || wifiBlocked, created, bytes)
         }
 
         if (isAnotherActive) {
@@ -786,6 +793,7 @@ object DownloadManager {
                                 progressPercent = 100,
                                 isCompleted = true,
                                 isPaused = false,
+                                isUserPaused = false,
                                 isQueued = false,
                                 isFailed = false,
                                 errorMessage = "",
@@ -847,7 +855,7 @@ object DownloadManager {
         )
     }
 
-    fun pauseDownload(item: DownloadedItem, processQueue: Boolean = true) {
+    fun pauseDownload(item: DownloadedItem, processQueue: Boolean = true, userInitiated: Boolean = true) {
         val key = getDownloadKey(item.mediaId, item.episodeIndex)
         HttpRangeResumeEngine.cancel(key)
 
@@ -883,6 +891,7 @@ object DownloadManager {
             if (index != -1) {
                 mutableList[index] = mutableList[index].copy(
                     isPaused = true,
+                    isUserPaused = if (userInitiated) true else mutableList[index].isUserPaused,
                     isQueued = false,
                     isFailed = false,
                     downloadId = -1L,
@@ -915,8 +924,19 @@ object DownloadManager {
     fun resumeDownload(item: DownloadedItem, context: Context? = null) {
         if (item.isCompleted) return
         val ctx = context?.applicationContext ?: appContext ?: return
+        if (DownloadSettingsManager.settingsFlow.value.downloadOverWifiOnly && !NetworkMonitor.isWifiConnected(ctx)) {
+            Log.i(TAG, "Wi-Fi-only enabled and Wi-Fi unavailable; holding ${item.mediaTitle} Ep ${item.episodeIndex + 1} paused")
+            pauseDownload(item, processQueue = false, userInitiated = false)
+            return
+        }
 
         synchronized(queueLock) {
+            val isAlreadyRunningSelf = _downloads.value.any {
+                !it.isCompleted && !it.isPaused && !it.isCanceled && !it.isQueued && !it.isFailed &&
+                    it.mediaId == item.mediaId && it.episodeIndex == item.episodeIndex &&
+                    HttpRangeResumeEngine.isRunning(getDownloadKey(it.mediaId, it.episodeIndex))
+            }
+            if (isAlreadyRunningSelf) return
             // If another item is actively running, put this item into queue instead of parallel running
             val isAnotherRunning = _downloads.value.any { 
                 !it.isCompleted && !it.isPaused && !it.isCanceled && !it.isQueued && !it.isFailed &&
@@ -927,7 +947,7 @@ object DownloadManager {
                     val mutableList = currentList.toMutableList()
                     val index = mutableList.indexOfFirst { it.mediaId == item.mediaId && it.episodeIndex == item.episodeIndex }
                     if (index != -1) {
-                        mutableList[index] = mutableList[index].copy(isPaused = false, isQueued = true, isFailed = false, errorMessage = "")
+                        mutableList[index] = mutableList[index].copy(isPaused = false, isUserPaused = false, isQueued = true, isFailed = false, errorMessage = "")
                     }
                     mutableList
                 }
@@ -944,6 +964,7 @@ object DownloadManager {
                     mutableList[index] = mutableList[index].copy(
                         downloadId = getNotificationId(item.mediaId, item.episodeIndex),
                         isPaused = false,
+                        isUserPaused = false,
                         isQueued = false,
                         isFailed = false,
                         errorMessage = ""
@@ -1046,6 +1067,7 @@ object DownloadManager {
                                 progressPercent = 100,
                                 isCompleted = true,
                                 isPaused = false,
+                                isUserPaused = false,
                                 isQueued = false,
                                 resumeFromBytes = 0L,
                                 fileSizeMb = realMb,
@@ -1100,12 +1122,17 @@ object DownloadManager {
         )
     }
 
-    private fun markAsPaused(item: DownloadedItem) {
+    private fun markAsPaused(item: DownloadedItem, userPaused: Boolean = true) {
         _downloads.update { currentList ->
             val mutableList = currentList.toMutableList()
             val index = mutableList.indexOfFirst { it.mediaId == item.mediaId && it.episodeIndex == item.episodeIndex }
             if (index != -1) {
-                mutableList[index] = item.copy(isPaused = true, isQueued = false)
+                mutableList[index] = mutableList[index].copy(
+                    isPaused = true,
+                    isUserPaused = userPaused,
+                    isQueued = false,
+                    downloadId = -1L
+                )
             }
             mutableList
         }
@@ -1248,7 +1275,7 @@ object DownloadManager {
     fun pauseAllActiveDownloads() {
         val active = _downloads.value.filter { !it.isCompleted && !it.isPaused && !it.isCanceled && !it.isFailed }
         Log.i(TAG, "Pausing ${active.size} active downloads for cellular connection")
-        active.forEach { pauseDownload(it, processQueue = false) }
+        active.forEach { pauseDownload(it, processQueue = false, userInitiated = false) }
     }
 
     fun resumeDownloadByKeys(mediaId: String, episodeIndex: Int, context: Context? = null) {
@@ -1259,9 +1286,12 @@ object DownloadManager {
     }
 
     fun resumeAllInterruptedDownloads(context: Context) {
-        val pausedOrPending = _downloads.value.filter { !it.isCompleted && !it.isCanceled }
-        Log.i(TAG, "Auto-resuming ${pausedOrPending.size} pending/paused downloads on Wi-Fi connection")
-        pausedOrPending.forEach { resumeDownload(it, context) }
+        if (DownloadSettingsManager.settingsFlow.value.downloadOverWifiOnly && !NetworkMonitor.isWifiConnected(context)) return
+        val interrupted = _downloads.value.filter {
+            !it.isCompleted && !it.isCanceled && !it.isUserPaused && !it.isFailed && (it.isPaused || it.isQueued)
+        }
+        Log.i(TAG, "Auto-resuming ${interrupted.size} interrupted/queued downloads on Wi-Fi connection (skipping active, failed & user-paused)")
+        interrupted.forEach { resumeDownload(it, context) }
     }
 
     fun cancelDownloadByKeys(mediaId: String, episodeIndex: Int) {

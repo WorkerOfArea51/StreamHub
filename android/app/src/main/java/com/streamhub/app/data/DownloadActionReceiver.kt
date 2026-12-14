@@ -17,7 +17,9 @@ class DownloadActionReceiver : BroadcastReceiver() {
         val downloadId = intent.getLongExtra(DownloadNotificationHelper.EXTRA_DOWNLOAD_ID, -1L)
 
         Log.i("DownloadActionReceiver", "Received download action: $action (mediaId=$mediaId, epIndex=$episodeIndex, downloadId=$downloadId)")
-        DownloadManager.init(context.applicationContext)
+        val appCtx = context.applicationContext
+        DownloadSettingsManager.init(appCtx)
+        DownloadManager.init(appCtx)
 
         if (mediaId.isBlank()) {
             if (downloadId != -1L) {

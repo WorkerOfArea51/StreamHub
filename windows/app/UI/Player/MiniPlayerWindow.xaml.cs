@@ -33,7 +33,10 @@ public sealed partial class MiniPlayerWindow : Window
 
     public void PauseIfPlaying()
     {
-        if (!_isClosed) AppServices.Current.PlayerEngine.SetPaused(true);
+        if (_isClosed) return;
+        AppServices.Current.PlayerEngine.SetPaused(true);
+        _session.SaveCurrentProgress();
+        UpdatePowerAndTransport();
     }
 
     public MiniPlayerWindow(Window owner, PlayerSessionController session)

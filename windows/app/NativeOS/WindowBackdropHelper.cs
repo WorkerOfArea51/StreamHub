@@ -137,6 +137,20 @@ public static partial class WindowBackdropHelper
         ShowWindow(WindowNative.GetWindowHandle(window), 6); // SW_MINIMIZE works cleanly even in FullScreen presenter
     }
 
+    public static void RestoreWindow(Window window)
+    {
+        var appWindow = GetAppWindow(window);
+        if (appWindow.Presenter is OverlappedPresenter presenter)
+        {
+            if (presenter.State == OverlappedPresenterState.Minimized)
+                presenter.Restore();
+            return;
+        }
+        var hwnd = WindowNative.GetWindowHandle(window);
+        if (hwnd != IntPtr.Zero)
+            ShowWindow(hwnd, 9); // SW_RESTORE works reliably in FullScreen presenter
+    }
+
     public static void ConfigureWindowMode(
         Window window,
         bool isCompactGate,
@@ -478,9 +492,13 @@ public static partial class WindowBackdropHelper
 
     public static void BeginDragMove(Window window)
     {
-        _videoDragTrackers.Clear();
         var hwnd = WindowNative.GetWindowHandle(window);
         if (hwnd == IntPtr.Zero) return;
+        foreach (var kv in _videoDragTrackers.Keys)
+        {
+            if (GetWindow(kv, 4) == hwnd)
+                _videoDragTrackers.TryRemove(kv, out _);
+        }
         if ((GetAsyncKeyState(0x01) & 0x8000) == 0) return;
         ReleaseCapture();
         SendMessage(hwnd, 0x00A1, (nint)2, 0); // WM_NCLBUTTONDOWN, HTCAPTION
@@ -632,99 +650,114 @@ public static partial class WindowBackdropHelper
             if (onInput is not null)
             {
                 _videoHostCallbacks[stage] = onInput;
-                _origVideoHostProcs[stage] = SetWindowLongPtrDelegate(stage, -4, VideoHostWndProcDelegate);
+                var prevProc = SetWindowLongPtrDelegate(stage, -4, VideoHostWndProcDelegate);
+                if (prevProc != IntPtr.Zero) _origVideoHostProcs[stage] = prevProc;
             }
         }
         return stage;
     }
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindow(nint hWnd);
+
     private static nint VideoHostWndProc(nint hWnd, uint msg, nint wParam, nint lParam)
     {
         int x = unchecked((short)((long)lParam & 0xFFFF));
         int y = unchecked((short)(((long)lParam >> 16) & 0xFFFF));
-        if (_videoHostCallbacks.TryGetValue(hWnd, out var cb))
+        try
         {
-            switch (msg)
+            if (_videoHostCallbacks.TryGetValue(hWnd, out var cb))
             {
-                case 0x0020: // WM_SETCURSOR
-                    if (((long)lParam & 0xFFFF) == 1 && _videoHostHideCursor.TryGetValue(hWnd, out var hide) && hide)
-                    {
-                        SetCursor(IntPtr.Zero);
-                        return 1;
-                    }
-                    break;
-                case 0x0200: // WM_MOUSEMOVE
-                    if (((long)wParam & 0x0001) != 0 && _videoDragTrackers.TryGetValue(hWnd, out var trkMove))
-                    {
-                        int dx = x - trkMove.LastX, dy = y - trkMove.LastY;
-                        trkMove.LastX = x; trkMove.LastY = y;
-                        if (trkMove.Dragging || Math.Abs(x - trkMove.StartX) > 5 || Math.Abs(y - trkMove.StartY) > 5)
+                switch (msg)
+                {
+                    case 0x0020: // WM_SETCURSOR
+                        if (((long)lParam & 0xFFFF) == 1 && _videoHostHideCursor.TryGetValue(hWnd, out var hide) && hide)
                         {
-                            trkMove.Dragging = true;
-                            cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.DragDelta, dx, dy, 0, false));
-                            break;
+                            SetCursor(IntPtr.Zero);
+                            return 1;
                         }
-                    }
-                    if (_videoLastMousePos.TryGetValue(hWnd, out var prev) &&
-                        Math.Abs(x - prev.X) < 2 && Math.Abs(y - prev.Y) < 2)
                         break;
-                    _videoLastMousePos[hWnd] = (x, y);
-                    cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.Move, x, y, 0, false));
-                    break;
-                case 0x0201: // WM_LBUTTONDOWN
-                    {
-                        var owner = GetWindow(hWnd, 4); // GW_OWNER
-                        if (owner != IntPtr.Zero && GetForegroundWindow() != owner)
-                            SetForegroundWindow(owner);
-                    }
-                    _suppressNextLeftUp.TryRemove(hWnd, out _);
-                    _videoLastMousePos[hWnd] = (x, y);
-                    _videoDragTrackers[hWnd] = new VideoDragTracker { StartX = x, StartY = y, LastX = x, LastY = y, Dragging = false };
-                    break;
-                case 0x0202: // WM_LBUTTONUP
-                    bool suppressUp = _suppressNextLeftUp.TryRemove(hWnd, out _);
-                    bool wasDrag = _videoDragTrackers.TryRemove(hWnd, out var trkUp) && trkUp.Dragging;
-                    if (!suppressUp && !wasDrag)
-                        cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.LeftClick, x, y, 0, false));
-                    break;
-                case 0x0203: // WM_LBUTTONDBLCLK
-                    {
-                        var owner = GetWindow(hWnd, 4); // GW_OWNER
-                        if (owner != IntPtr.Zero && GetForegroundWindow() != owner)
-                            SetForegroundWindow(owner);
-                    }
-                    _videoDragTrackers.TryRemove(hWnd, out _);
-                    _suppressNextLeftUp[hWnd] = true;
-                    cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.LeftDoubleClick, x, y, 0, false));
-                    break;
-                case 0x0205: // WM_RBUTTONUP
-                    cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.RightClick, x, y, 0, false));
-                    break;
-                case 0x0208: // WM_MBUTTONUP
-                    cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.MiddleClick, x, y, 0, false));
-                    break;
-                case 0x020C: // WM_XBUTTONUP
-                    int xBtn = (int)(((long)wParam >> 16) & 0xFFFF);
-                    if (xBtn == 1)
-                    {
-                        cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.MouseBack, x, y, 0, false));
-                        return 1;
-                    }
-                    break;
-                case 0x0082: // WM_NCDESTROY
-                    _videoHostCallbacks.TryRemove(hWnd, out _);
-                    _origVideoHostProcs.TryRemove(hWnd, out _);
-                    _videoHostHideCursor.TryRemove(hWnd, out _);
-                    _videoDragTrackers.TryRemove(hWnd, out _);
-                    _suppressNextLeftUp.TryRemove(hWnd, out _);
-                    _videoLastMousePos.TryRemove(hWnd, out _);
-                    return DefWindowProcW(hWnd, msg, wParam, lParam);
-                case 0x020A: // WM_MOUSEWHEEL
-                    int delta = unchecked((short)(((long)wParam >> 16) & 0xFFFF));
-                    bool ctrl = ((long)wParam & 0x0008) != 0; // MK_CONTROL
-                    cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.Wheel, x, y, delta, ctrl));
-                    return 0;
+                    case 0x0200: // WM_MOUSEMOVE
+                        if (((long)wParam & 0x0001) != 0 && _videoDragTrackers.TryGetValue(hWnd, out var trkMove))
+                        {
+                            int dx = x - trkMove.LastX, dy = y - trkMove.LastY;
+                            trkMove.LastX = x; trkMove.LastY = y;
+                            if (trkMove.Dragging || Math.Abs(x - trkMove.StartX) > 5 || Math.Abs(y - trkMove.StartY) > 5)
+                            {
+                                trkMove.Dragging = true;
+                                cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.DragDelta, dx, dy, 0, false));
+                                break;
+                            }
+                        }
+                        if (_videoLastMousePos.TryGetValue(hWnd, out var prev) &&
+                            Math.Abs(x - prev.X) < 2 && Math.Abs(y - prev.Y) < 2)
+                            break;
+                        _videoLastMousePos[hWnd] = (x, y);
+                        cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.Move, x, y, 0, false));
+                        break;
+                    case 0x0201: // WM_LBUTTONDOWN
+                        {
+                            var owner = GetWindow(hWnd, 4); // GW_OWNER
+                            if (owner != IntPtr.Zero && GetForegroundWindow() != owner)
+                                SetForegroundWindow(owner);
+                        }
+                        _suppressNextLeftUp.TryRemove(hWnd, out _);
+                        _videoLastMousePos[hWnd] = (x, y);
+                        _videoDragTrackers[hWnd] = new VideoDragTracker { StartX = x, StartY = y, LastX = x, LastY = y, Dragging = false };
+                        break;
+                    case 0x0202: // WM_LBUTTONUP
+                        bool suppressUp = _suppressNextLeftUp.TryRemove(hWnd, out _);
+                        bool wasDrag = _videoDragTrackers.TryRemove(hWnd, out var trkUp) && trkUp.Dragging;
+                        if (!suppressUp && !wasDrag)
+                            cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.LeftClick, x, y, 0, false));
+                        break;
+                    case 0x0215: // WM_CAPTURECHANGED
+                        _videoDragTrackers.TryRemove(hWnd, out _);
+                        break;
+                    case 0x0203: // WM_LBUTTONDBLCLK
+                        {
+                            var owner = GetWindow(hWnd, 4); // GW_OWNER
+                            if (owner != IntPtr.Zero && GetForegroundWindow() != owner)
+                                SetForegroundWindow(owner);
+                        }
+                        _videoDragTrackers.TryRemove(hWnd, out _);
+                        _suppressNextLeftUp[hWnd] = true;
+                        cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.LeftDoubleClick, x, y, 0, false));
+                        break;
+                    case 0x0205: // WM_RBUTTONUP
+                        cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.RightClick, x, y, 0, false));
+                        break;
+                    case 0x0208: // WM_MBUTTONUP
+                        cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.MiddleClick, x, y, 0, false));
+                        break;
+                    case 0x020C: // WM_XBUTTONUP
+                        int xBtn = (int)(((long)wParam >> 16) & 0xFFFF);
+                        if (xBtn == 1)
+                        {
+                            cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.MouseBack, x, y, 0, false));
+                            return 1;
+                        }
+                        break;
+                    case 0x0082: // WM_NCDESTROY
+                        _videoHostCallbacks.TryRemove(hWnd, out _);
+                        _origVideoHostProcs.TryRemove(hWnd, out _);
+                        _videoHostHideCursor.TryRemove(hWnd, out _);
+                        _videoDragTrackers.TryRemove(hWnd, out _);
+                        _suppressNextLeftUp.TryRemove(hWnd, out _);
+                        _videoLastMousePos.TryRemove(hWnd, out _);
+                        return DefWindowProcW(hWnd, msg, wParam, lParam);
+                    case 0x020A: // WM_MOUSEWHEEL
+                        int delta = unchecked((short)(((long)wParam >> 16) & 0xFFFF));
+                        bool ctrl = ((long)wParam & 0x0008) != 0; // MK_CONTROL
+                        cb.Invoke(new VideoHostInputEvent(VideoHostInputKind.Wheel, x, y, delta, ctrl));
+                        return 0;
+                }
             }
+        }
+        catch (Exception ex)
+        {
+            Core.Diagnostics.SecureLogger.Warn("VideoHostWndProc", ex.Message);
         }
         return _origVideoHostProcs.TryGetValue(hWnd, out var orig) && orig != IntPtr.Zero
             ? CallWindowProc(orig, hWnd, msg, wParam, lParam)
@@ -741,13 +774,20 @@ public static partial class WindowBackdropHelper
     public static void DestroyChildVideoHost(nint stageHwnd)
     {
         if (stageHwnd == IntPtr.Zero) return;
+        // DestroyWindow dispatches WM_NCDESTROY synchronously while _origVideoHostProcs & callbacks are still intact;
+        // only purge dictionaries if destruction succeeded or HWND is no longer a valid window.
+        bool destroyed = DestroyWindow(stageHwnd) || !IsWindow(stageHwnd);
+        if (!destroyed)
+        {
+            Core.Diagnostics.SecureLogger.Warn("VideoHost", "DestroyWindow failed on non-owning thread; keeping subclass entries intact.");
+            return;
+        }
         _videoHostCallbacks.TryRemove(stageHwnd, out _);
         _origVideoHostProcs.TryRemove(stageHwnd, out _);
         _videoHostHideCursor.TryRemove(stageHwnd, out _);
         _videoDragTrackers.TryRemove(stageHwnd, out _);
         _suppressNextLeftUp.TryRemove(stageHwnd, out _);
         _videoLastMousePos.TryRemove(stageHwnd, out _);
-        DestroyWindow(stageHwnd);
     }
 
     private static AppWindow GetAppWindow(Window window)

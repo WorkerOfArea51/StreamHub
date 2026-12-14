@@ -18,6 +18,9 @@
                 PointerPressed="OnCardPointerPressed"
                 PointerEntered="OnCardPointerEntered"
                 PointerExited="OnCardPointerExited"
+                PointerCanceled="OnCardPointerExited"
+                PointerCaptureLost="OnCardPointerExited"
+                Unloaded="OnCardUnloaded"
                 RightTapped="OnCardRightTapped">
                 <StackPanel Width="{Binding CardWidth}" Spacing="7" Background="Transparent">
                     <Border

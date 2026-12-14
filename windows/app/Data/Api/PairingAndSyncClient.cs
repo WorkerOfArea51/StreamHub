@@ -57,7 +57,7 @@ public sealed class PairingAndSyncClient
             {
                 Content = new StringContent(json, Encoding.UTF8, "application/json")
             };
-            req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+            AttachAuditHeaders(req, pcDeviceId);
 
             using var res = await _http.ApiClient.SendAsync(req, ct).ConfigureAwait(false);
             if (!res.IsSuccessStatusCode) return null;
@@ -80,7 +80,7 @@ public sealed class PairingAndSyncClient
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, BackendConfig.PairPollUrl(token, pollSecret));
-            req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+            AttachAuditHeaders(req, Core.Security.WindowsDeviceIdentity.GetHashedDeviceId());
 
             using var res = await _http.ApiClient.SendAsync(req, ct).ConfigureAwait(false);
             var body = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
@@ -97,19 +97,25 @@ public sealed class PairingAndSyncClient
         string pcDeviceId,
         string syncToken = "",
         string adminToken = "",
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Action<string>? onRefreshedSyncToken = null)
     {
         if (string.IsNullOrWhiteSpace(pcDeviceId)) return true;
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, BackendConfig.PairSessionCheckUrl(pcDeviceId));
-            req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+            AttachAuditHeaders(req, pcDeviceId);
             if (!string.IsNullOrWhiteSpace(syncToken))
                 req.Headers.TryAddWithoutValidation("X-Sync-Token", syncToken);
             if (!string.IsNullOrWhiteSpace(adminToken))
                 req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", adminToken);
 
             using var res = await _http.ApiClient.SendAsync(req, ct).ConfigureAwait(false);
+            if (res.StatusCode == System.Net.HttpStatusCode.Forbidden ||
+                res.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            {
+                return false;
+            }
             if (!res.IsSuccessStatusCode) return true;
             var body = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(body);
@@ -122,6 +128,13 @@ public sealed class PairingAndSyncClient
                 string.Equals(statusEl.GetString(), "REVOKED", StringComparison.OrdinalIgnoreCase))
             {
                 return false;
+            }
+            if (doc.RootElement.TryGetProperty("syncToken", out var tokEl) &&
+                tokEl.ValueKind == JsonValueKind.String)
+            {
+                var freshTok = tokEl.GetString();
+                if (!string.IsNullOrWhiteSpace(freshTok))
+                    onRefreshedSyncToken?.Invoke(freshTok.Trim());
             }
             return true;
         }
@@ -139,7 +152,7 @@ public sealed class PairingAndSyncClient
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, BackendConfig.PairSessionsUrl);
-            req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+            AttachAuditHeaders(req, Core.Security.WindowsDeviceIdentity.GetHashedDeviceId());
             if (!string.IsNullOrWhiteSpace(syncToken))
                 req.Headers.TryAddWithoutValidation("X-Sync-Token", syncToken);
             if (!string.IsNullOrWhiteSpace(adminToken))
@@ -167,7 +180,7 @@ public sealed class PairingAndSyncClient
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Delete, BackendConfig.PairSessionDeleteUrl(targetPcDeviceId));
-            req.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+            AttachAuditHeaders(req, Core.Security.WindowsDeviceIdentity.GetHashedDeviceId());
             if (!string.IsNullOrWhiteSpace(syncToken))
                 req.Headers.TryAddWithoutValidation("X-Sync-Token", syncToken);
             if (!string.IsNullOrWhiteSpace(adminToken))
@@ -190,6 +203,17 @@ public sealed class PairingAndSyncClient
         string adminToken = "",
         CancellationToken ct = default)
     {
+        var (_, payload) = await FetchCloudSyncStateAsync(syncId, pcDeviceId, syncToken, adminToken, ct).ConfigureAwait(false);
+        return payload;
+    }
+
+    public async Task<(bool Reachable, CloudSyncPayload? Payload)> FetchCloudSyncStateAsync(
+        string syncId,
+        string pcDeviceId,
+        string syncToken = "",
+        string adminToken = "",
+        CancellationToken ct = default)
+    {
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, BackendConfig.UserSyncUrl(syncId));
@@ -202,29 +226,31 @@ public sealed class PairingAndSyncClient
             using var res = await _http.ApiClient.SendAsync(req, ct).ConfigureAwait(false);
             var body = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             if (res.StatusCode == System.Net.HttpStatusCode.Forbidden &&
-                body.Contains("SESSION_REVOKED", StringComparison.OrdinalIgnoreCase))
+                (body.Contains("SESSION_REVOKED", StringComparison.OrdinalIgnoreCase) ||
+                 body.Contains("DEVICE_BANNED", StringComparison.OrdinalIgnoreCase) ||
+                 body.Contains("IP_BANNED", StringComparison.OrdinalIgnoreCase)))
             {
                 Core.AppServices.Current?.AccessGate.LockApp();
-                return null;
+                return (false, null);
             }
-            if (!res.IsSuccessStatusCode) return null;
+            if (!res.IsSuccessStatusCode) return (false, null);
 
             using var doc = JsonDocument.Parse(body);
             if (doc.RootElement.TryGetProperty("payload", out var payloadEl) &&
                 payloadEl.ValueKind == JsonValueKind.Object)
             {
-                return payloadEl.Deserialize<CloudSyncPayload>(JsonOptions);
+                return (true, payloadEl.Deserialize<CloudSyncPayload>(JsonOptions));
             }
-            return null;
+            return (true, null);
         }
         catch (Exception ex)
         {
             SecureLogger.Warn("SyncClient", $"FetchCloudSync failed: {ex.Message}");
-            return null;
+            return (false, null);
         }
     }
 
-    public async Task<bool> PushCloudSyncAsync(
+    public async Task<(bool Ok, bool PermanentReject)> PushCloudSyncAsync(
         string syncId,
         string pcDeviceId,
         CloudSyncPayload payload,
@@ -249,15 +275,26 @@ public sealed class PairingAndSyncClient
             if (res.StatusCode == System.Net.HttpStatusCode.Forbidden)
             {
                 var body = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                if (body.Contains("SESSION_REVOKED", StringComparison.OrdinalIgnoreCase))
+                if (body.Contains("SESSION_REVOKED", StringComparison.OrdinalIgnoreCase) ||
+                    body.Contains("DEVICE_BANNED", StringComparison.OrdinalIgnoreCase) ||
+                    body.Contains("IP_BANNED", StringComparison.OrdinalIgnoreCase))
+                {
                     Core.AppServices.Current?.AccessGate.LockApp();
+                    return (false, true);
+                }
             }
-            return res.IsSuccessStatusCode;
+            if (res.StatusCode == System.Net.HttpStatusCode.RequestEntityTooLarge ||
+                res.StatusCode == System.Net.HttpStatusCode.BadRequest)
+            {
+                SecureLogger.Warn("SyncClient", $"PushCloudSync permanently rejected with HTTP {(int)res.StatusCode}");
+                return (false, true);
+            }
+            return (res.IsSuccessStatusCode, false);
         }
         catch (Exception ex)
         {
             SecureLogger.Warn("SyncClient", $"PushCloudSync failed: {ex.Message}");
-            return false;
+            return (false, false);
         }
     }
 

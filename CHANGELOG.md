@@ -4,6 +4,22 @@ All notable architectural milestones, performance optimizations, and visual upda
 
 ---
 
+### What's New in StreamHub v4.8.471 (Android + Windows PC) 🚀
+
+- 🔒 **Cloudflare Worker Auth, Ban & Sync Hardening (`cloudflare/worker.js`, `AccessGateManager.kt`, `AccessGateService.cs`, `CloudSyncManager.kt`, `ProfileAndSyncService.cs`, `PcPairingManager.kt`, `ImageDiskCacheService.cs`)**:
+  - Auto-renews unrevoked permanent (`owner_` / `vip_perm_`) sync tokens past 90-day expiry via `GET /api/pair/session-check` instead of false-locking devices.
+  - Enforced `isSessionTokenRevoked` on `/api/catalog`, admin routes, and voucher QR pairing, blocked IDOR session termination on `DELETE /api/pair/sessions/:pcDeviceId`, cleaned up `linked_pcs` on voucher delete, and removed `cacheTtl: 60` lag on `catalog_version`.
+  - Fixed Android ↔ Windows cross-device episode number reconciliation on `WatchHistory` sync, added `userStats` pushback when local stats are newer/higher, enforced <128 KB payload trimming with compressed avatars, evicted corrupted cached `data:image/` avatars on Windows, and capped idle QR auto-refreshes.
+- 📱 **Android Player, Downloads, Gestures & UI Stability (`StreamPlayerViewModel.kt`, `AudioDelayAudioProcessor.kt`, `SmartMatroskaExtractor.kt`, `DownloadManager.kt`, `HttpRangeResumeEngine.kt`, `PlayerGesturesHandler.kt`, `MpvSeekbar.kt`, `PlayerSubtitlesEngine.kt`, `MainActivity.kt`, `TrailerPlayerDialog.kt`, `LinkPcDeviceDialog.kt`)**:
+  - Wired external audio track loading (`MergingMediaSource`), fixed `AudioDelayAudioProcessor` memory allocation + negative delay sync, prevented duplicate `LoudnessEnhancer` attachment, and isolated `StreamPreloadManager` HTTP calls onto its own dispatcher.
+  - Hardened background download resume/Wi-Fi-only checks, `DownloadActionReceiver` initialization, `HttpRangeResumeEngine` WakeLock/job handoff, and `SmartMatroskaExtractor` seeks & scheme normalization.
+  - Fixed stale gesture callbacks, seekbar cancel/dispose scrubbing locks, subtitle drag relayout & delayed cue drops, deep-link gating (`offline:` support + Splash/AccessGate wait), CameraX teardown/stride decoding, and trailer WebView fullscreen reuse.
+- 🖥️ **Windows PC Engine, Cache, Window & Shell Stability (`LocalStreamCacheServer.cs`, `DownloadManagerService.cs`, `MpvPlayerEngine.cs`, `MainWindow.xaml.cs`, `WindowBackdropHelper.cs`, `PlayerPage.xaml.cs`, `MiniPlayerWindow.xaml.cs`, `TrailerPlayerDialog.cs`, `MediaShelfRow.xaml.cs`, `ClickableSurface.cs`, `MainShellPage.xaml.cs`)**:
+  - Eliminated UI-thread shutdown hangs in cache server/download disposal and fast-dismiss `TrailerPlayerDialog` `ObjectDisposedException`.
+  - Synchronized `ColdOpenFromZeroAsync` metadata writes, guarded minimized `-32000` bounds & fullscreen Always-On-Top restore, prevented overlay/pill collisions, synced `SetMute` & mini-player pause SMTC state, cleared virtualized hover states, and refreshed all cached shell tabs cleanly on navigation return.
+
+---
+
 ### What's New in StreamHub v4.8.470 (Android + Windows PC) 🚀
 
 - 🛡️ **Device & VIP Audit v2 Enrichment & Global Ban Enforcement (`cloudflare/worker.js`, `DeviceAuditManager.kt`, `DeviceAuditDialog.kt`, `CloudSyncManager.kt`, `CloudflareCatalogClient.cs`, `PairingAndSyncClient.cs`)**:

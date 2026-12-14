@@ -212,9 +212,12 @@ public static partial class FranchiseService
             c.RelatedMediaIds.Contains(current.Id) ||
             current.RelatedMediaIds.Contains(c.Id)).ToList();
 
-        if (matches.Count == 0) return new List<MediaItem> { current };
+        if (!matches.Any(m => string.Equals(m.Id, current.Id, StringComparison.OrdinalIgnoreCase)))
+            matches.Add(current);
 
         return matches
+            .GroupBy(m => m.Id, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
             .OrderBy(GetChronologicalScore)
             .ThenBy(i => int.TryParse(i.ReleaseYear, out var y) ? y : 9999)
             .ThenBy(i => i.Title, StringComparer.OrdinalIgnoreCase)

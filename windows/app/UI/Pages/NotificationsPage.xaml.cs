@@ -140,6 +140,13 @@ public sealed partial class NotificationsPage : Page
     private void OnInboxUpdated() => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) RefreshList(); });
     private void OnMyListUpdated() => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) RefreshList(); });
 
+    public void RefreshOnShellReturn()
+    {
+        if (!IsLoaded) return;
+        SyncPrefsUi();
+        RefreshList();
+    }
+
     private void SyncPrefsUi()
     {
         _suppressPrefSync = true;

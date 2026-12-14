@@ -153,7 +153,10 @@ fun MpvPlayerSheet(
     }
 
     val internalOnDismissRequest = {
-        if (anchoredDraggableState.targetValue == 0) {
+        if (anchoredDraggableState.currentValue == 1 && anchoredDraggableState.targetValue == 0) {
+            backgroundAlpha = 0f
+            latestOnDismissRequest()
+        } else if (anchoredDraggableState.targetValue == 0) {
             scope.launch {
                 backgroundAlpha = 0f
                 anchoredDraggableState.animateTo(1)

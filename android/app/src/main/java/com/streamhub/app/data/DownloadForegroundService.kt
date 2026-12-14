@@ -121,6 +121,7 @@ class DownloadForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        isRunning = false
         releaseLocks()
         super.onDestroy()
     }
