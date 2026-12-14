@@ -166,7 +166,12 @@ public sealed class AccessGateService
                     deviceId,
                     data.SyncToken,
                     _adminGate.GetValidAdminToken(),
-                    ct).ConfigureAwait(false);
+                    ct,
+                    freshTok =>
+                    {
+                        _vault.Update(v => v.SyncToken = freshTok);
+                        SyncToken = freshTok;
+                    }).ConfigureAwait(false);
                 if (!stillActive)
                 {
                     SecureLogger.Warn("AccessGate", "PC session was unlinked/terminated remotely — locking app.");
@@ -209,6 +214,15 @@ public sealed class AccessGateService
                 return new VoucherVerificationResult.Error("Too many attempts. Please wait a minute.");
             if (serverAuth.ErrorCode is "SERVER_AUTH_NOT_CONFIGURED" or "WORKER_UPGRADE_REQUIRED")
                 return new VoucherVerificationResult.Error("Server authentication is not configured yet on Cloudflare Worker.");
+            if (string.Equals(serverAuth.ErrorCode, "DEVICE_BANNED", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(serverAuth.ErrorCode, "SESSION_REVOKED", StringComparison.OrdinalIgnoreCase))
+                return new VoucherVerificationResult.Error("This device has been banned by the owner.");
+            if (string.Equals(serverAuth.ErrorCode, "IP_BANNED", StringComparison.OrdinalIgnoreCase))
+                return new VoucherVerificationResult.Error("This network IP has been banned by the owner.");
+            if (serverAuth.ErrorCode.StartsWith("VIP_DEVICE_LIMIT_REACHED", StringComparison.OrdinalIgnoreCase))
+                return new VoucherVerificationResult.Error("Permanent VIP device limit reached. Contact @Fil3Stor3_bot for access.");
+            if (string.Equals(serverAuth.ErrorCode, "INVALID_DEVICE_ID", StringComparison.OrdinalIgnoreCase))
+                return new VoucherVerificationResult.Error("Device verification failed. Please restart the app.");
         }
 
         // 2. Redeem single-device 30-day VIP voucher on Cloudflare Worker

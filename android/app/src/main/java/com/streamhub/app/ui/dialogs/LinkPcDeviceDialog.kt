@@ -264,9 +264,16 @@ private fun QrCameraScannerPreview(
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val reader = remember { MultiFormatReader() }
     var lastScanned by remember { mutableStateOf("") }
+    var boundCameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var isDisposed by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
-        onDispose { analysisExecutor.shutdown() }
+        onDispose {
+            isDisposed = true
+            runCatching { boundCameraProvider?.unbindAll() }
+            boundCameraProvider = null
+            analysisExecutor.shutdown()
+        }
     }
 
     AndroidView(
@@ -275,7 +282,9 @@ private fun QrCameraScannerPreview(
             val previewView = PreviewView(ctx)
             val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
             cameraProviderFuture.addListener({
-                val cameraProvider = cameraProviderFuture.get()
+                if (isDisposed) return@addListener
+                val cameraProvider = runCatching { cameraProviderFuture.get() }.getOrNull() ?: return@addListener
+                boundCameraProvider = cameraProvider
                 val preview = Preview.Builder().build().also {
                     it.setSurfaceProvider(previewView.surfaceProvider)
                 }
@@ -285,7 +294,7 @@ private fun QrCameraScannerPreview(
                     .also { imgAnalysis ->
                         imgAnalysis.setAnalyzer(analysisExecutor) { image ->
                             try {
-                                if (!isPaused) {
+                                if (!isPaused && !isDisposed) {
                                     decodeQrFromImage(image, reader)?.let { decoded ->
                                         if (decoded != lastScanned) {
                                             lastScanned = decoded
@@ -317,17 +326,43 @@ private fun QrCameraScannerPreview(
 private fun decodeQrFromImage(image: ImageProxy, reader: MultiFormatReader): String? {
     val plane = image.planes.firstOrNull() ?: return null
     val buffer = plane.buffer
-    val bytes = ByteArray(buffer.remaining())
-    buffer.get(bytes)
+    val width = image.width
+    val height = image.height
+    val rowStride = plane.rowStride
+    val pixelStride = plane.pixelStride
+
+    val bytes = if (pixelStride == 1 && rowStride == width) {
+        ByteArray(buffer.remaining()).also { buffer.get(it) }
+    } else {
+        val out = ByteArray(width * height)
+        val rowData = ByteArray(rowStride)
+        for (row in 0 until height) {
+            val bytesToRead = minOf(rowStride, buffer.remaining())
+            if (bytesToRead <= 0) break
+            buffer.get(rowData, 0, bytesToRead)
+            val destOffset = row * width
+            if (pixelStride == 1) {
+                System.arraycopy(rowData, 0, out, destOffset, minOf(width, bytesToRead))
+            } else {
+                for (col in 0 until width) {
+                    val srcIdx = col * pixelStride
+                    if (srcIdx < bytesToRead) {
+                        out[destOffset + col] = rowData[srcIdx]
+                    }
+                }
+            }
+        }
+        out
+    }
 
     val source = PlanarYUVLuminanceSource(
         bytes,
-        image.width,
-        image.height,
+        width,
+        height,
         0,
         0,
-        image.width,
-        image.height,
+        width,
+        height,
         false
     )
     return try {

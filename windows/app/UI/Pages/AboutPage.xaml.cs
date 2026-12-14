@@ -92,15 +92,23 @@ public sealed partial class AboutPage : Page
             $"Protocol: Cloudflare Anycast + 2 MB TCP Window\n" +
             $"Storage: DPAPI Local Vault + Edge KV";
 
-        var pkg = new DataPackage();
-        pkg.SetText(summary);
-        Clipboard.SetContent(pkg);
-        CopyDiagBtn.Content = "Copied ✓";
-        DispatcherQueue.TryEnqueue(async () =>
+        try
         {
-            await System.Threading.Tasks.Task.Delay(1800);
-            CopyDiagBtn.Content = "Copy Info";
-        });
+            var pkg = new DataPackage();
+            pkg.SetText(summary);
+            Clipboard.SetContent(pkg);
+            CopyDiagBtn.Content = "Copied ✓";
+            DispatcherQueue.TryEnqueue(async () =>
+            {
+                try
+                {
+                    await System.Threading.Tasks.Task.Delay(1800);
+                    if (IsLoaded) CopyDiagBtn.Content = "Copy Info";
+                }
+                catch { }
+            });
+        }
+        catch { }
     }
 
     private void OnPageKeyDown(object sender, KeyRoutedEventArgs e)

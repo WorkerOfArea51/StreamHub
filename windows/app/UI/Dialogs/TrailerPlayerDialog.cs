@@ -44,13 +44,18 @@ public static class TrailerPlayerDialog
         var cleanId = CleanYouTubeId(videoIdOrUrl);
         if (string.IsNullOrEmpty(cleanId)) return;
 
-        bool isDirectNonYtUrl = videoIdOrUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+        bool isDirectNonYtUrl = Uri.TryCreate(videoIdOrUrl, UriKind.Absolute, out var directUri)
+            && (directUri.Scheme == Uri.UriSchemeHttp || directUri.Scheme == Uri.UriSchemeHttps)
             && !videoIdOrUrl.Contains("youtube", StringComparison.OrdinalIgnoreCase)
             && !videoIdOrUrl.Contains("youtu.be", StringComparison.OrdinalIgnoreCase);
 
-        var watchUrl = videoIdOrUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)
-            ? videoIdOrUrl
+        var watchUrl = Uri.TryCreate(videoIdOrUrl, UriKind.Absolute, out var rawUri)
+            && (rawUri.Scheme == Uri.UriSchemeHttp || rawUri.Scheme == Uri.UriSchemeHttps)
+            ? rawUri.AbsoluteUri
             : $"https://www.youtube.com/watch?v={Uri.EscapeDataString(cleanId)}";
+
+        var encodedFrameSrc = System.Net.WebUtility.HtmlEncode(isDirectNonYtUrl ? directUri!.AbsoluteUri : string.Empty);
+        var jsSafeVideoId = System.Text.Json.JsonSerializer.Serialize(cleanId);
 
         var trailerDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "StreamHubTrailerHost");
         System.IO.Directory.CreateDirectory(trailerDir);
@@ -60,7 +65,7 @@ public static class TrailerPlayerDialog
                 <!DOCTYPE html><html><head><meta charset="utf-8"/>
                 <style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;background:#000;border:0;overflow:hidden;}</style>
                 </head><body>
-                <iframe src="{{videoIdOrUrl}}" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>
+                <iframe src="{{encodedFrameSrc}}" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>
                 </body></html>
                 """
             : $$"""
@@ -75,7 +80,7 @@ public static class TrailerPlayerDialog
                     new YT.Player('ytplayer', {
                       width: '100%', height: '100%',
                       host: 'https://www.youtube-nocookie.com',
-                      videoId: '{{cleanId}}',
+                      videoId: {{jsSafeVideoId}},
                       playerVars: { autoplay: 1, rel: 0, modestbranding: 1, fs: 1 },
                       events: {
                         onReady: function() { window.chrome?.webview?.postMessage('ready'); },
@@ -134,7 +139,7 @@ public static class TrailerPlayerDialog
             Background = new SolidColorBrush(ColorHelper.FromArgb(30, 255, 255, 255)),
             BorderThickness = new Thickness(0), FontSize = 12
         };
-        extBtn.Click += async (_, _) => await global::Windows.System.Launcher.LaunchUriAsync(new Uri(watchUrl));
+        extBtn.Click += async (_, _) => { try { await global::Windows.System.Launcher.LaunchUriAsync(new Uri(watchUrl)); } catch { } };
         actions.Children.Add(extBtn);
 
         var closeBtn = new Button
@@ -177,7 +182,7 @@ public static class TrailerPlayerDialog
             CornerRadius = new CornerRadius(10), Padding = new Thickness(18, 9, 18, 9),
             HorizontalAlignment = HorizontalAlignment.Center
         };
-        fallbackLaunchBtn.Click += async (_, _) => await global::Windows.System.Launcher.LaunchUriAsync(new Uri(watchUrl));
+        fallbackLaunchBtn.Click += async (_, _) => { try { await global::Windows.System.Launcher.LaunchUriAsync(new Uri(watchUrl)); } catch { } };
         fallbackBox.Children.Add(fallbackLaunchBtn);
 
         webView.NavigationCompleted += (_, _) => loadingRing.IsActive = false;
@@ -206,14 +211,17 @@ public static class TrailerPlayerDialog
         stage.Child = stageGrid;
         root.Children.Add(stage);
 
+        var closeAccel = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = global::Windows.System.VirtualKey.Escape };
+        closeAccel.Invoked += (_, e) => { e.Handled = true; try { dialog.Hide(); } catch { } };
+        root.KeyboardAccelerators.Add(closeAccel);
         dialog.Content = root;
-        using var closeCts = new CancellationTokenSource();
+        var dialogClosed = false;
         dialog.Opened += async (_, _) =>
         {
             try
             {
                 await webView.EnsureCoreWebView2Async();
-                if (closeCts.IsCancellationRequested || webView.CoreWebView2 is null) return;
+                if (dialogClosed || webView.CoreWebView2 is null) return;
                 webView.CoreWebView2.SetVirtualHostNameToFolderMapping(
                     "streamhub-trailer.local",
                     trailerDir,
@@ -222,7 +230,7 @@ public static class TrailerPlayerDialog
             }
             catch
             {
-                if (!closeCts.IsCancellationRequested)
+                if (!dialogClosed)
                 {
                     loadingRing.IsActive = false;
                     fallbackBox.Visibility = Visibility.Visible;
@@ -231,7 +239,7 @@ public static class TrailerPlayerDialog
         };
         dialog.Closed += (_, _) =>
         {
-            closeCts.Cancel();
+            dialogClosed = true;
             try { webView.Close(); } catch { }
         };
 

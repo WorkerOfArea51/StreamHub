@@ -30,18 +30,25 @@ public sealed class LocalStreamCacheServer : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<string, StreamMeta> _metaCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTimeOffset> _safeHostCache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _urlMetaLocks = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _chunkWriteLocks = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim[] _metaStripes = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private readonly SemaphoreSlim[] _chunkStripes = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
     private readonly ConcurrentDictionary<string, int> _activeEntryRefs = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _pruneGate = new(1, 1);
     private readonly SemaphoreSlim _diskWriteGate = new(4, 4);
     private readonly SemaphoreSlim _concurrencyGate = new(24, 24);
     private readonly string _loopbackToken;
     private readonly TcpListener _listener;
+    private Task? _acceptLoopTask;
     private volatile bool _pendingClearRequested;
     private volatile bool _disposed;
     private int _pruneCounter;
     private long _lastPruneTicks;
+
+    private SemaphoreSlim GetMetaStripe(string key) =>
+        _metaStripes[(key.GetHashCode(StringComparison.OrdinalIgnoreCase) & 0x7FFFFFFF) % _metaStripes.Length];
+
+    private SemaphoreSlim GetChunkStripe(string key) =>
+        _chunkStripes[(key.GetHashCode(StringComparison.OrdinalIgnoreCase) & 0x7FFFFFFF) % _chunkStripes.Length];
 
     private sealed record StreamMeta(long TotalLength, string ContentType);
 
@@ -74,7 +81,7 @@ public sealed class LocalStreamCacheServer : IDisposable
         _listener = new TcpListener(IPAddress.Loopback, 0);
         _listener.Start(64);
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
-        _ = AcceptLoopAsync(_cts.Token);
+        _acceptLoopTask = AcceptLoopAsync(_cts.Token);
         EnforcePoliciesNow();
     }
 
@@ -470,28 +477,49 @@ public sealed class LocalStreamCacheServer : IDisposable
         var upRange = reqEndOpt.HasValue
             ? new RangeHeaderValue(0, reqEndOpt.Value)
             : new RangeHeaderValue(0, null);
-        using var resp = await SendUpstreamWithSafeRedirectsAsync(url, upRange, hdrCts.Token).ConfigureAwait(false);
-        if (!resp.IsSuccessStatusCode)
-            throw new UpstreamHttpException(resp.StatusCode, $"Upstream cold-open status {(int)resp.StatusCode}");
+        var gate = GetMetaStripe(url);
+        HttpResponseMessage? resp = null;
+        string mime;
+        long totalLen;
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            resp = await SendUpstreamWithSafeRedirectsAsync(url, upRange, hdrCts.Token).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+                throw new UpstreamHttpException(resp.StatusCode, $"Upstream cold-open status {(int)resp.StatusCode}");
 
-        long totalLen = resp.Content.Headers.ContentRange?.Length
-            ?? resp.Content.Headers.ContentLength
-            ?? 0L;
-        if (totalLen <= 0)
-            throw new UpstreamHttpException(HttpStatusCode.BadGateway, "Upstream omitted Content-Length/Content-Range");
+            long? fullTotal = resp.Content.Headers.ContentRange?.Length
+                ?? (resp.StatusCode == HttpStatusCode.OK ? resp.Content.Headers.ContentLength : null);
+            if (fullTotal is not > 0)
+                throw new UpstreamHttpException(HttpStatusCode.BadGateway, "Upstream omitted Content-Length/Content-Range");
+            totalLen = fullTotal.Value;
 
-        var mime = resp.Content.Headers.ContentType?.MediaType ?? "video/x-matroska";
-        if (IsInvalidMediaContentType(mime))
-            throw new UpstreamHttpException(HttpStatusCode.BadGateway, $"Upstream returned non-media content-type ({mime})");
-        var meta = new StreamMeta(totalLen, mime);
-        await SaveResolvedMetaAsync(url, entryDir, meta, ct).ConfigureAwait(false);
+            mime = resp.Content.Headers.ContentType?.MediaType ?? "video/x-matroska";
+            if (IsInvalidMediaContentType(mime))
+                throw new UpstreamHttpException(HttpStatusCode.BadGateway, $"Upstream returned non-media content-type ({mime})");
 
-        long end = reqEndOpt.HasValue ? Math.Min(totalLen - 1, reqEndOpt.Value) : totalLen - 1;
-        await WriteResponseHeadersAsync(outStream, isExplicitRange, mime, 0, end, totalLen, keepAlive, ct).ConfigureAwait(false);
-        markHeadersSent();
+            var meta = new StreamMeta(totalLen, mime);
+            await SaveResolvedMetaAsync(url, entryDir, meta, ct).ConfigureAwait(false);
+        }
+        catch
+        {
+            resp?.Dispose();
+            throw;
+        }
+        finally
+        {
+            gate.Release();
+        }
 
-        Directory.CreateDirectory(entryDir);
-        await PumpAndTeeResponseAsync(resp, totalLen, 0, end, end, 0, outStream, entryDir, ct).ConfigureAwait(false);
+        using (resp)
+        {
+            long end = reqEndOpt.HasValue ? Math.Min(totalLen - 1, reqEndOpt.Value) : totalLen - 1;
+            await WriteResponseHeadersAsync(outStream, isExplicitRange, mime, 0, end, totalLen, keepAlive, ct).ConfigureAwait(false);
+            markHeadersSent();
+
+            Directory.CreateDirectory(entryDir);
+            await PumpAndTeeResponseAsync(resp, totalLen, 0, end, end, 0, outStream, entryDir, ct).ConfigureAwait(false);
+        }
     }
 
     private async Task<StreamMeta?> ResolveMetaAsync(string url, CancellationToken ct)
@@ -500,7 +528,7 @@ public sealed class LocalStreamCacheServer : IDisposable
         if (cached is not null) return cached;
 
         var entryDir = GetEntryDir(url);
-        var gate = _urlMetaLocks.GetOrAdd(url, _ => new SemaphoreSlim(1, 1));
+        var gate = GetMetaStripe(url);
         await gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -515,7 +543,7 @@ public sealed class LocalStreamCacheServer : IDisposable
                 throw new UpstreamHttpException(resp.StatusCode, $"Upstream status {(int)resp.StatusCode}");
 
             long totalLen = resp.Content.Headers.ContentRange?.Length
-                ?? resp.Content.Headers.ContentLength
+                ?? (resp.StatusCode == HttpStatusCode.OK ? resp.Content.Headers.ContentLength : null)
                 ?? 0L;
             var mime = resp.Content.Headers.ContentType?.MediaType ?? "video/x-matroska";
             if (IsInvalidMediaContentType(mime))
@@ -529,7 +557,6 @@ public sealed class LocalStreamCacheServer : IDisposable
         finally
         {
             gate.Release();
-            if (_urlMetaLocks.Count > 512) _urlMetaLocks.TryRemove(url, out _);
         }
     }
 
@@ -728,7 +755,7 @@ public sealed class LocalStreamCacheServer : IDisposable
     {
         await _diskWriteGate.WaitAsync().ConfigureAwait(false);
         string blkPath = Path.Combine(entryDir, $"{chunkIdx:D8}.blk");
-        var chunkLock = _chunkWriteLocks.GetOrAdd(blkPath, _ => new SemaphoreSlim(1, 1));
+        var chunkLock = GetChunkStripe(blkPath);
         await chunkLock.WaitAsync().ConfigureAwait(false);
         var tmp = $"{blkPath}.{Guid.NewGuid():N}.tmp";
         try
@@ -753,15 +780,6 @@ public sealed class LocalStreamCacheServer : IDisposable
         {
             chunkLock.Release();
             _diskWriteGate.Release();
-            if (_chunkWriteLocks.Count > 512)
-            {
-                foreach (var k in _chunkWriteLocks.Keys)
-                {
-                    if (_chunkWriteLocks.TryGetValue(k, out var s) && s.CurrentCount == 1)
-                        _chunkWriteLocks.TryRemove(new KeyValuePair<string, SemaphoreSlim>(k, s));
-                    if (_chunkWriteLocks.Count <= 256) break;
-                }
-            }
         }
     }
 
@@ -783,7 +801,8 @@ public sealed class LocalStreamCacheServer : IDisposable
         while (remaining > 0)
         {
             int n = await fs.ReadAsync(buf.AsMemory(0, Math.Min(buf.Length, remaining)), ct).ConfigureAwait(false);
-            if (n <= 0) break;
+            if (n <= 0)
+                throw new EndOfStreamException($"Cached block ended early ({count - remaining}/{count}): {filePath}");
             await outStream.WriteAsync(buf.AsMemory(0, n), ct).ConfigureAwait(false);
             remaining -= n;
         }
@@ -988,7 +1007,14 @@ public sealed class LocalStreamCacheServer : IDisposable
         _disposed = true;
         try { _cts.Cancel(); } catch { }
         try { _listener.Stop(); } catch { }
-        _urlMetaLocks.Clear();
-        _chunkWriteLocks.Clear();
+        var acceptTask = _acceptLoopTask;
+        _ = Task.Run(async () =>
+        {
+            if (acceptTask is not null)
+            {
+                try { await Task.WhenAny(acceptTask, Task.Delay(1500)).ConfigureAwait(false); } catch { }
+            }
+            try { _cts.Dispose(); } catch { }
+        });
     }
 }

@@ -24,6 +24,7 @@ public static class ImageDiskCacheService
     private static readonly ConcurrentDictionary<string, Task<string?>> InFlight = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, Uri> VerifiedCacheUris = new(StringComparer.OrdinalIgnoreCase);
     private static int _pruneCounter;
+    private static int _isPruning;
 
     // Dedicated attached property avoids clobbering FrameworkElement.Tag used by shelf/card click handlers
     private static readonly DependencyProperty BoundUrlProperty = DependencyProperty.RegisterAttached(
@@ -54,7 +55,9 @@ public static class ImageDiskCacheService
     public static bool TryGetCachedFileUri(string? url, out Uri? localUri)
     {
         localUri = null;
-        if (string.IsNullOrWhiteSpace(url) || !url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(url) ||
+            (!url.StartsWith("http", StringComparison.OrdinalIgnoreCase) &&
+             !url.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase)))
             return false;
 
         if (VerifiedCacheUris.TryGetValue(url, out var cached) && cached is not null)
@@ -118,6 +121,19 @@ public static class ImageDiskCacheService
             return;
 
         target.SetValue(BoundUrlProperty, url);
+        if (url.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase))
+        {
+            if (TryGetCachedFileUri(url, out var cachedDataUri) && cachedDataUri is not null)
+            {
+                target.Source = CreateSizedBitmap(cachedDataUri, target);
+                return;
+            }
+            target.Source = null;
+            var dq = target.DispatcherQueue ?? DispatcherQueue.GetForCurrentThread();
+            var wt = new WeakReference<Image>(target);
+            _ = EnsureDataUriCachedAndBindAsync(wt, url, dq);
+            return;
+        }
         if (!url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
         {
             target.Source = Uri.TryCreate(url, UriKind.Absolute, out var u) ? CreateSizedBitmap(u, target) : null;
@@ -135,7 +151,8 @@ public static class ImageDiskCacheService
 
         // Fast initial load while atomically caching to SSD for instant subsequent views + Storage stats
         var queue = target.DispatcherQueue ?? DispatcherQueue.GetForCurrentThread();
-        _ = EnsureCachedAndBindAsync(target, url, queue);
+        var weakTarget = new WeakReference<Image>(target);
+        _ = EnsureCachedAndBindAsync(weakTarget, url, queue);
     }
 
     private static void OnTargetImageFailed(object sender, ExceptionRoutedEventArgs e)
@@ -143,7 +160,9 @@ public static class ImageDiskCacheService
         if (sender is not Image img) return;
         var failedUrl = img.GetValue(BoundUrlProperty) as string;
         img.Source = null;
-        if (!string.IsNullOrWhiteSpace(failedUrl) && failedUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrWhiteSpace(failedUrl) &&
+            (failedUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase) ||
+             failedUrl.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase)))
         {
             VerifiedCacheUris.TryRemove(failedUrl, out _);
             // Evict corrupted cached file off the UI thread so the next view can retry cleanly
@@ -159,7 +178,7 @@ public static class ImageDiskCacheService
         }
     }
 
-    private static async Task EnsureCachedAndBindAsync(Image target, string url, DispatcherQueue? queue)
+    private static async Task EnsureCachedAndBindAsync(WeakReference<Image> weakTarget, string url, DispatcherQueue? queue)
     {
         var localPath = await GetOrDownloadPathAsync(url).ConfigureAwait(false);
         var uri = !string.IsNullOrWhiteSpace(localPath) && File.Exists(localPath)
@@ -169,7 +188,43 @@ public static class ImageDiskCacheService
 
         queue.TryEnqueue(() =>
         {
-            if (Equals(target.GetValue(BoundUrlProperty), url))
+            if (weakTarget.TryGetTarget(out var target) && Equals(target.GetValue(BoundUrlProperty), url))
+                target.Source = CreateSizedBitmap(uri, target);
+        });
+    }
+
+    private static async Task EnsureDataUriCachedAndBindAsync(WeakReference<Image> weakTarget, string dataUri, DispatcherQueue? queue)
+    {
+        if (queue is null) return;
+        var localPath = await Task.Run(() =>
+        {
+            try
+            {
+                var path = GetCachePathForUrl(dataUri);
+                if (File.Exists(path) && new FileInfo(path).Length > 64)
+                    return path;
+                int commaIdx = dataUri.IndexOf(',');
+                if (commaIdx <= 0 || commaIdx >= dataUri.Length - 1) return null;
+                var bytes = Convert.FromBase64String(dataUri[(commaIdx + 1)..]);
+                if (bytes.Length <= 64) return null;
+                Directory.CreateDirectory(CacheDirectory);
+                var tmp = path + ".tmp." + Guid.NewGuid().ToString("N")[..6];
+                File.WriteAllBytes(tmp, bytes);
+                File.Move(tmp, path, overwrite: true);
+                VerifiedCacheUris[dataUri] = new Uri(path);
+                return path;
+            }
+            catch
+            {
+                return null;
+            }
+        }).ConfigureAwait(false);
+
+        if (string.IsNullOrWhiteSpace(localPath) || !File.Exists(localPath)) return;
+        var uri = new Uri(localPath);
+        queue.TryEnqueue(() =>
+        {
+            if (weakTarget.TryGetTarget(out var target) && Equals(target.GetValue(BoundUrlProperty), dataUri))
                 target.Source = CreateSizedBitmap(uri, target);
         });
     }
@@ -202,6 +257,7 @@ public static class ImageDiskCacheService
             var tmp = finalPath + ".tmp." + Guid.NewGuid().ToString("N")[..6];
             await File.WriteAllBytesAsync(tmp, bytes, cts.Token).ConfigureAwait(false);
             File.Move(tmp, finalPath, overwrite: true);
+            if (VerifiedCacheUris.Count > 1000) VerifiedCacheUris.Clear();
             VerifiedCacheUris[url] = new Uri(finalPath);
 
             if (Interlocked.Increment(ref _pruneCounter) % 40 == 0)
@@ -220,6 +276,7 @@ public static class ImageDiskCacheService
 
     private static void PruneIfOversized()
     {
+        if (Interlocked.Exchange(ref _isPruning, 1) == 1) return;
         _ = Task.Run(() =>
         {
             try
@@ -230,15 +287,36 @@ public static class ImageDiskCacheService
                     .OrderBy(f => f.LastWriteTimeUtc)
                     .ToList();
                 long total = files.Sum(f => f.Length);
+                var cutoffUtc = DateTime.UtcNow.AddSeconds(-10);
+                var removedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var f in files)
                 {
                     if (total <= MaxCacheBytes * 0.8) break;
+                    if (f.LastWriteTimeUtc >= cutoffUtc) continue;
                     var len = f.Length;
-                    f.Delete();
-                    total -= len;
+                    var full = f.FullName;
+                    try
+                    {
+                        f.Delete();
+                        removedPaths.Add(full);
+                        total -= len;
+                    }
+                    catch { }
+                }
+                if (removedPaths.Count > 0)
+                {
+                    foreach (var kv in VerifiedCacheUris)
+                    {
+                        if (kv.Value.IsFile && removedPaths.Contains(kv.Value.LocalPath))
+                            VerifiedCacheUris.TryRemove(kv.Key, out _);
+                    }
                 }
             }
             catch { }
+            finally
+            {
+                Interlocked.Exchange(ref _isPruning, 0);
+            }
         });
     }
 }

@@ -345,8 +345,10 @@ class SmartMatroskaExtractor(
             }
 
             val header = readElementHeader(cuesBytes, cuesStartIdx, cuesBytes.size) ?: return null
+            if (header.third <= 0L) return null
             val contentStart = cuesStartIdx + header.second
-            val contentEnd = minOf(contentStart + header.third.toInt(), cuesBytes.size)
+            val elemSizeInt = header.third.coerceAtMost((cuesBytes.size - contentStart).toLong()).toInt()
+            val contentEnd = minOf(contentStart + elemSizeInt, cuesBytes.size)
 
             val timesUsList = ArrayList<Long>()
             val offsetsList = ArrayList<Long>()
@@ -467,6 +469,8 @@ class SmartMatroskaExtractor(
     @Volatile private var dynamicSeekMap: DynamicMatroskaSeekMap? = null
 
     private var syntheticInput: SyntheticTracksExtractorInput? = null
+    @Volatile private var tracksEnded = false
+    @Volatile private var lastTailFetchSucceeded = false
     private var isFirstRead = true
     private var detectedSplitInfo: SplitSeekHeadInfo? = null
     private var syntheticDataSize: Long = 0L
@@ -479,12 +483,15 @@ class SmartMatroskaExtractor(
 
     override fun init(output: ExtractorOutput) {
         this.rawOutput = output
+        tracksEnded = false
+        lastTailFetchSucceeded = false
         val smartOutput = object : ExtractorOutput {
             override fun track(id: Int, type: Int): TrackOutput {
                 return output.track(id, type)
             }
 
             override fun endTracks() {
+                tracksEnded = true
                 output.endTracks()
             }
 
@@ -535,7 +542,9 @@ class SmartMatroskaExtractor(
     }
 
     override fun seek(position: Long, timeUs: Long) {
-        syntheticInput?.markDone()
+        if (tracksEnded || syntheticInput?.isDone == true) {
+            syntheticInput?.markDone()
+        }
         val dyn = dynamicSeekMap
         needsClusterResync = position > 0L && parsedChunkIndex == null && (dyn?.lastSeekUsedFallback == true)
         delegate.seek(position, timeUs)
@@ -620,7 +629,8 @@ class SmartMatroskaExtractor(
                             val chunkIndex = buildChunkIndexFromCues(
                                 cuesBytes = metadata.cuesBytes,
                                 segmentContentPos = splitInfo.segmentContentPosition,
-                                fileLength = splitInfo.fileLength ?: 0L
+                                fileLength = splitInfo.fileLength ?: 0L,
+                                streamDurationUs = emittedSeekMap?.durationUs?.takeIf { it > 0L }
                             )
                             if (chunkIndex != null) {
                                 resolvedChunkIndex = chunkIndex
@@ -775,7 +785,8 @@ class SmartMatroskaExtractor(
             val chunkIndex = buildChunkIndexFromCues(
                 cuesBytes = metadata.cuesBytes,
                 segmentContentPos = effectiveSplitInfo.segmentContentPosition,
-                fileLength = effectiveFileLength ?: 0L
+                fileLength = effectiveFileLength ?: 0L,
+                streamDurationUs = emittedSeekMap?.durationUs?.takeIf { it > 0L }
             )
             if (chunkIndex != null && chunkIndex.isSeekable) {
                 Log.i(TAG, "Background Cues resolution succeeded: ${chunkIndex.length} keyframes (duration=${chunkIndex.durationUs / 1000} ms). Staged for SeekMap upgrade.")
@@ -786,9 +797,11 @@ class SmartMatroskaExtractor(
                 Log.i(TAG, "Background Cues parsing yielded no seekable keyframes — recorded probedNoCues")
                 putCachedMetadata(uri, probedNoCues = true)
             }
-        } else {
+        } else if (lastTailFetchSucceeded && extractorScope.isActive) {
             Log.i(TAG, "Background Cues fetch yielded no cues payload — recorded probedNoCues")
             putCachedMetadata(uri, probedNoCues = true)
+        } else {
+            Log.w(TAG, "Background Cues probe interrupted/offline — leaving probedNoCues unset for retry")
         }
     }
 
@@ -966,7 +979,8 @@ class SmartMatroskaExtractor(
      */
     private fun probeTotalLengthOverHttp(uri: Uri): Long? {
         if (!extractorScope.isActive) return null
-        if (uri.scheme == "file" || uri.scheme == null) return null
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") return null
         val targetUrl = StreamLinkResolver.toDownloadUrl(uri.toString()).ifBlank { uri.toString() }
         return try {
             val req = Request.Builder()
@@ -1015,9 +1029,11 @@ class SmartMatroskaExtractor(
      */
     private fun fetchRangeBytes(uri: Uri, startByte: Long, endByte: Long?): ByteArray? {
         if (!extractorScope.isActive) return null
-        if (uri.scheme == "file" || uri.scheme == null) {
+        val scheme = uri.scheme?.lowercase()
+        if (scheme == "file" || scheme == null) {
             return fetchLocalFileRange(uri, startByte, endByte)
         }
+        if (scheme != "http" && scheme != "https") return null
         val expectedLen = if (endByte != null && endByte >= startByte) {
             (endByte - startByte + 1).coerceAtMost(16L * 1024 * 1024).toInt()
         } else {
@@ -1270,6 +1286,7 @@ class SmartMatroskaExtractor(
             val endByte = fileLength - 1
             Log.i(TAG, "Tier 2: Tail probe ($sliceSize bytes): $startByte-$endByte")
             val sliceBytes = fetchRangeBytes(uri, startByte, endByte)
+            if (sliceBytes != null) lastTailFetchSucceeded = true
             if (sliceBytes != null && sliceBytes.size >= 128) {
                 val metadata = extractTracksAndCues(sliceBytes, startByte, uri)
                 if (metadata != null && (metadata.cuesBytes != null || metadata.tracksBytes != null)) {

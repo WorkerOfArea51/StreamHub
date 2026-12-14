@@ -202,13 +202,15 @@ public sealed class NotificationInboxService
 
     private void OnCatalogUpdated(IReadOnlyList<MediaItem> items)
     {
-        if (!_prefs.EpisodeAlertsEnabled || items.Count == 0) return;
+        if (items.Count == 0) return;
 
-        var myListIds = _myList.GetAllIds().ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (myListIds.Count == 0) return;
+        var myListIds = _prefs.EpisodeAlertsEnabled
+            ? _myList.GetAllIds().ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         bool changed = false;
+        bool countsChanged = false;
         lock (_lock)
         {
             if (!_state.BaselineInitialized)
@@ -223,8 +225,8 @@ public sealed class NotificationInboxService
             foreach (var item in items)
             {
                 int currentEps = item.Episodes.Count;
-                _state.KnownEpisodeCounts.TryGetValue(item.Id, out int prevEps);
-                if (myListIds.Contains(item.Id) && currentEps > prevEps)
+                bool hadPrev = _state.KnownEpisodeCounts.TryGetValue(item.Id, out int prevEps);
+                if (_prefs.EpisodeAlertsEnabled && hadPrev && myListIds.Contains(item.Id) && currentEps > prevEps)
                 {
                     var nid = $"ep_{item.Id}_{currentEps}";
                     if (!_state.DismissedIds.Contains(nid) && _state.Items.All(x => x.Id != nid))
@@ -243,9 +245,13 @@ public sealed class NotificationInboxService
                         changed = true;
                     }
                 }
-                _state.KnownEpisodeCounts[item.Id] = currentEps;
+                if (!hadPrev || prevEps != currentEps)
+                {
+                    _state.KnownEpisodeCounts[item.Id] = currentEps;
+                    countsChanged = true;
+                }
             }
-            if (changed) Save();
+            if (changed || countsChanged) Save();
         }
         if (changed) InboxUpdated?.Invoke();
     }

@@ -67,6 +67,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -194,6 +196,7 @@ class MainActivity : ComponentActivity() {
      * FIX: Use a single mutableStateOf for the deep link, scoped to the Activity.
      */
     val deepLinkMediaId = mutableStateOf<String?>(null)
+    val openPlayerRequest = mutableStateOf<Pair<String, Int>?>(null)
 
     @Volatile
     var shouldAutoEnterPip: Boolean = false
@@ -204,8 +207,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (savedInstanceState != null) {
             savedInstanceState.getString("deep_link_media_id")?.let { deepLinkMediaId.value = it }
+            val savedPlayerId = savedInstanceState.getString("open_player_media_id")
+            if (!savedPlayerId.isNullOrBlank()) {
+                val savedEpIdx = savedInstanceState.getInt("open_player_ep_idx", 0)
+                openPlayerRequest.value = savedPlayerId to savedEpIdx.coerceAtLeast(0)
+            }
+        } else {
+            handleDeepLink(intent)
         }
-        handleDeepLink(intent)
         if (intent?.getBooleanExtra("open_update_dialog", false) == true) {
             com.streamhub.app.data.AppUpdateManager.requestUpdatePrompt()
         }
@@ -218,6 +227,7 @@ class MainActivity : ComponentActivity() {
             StreamHubTheme {
                 StreamHubApp(
                     deepLinkMediaId = deepLinkMediaId,
+                    openPlayerRequest = openPlayerRequest,
                     windowSizeClass = windowSizeClass
                 )
             }
@@ -256,6 +266,10 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("deep_link_media_id", deepLinkMediaId.value)
+        openPlayerRequest.value?.let { (mediaId, epIdx) ->
+            outState.putString("open_player_media_id", mediaId)
+            outState.putInt("open_player_ep_idx", epIdx)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -268,12 +282,28 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun isValidDeepLinkId(id: String?): Boolean {
+        if (id.isNullOrBlank()) return false
+        if (id.contains("..") || id.contains('/')) return false
+        return id.matches(Regex("^[a-zA-Z0-9_.:-]{1,160}$"))
+    }
+
     private fun handleDeepLink(intent: Intent?) {
         if (intent?.action != Intent.ACTION_VIEW) return
-        val uri: Uri? = intent.data
-        if (uri == null || uri.scheme != "streamhub" || uri.host != "media") return
+        val uri = intent.data ?: return
+        if (uri.scheme == "streamhub" && uri.host == "player") {
+            val mediaId = uri.lastPathSegment
+            val epIdx = uri.getQueryParameter("ep")?.toIntOrNull() ?: com.streamhub.app.player.PlayerHolder.currentEpisodeIndex
+            if (isValidDeepLinkId(mediaId)) {
+                openPlayerRequest.value = mediaId!! to epIdx.coerceAtLeast(0)
+            } else {
+                Log.w(TAG, "Invalid player deep link mediaId rejected: $mediaId")
+            }
+            return
+        }
+        if (uri.scheme != "streamhub" || uri.host != "media") return
         val mediaId = uri.lastPathSegment
-        if (mediaId.isNullOrBlank() || !mediaId.matches(Regex("^[a-zA-Z0-9_-]{1,64}$"))) {
+        if (!isValidDeepLinkId(mediaId)) {
             Log.w(TAG, "Invalid deep link mediaId rejected: $mediaId")
             return
         }
@@ -319,7 +349,8 @@ class MainActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         val player = StreamPlayerViewModel.currentPlayer ?: return
-        if (!player.isPlaying) return
+        val isActiveIntent = player.playWhenReady && player.playbackState != androidx.media3.common.Player.STATE_ENDED
+        if (!isActiveIntent) return
 
         if (shouldAutoEnterPip && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
@@ -328,9 +359,8 @@ class MainActivity : ComponentActivity() {
             } catch (e: Exception) {
                 Log.w(TAG, "PiP entry failed: ${e.message}")
             }
-        } else {
-            // When auto-PiP is disabled or unsupported, leaving the app (pressing home/recents)
-            // auto-pauses playback immediately (YouTube parity).
+        } else if (!com.streamhub.app.player.PlayerHolder.isBackgroundAudioActive) {
+            // When auto-PiP and Background Audio are both disabled, leaving the app auto-pauses playback.
             player.pause()
         }
     }
@@ -409,8 +439,8 @@ class MainActivity : ComponentActivity() {
                 )
             )
 
-            // Play/Pause button — icon depends on current state
-            val isPlaying = player?.isPlaying == true
+            // Play/Pause button — strictly bound to playWhenReady
+            val isPlaying = player?.playWhenReady == true && player.playbackState != androidx.media3.common.Player.STATE_ENDED
             val playPauseDrawable = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
             val playPauseIntent = PendingIntent.getBroadcast(
                 this, 2,
@@ -464,7 +494,8 @@ class MainActivity : ComponentActivity() {
             // Returned from PiP mode to fullscreen/normal mode.
             // Check if player is still actively playing and restore/disable auto-enter accordingly.
             val player = StreamPlayerViewModel.currentPlayer
-            updatePipAutoEnter(player?.isPlaying == true)
+            val isActiveIntent = player?.playWhenReady == true && player.playbackState != androidx.media3.common.Player.STATE_ENDED
+            updatePipAutoEnter(isActiveIntent)
         }
     }
 }
@@ -473,6 +504,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun StreamHubApp(
     deepLinkMediaId: androidx.compose.runtime.MutableState<String?>? = null,
+    openPlayerRequest: androidx.compose.runtime.MutableState<Pair<String, Int>?>? = null,
     windowSizeClass: WindowSizeClass
 ) {
     val navController = rememberNavController()
@@ -482,11 +514,18 @@ fun StreamHubApp(
         repository.connect()
     }
 
-    // FIX: Handle deep link with retry — if the catalog isn't loaded yet, wait for it
-    // instead of dropping the deep link. Previously, if user navigated back before
-    // catalog loaded, the deep link was lost forever.
-    LaunchedEffect(deepLinkMediaId?.value) {
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+    val isAccessKeyUnlockedFlow by com.streamhub.app.data.AccessGateManager.isUnlocked.collectAsState()
+    val isAdminUnlockedFlow by com.streamhub.app.data.AdminManager.isAdminMode.collectAsState()
+    val canHandleDeepLinks = (isAccessKeyUnlockedFlow || isAdminUnlockedFlow) &&
+        currentRoute != null && currentRoute != Screen.Splash.route
+
+    // FIX: Handle deep link with retry & gate behind splash + AccessGate unlock so
+    // navigation neither gets wiped by Splash's popUpTo nor pushed under AccessGateOverlay.
+    LaunchedEffect(deepLinkMediaId?.value, canHandleDeepLinks) {
         val mediaId = deepLinkMediaId?.value ?: return@LaunchedEffect
+        if (!canHandleDeepLinks) return@LaunchedEffect
         // Wait up to 10 seconds for catalog to load before navigating.
         var attempts = 0
         while (repository.catalogState.value is CatalogState.Loading && attempts < 20) {
@@ -496,12 +535,42 @@ fun StreamHubApp(
         if (attempts >= 20) {
             Log.w("StreamHubApp", "Catalog still loading after 10s — navigating anyway with deep link $mediaId")
         }
-        navController.navigate(Screen.Details.createRoute(mediaId))
+        navController.navigate(Screen.Details.createRoute(mediaId)) {
+            launchSingleTop = true
+        }
         deepLinkMediaId.value = null  // Consumed
     }
 
-    val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = navBackStackEntry?.destination?.route
+    LaunchedEffect(openPlayerRequest?.value, canHandleDeepLinks) {
+        val (mediaId, epIdx) = openPlayerRequest?.value ?: return@LaunchedEffect
+        if (!canHandleDeepLinks) return@LaunchedEffect
+        if (!mediaId.startsWith("offline:")) {
+            var attempts = 0
+            while (repository.catalogState.value is CatalogState.Loading && attempts < 20) {
+                delay(500L)
+                attempts++
+            }
+        }
+        val currentEntry = navController.currentBackStackEntry
+        val activeRoute = currentEntry?.destination?.route
+        val currentPlayerMediaId = currentEntry?.arguments?.getString("mediaId")?.let { raw ->
+            runCatching { java.net.URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+        }
+        val currentPlayerEpIdx = currentEntry?.arguments?.getInt("episodeIndex")
+        if (activeRoute == Screen.Player.route) {
+            if (currentPlayerMediaId != mediaId || currentPlayerEpIdx != epIdx) {
+                navController.navigate(Screen.Player.createRoute(mediaId, epIdx)) {
+                    popUpTo(Screen.Player.route) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+        } else {
+            navController.navigate(Screen.Player.createRoute(mediaId, epIdx)) {
+                launchSingleTop = true
+            }
+        }
+        openPlayerRequest.value = null
+    }
 
     val bottomBarScreens = remember {
         listOf(
@@ -940,10 +1009,13 @@ fun StreamHubApp(
                 val playerRouteScope = rememberCoroutineScope()
                 DisposableEffect(playerViewModel, activity) {
                     val collectJob = playerRouteScope.launch {
-                        playerViewModel.uiState.collect { state ->
-                            val autoPip = com.streamhub.app.data.PlayerSettingsManager.settingsFlow.value.autoPiPOnNavigation
-                            activity?.updatePipAutoEnter(state.isPlaying && autoPip)
-                        }
+                        playerViewModel.uiState
+                            .map { it.isPlaying }
+                            .distinctUntilChanged()
+                            .collect { isPlaying ->
+                                val autoPip = com.streamhub.app.data.PlayerSettingsManager.settingsFlow.value.autoPiPOnNavigation
+                                activity?.updatePipAutoEnter(isPlaying && autoPip)
+                            }
                     }
                     onDispose {
                         collectJob.cancel()

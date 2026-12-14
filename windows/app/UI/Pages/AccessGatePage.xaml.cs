@@ -20,6 +20,7 @@ namespace StreamHub.Windows.UI.Pages;
 public sealed partial class AccessGatePage : Page
 {
     private const int DefaultRefreshIntervalSeconds = 240;
+    private const int MaxAutoQrRefreshes = 2;
     private const string TelegramBotUrl = "https://t.me/Fil3Stor3_bot";
 
     private sealed record ActivePairSession(string Token, string PollSecret, DateTimeOffset CreatedUtc, DateTimeOffset ExpiresUtc);
@@ -28,6 +29,7 @@ public sealed partial class AccessGatePage : Page
     private readonly List<ActivePairSession> _recentSessions = new();
     private System.Threading.CancellationTokenSource? _pageCts;
     private int _secondsUntilRefresh = DefaultRefreshIntervalSeconds;
+    private int _autoRefreshCount;
     private int _pollCounter;
     private bool _isRefreshingQr;
     private bool _isPolling;
@@ -50,6 +52,7 @@ public sealed partial class AccessGatePage : Page
         _pageCts?.Dispose();
         _pageCts = new System.Threading.CancellationTokenSource();
         _recentSessions.Clear();
+        _autoRefreshCount = 0;
         _tickTimer.Start();
         _ = RefreshQrCodeAsync();
     }
@@ -63,7 +66,11 @@ public sealed partial class AccessGatePage : Page
         base.OnNavigatedFrom(e);
     }
 
-    private void OnManualRefreshQrClicked(object sender, RoutedEventArgs e) => _ = RefreshQrCodeAsync();
+    private void OnManualRefreshQrClicked(object sender, RoutedEventArgs e)
+    {
+        _autoRefreshCount = 0;
+        _ = RefreshQrCodeAsync();
+    }
 
     private async Task RefreshQrCodeAsync()
     {
@@ -174,8 +181,17 @@ public sealed partial class AccessGatePage : Page
             _secondsUntilRefresh--;
             if (_secondsUntilRefresh <= 0)
             {
-                _secondsUntilRefresh = DefaultRefreshIntervalSeconds;
-                _ = RefreshQrCodeAsync();
+                if (_autoRefreshCount < MaxAutoQrRefreshes)
+                {
+                    _autoRefreshCount++;
+                    _secondsUntilRefresh = DefaultRefreshIntervalSeconds;
+                    _ = RefreshQrCodeAsync();
+                }
+                else
+                {
+                    _secondsUntilRefresh = 0;
+                    QrRefreshCountdownText.Text = "QR idle — click Refresh QR when ready";
+                }
             }
             else
             {
@@ -242,11 +258,13 @@ public sealed partial class AccessGatePage : Page
 
     private async Task AttemptUnlockAsync()
     {
+        var ct = _pageCts?.Token ?? System.Threading.CancellationToken.None;
         var code = CodeInputBox.Password;
         UnlockButton.IsEnabled = false;
         StatusText.Visibility = Visibility.Collapsed;
 
-        var result = await AppServices.Current.AccessGate.VerifyAndUnlockAsync(code);
+        var result = await AppServices.Current.AccessGate.VerifyAndUnlockAsync(code, ct);
+        if (ct.IsCancellationRequested || !IsLoaded) return;
         UnlockButton.IsEnabled = true;
 
         switch (result)

@@ -43,7 +43,15 @@ object AccessGateManager {
 
     private var prefs: SharedPreferences? = null
     private var appContextRef: Context? = null
+    @Volatile
+    private var cachedHashedDeviceId: String = ""
     private val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    fun getCachedDeviceId(): String {
+        if (cachedHashedDeviceId.isNotBlank()) return cachedHashedDeviceId
+        val ctx = appContextRef ?: return ""
+        return VoucherManager.getHashedDeviceId(ctx).also { cachedHashedDeviceId = it }
+    }
 
     @Volatile
     private var failedAttempts = 0
@@ -54,6 +62,7 @@ object AccessGateManager {
         if (prefs != null) return
         val appContext = context.applicationContext
         appContextRef = appContext
+        runCatching { cachedHashedDeviceId = VoucherManager.getHashedDeviceId(appContext) }
         prefs = try {
             val masterKey = androidx.security.crypto.MasterKey.Builder(appContext)
                 .setKeyScheme(androidx.security.crypto.MasterKey.KeyScheme.AES256_GCM)
@@ -109,6 +118,13 @@ object AccessGateManager {
             } else {
                 _isUnlocked.value = true
                 _remainingDays.value = -1
+                managerScope.launch {
+                    val isRevoked = checkPermanentSessionRevoked(appContext)
+                    if (isRevoked) {
+                        Log.w(TAG, "Permanent session revoked/banned on Cloudflare Edge — relocking app.")
+                        lockApp()
+                    }
+                }
             }
         } else {
             _isUnlocked.value = false
@@ -188,6 +204,18 @@ object AccessGateManager {
             if (errMsg == "SERVER_AUTH_NOT_CONFIGURED" || errMsg == "WORKER_UPGRADE_REQUIRED") {
                 return VoucherVerificationResult.Error("Server authentication is not configured on Cloudflare Worker.")
             }
+            if (errMsg.equals("DEVICE_BANNED", ignoreCase = true) || errMsg.equals("SESSION_REVOKED", ignoreCase = true)) {
+                return VoucherVerificationResult.Error("This device has been banned by the owner.")
+            }
+            if (errMsg.equals("IP_BANNED", ignoreCase = true)) {
+                return VoucherVerificationResult.Error("This network IP has been banned by the owner.")
+            }
+            if (errMsg.startsWith("VIP_DEVICE_LIMIT_REACHED", ignoreCase = true)) {
+                return VoucherVerificationResult.Error("Permanent VIP device limit reached. Contact @Fil3Stor3_bot for access.")
+            }
+            if (errMsg.equals("INVALID_DEVICE_ID", ignoreCase = true)) {
+                return VoucherVerificationResult.Error("Device verification failed. Please update or restart the app.")
+            }
         }
 
         // 2. Check 30-Day Single-Device Voucher in Cloudflare Edge KV
@@ -252,10 +280,41 @@ object AccessGateManager {
         return syncId to syncToken
     }
 
+    private fun checkPermanentSessionRevoked(appContext: Context): Boolean {
+        return runCatching {
+            val deviceId = getCachedDeviceId().ifBlank { VoucherManager.getHashedDeviceId(appContext) }
+            val (_, syncToken) = getStoredSyncCredentials()
+            val adminToken = AdminManager.getValidAdminToken().orEmpty()
+            val reqBuilder = okhttp3.Request.Builder()
+                .url("https://${StreamBackendConfig.DEFAULT_STREAMING_HOST}/api/pair/session-check?deviceId=${android.net.Uri.encode(deviceId)}")
+                .header("X-Device-Id", deviceId)
+                .get()
+            if (syncToken.isNotBlank()) reqBuilder.header("X-Sync-Token", syncToken)
+            if (adminToken.isNotBlank()) reqBuilder.header("Authorization", "Bearer $adminToken")
+            com.streamhub.app.data.api.SharedHttpClient.baseClient.newCall(reqBuilder.build()).execute().use { res ->
+                if (res.code == 403) return@use true
+                if (!res.isSuccessful) return@use false
+                val body = res.body?.string().orEmpty()
+                val json = org.json.JSONObject(body.ifBlank { "{}" })
+                val revoked = json.optString("status", "ACTIVE").equals("REVOKED", ignoreCase = true) ||
+                    (json.has("active") && !json.optBoolean("active", true))
+                if (!revoked) {
+                    val freshTok = json.optString("syncToken", "").trim()
+                    if (freshTok.isNotBlank()) {
+                        val (sid, _) = getStoredSyncCredentials()
+                        if (sid.isNotBlank()) storeSyncCredentials(sid, freshTok)
+                    }
+                }
+                revoked
+            }
+        }.getOrDefault(false)
+    }
+
     fun lockApp() {
         _isUnlocked.value = false
         _remainingDays.value = 0
         AdminManager.disableAdmin()
+        CloudSyncManager.resetSyncStateOnLock(appContextRef)
         prefs?.edit()
             ?.putBoolean(KEY_IS_UNLOCKED, false)
             ?.remove(KEY_UNLOCK_TYPE)

@@ -61,6 +61,19 @@ object NetworkMonitor {
     private val _lastReconnectedAt = MutableStateFlow(0L)
     val lastReconnectedAt: StateFlow<Long> = _lastReconnectedAt.asStateFlow()
 
+    fun isWifiConnected(context: Context? = null): Boolean {
+        val cm = connectivityManager
+            ?: (context?.applicationContext?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)
+        if (cm != null) {
+            val active = cm.activeNetwork
+            val caps = active?.let { runCatching { cm.getNetworkCapabilities(it) }.getOrNull() }
+            if (caps != null) {
+                return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+            }
+        }
+        return _networkType.value == NetworkType.WIFI
+    }
+
     private val internetNetworkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             activeNetworks.add(network)

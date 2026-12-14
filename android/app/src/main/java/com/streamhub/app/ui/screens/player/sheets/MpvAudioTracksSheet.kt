@@ -1,6 +1,7 @@
 package com.streamhub.app.ui.screens.player.sheets
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -86,6 +87,9 @@ fun MpvAudioTracksSheet(
     val haptic = LocalHapticFeedback.current
 
     MpvPlayerSheet(onDismissRequest = onDismiss) {
+        BackHandler(enabled = isSettingsOpen) {
+            isSettingsOpen = false
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()

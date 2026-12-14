@@ -131,9 +131,27 @@ fun PlayerGesturesHandler(
     val currentBrightness by rememberUpdatedState(currentBrightnessPercent)
     val currentVolume by rememberUpdatedState(currentVolumePercent)
     val currentSpeedState by rememberUpdatedState(currentSpeed)
+    val currentIsPlaying by rememberUpdatedState(isPlaying)
+    val volumeOnRight by rememberUpdatedState(playerSettings.volumeOnRight)
+    val currentZoomScale by rememberUpdatedState(videoZoomScale)
+    val currentZoomOffsetX by rememberUpdatedState(videoZoomOffsetX)
+    val currentZoomOffsetY by rememberUpdatedState(videoZoomOffsetY)
+    val latestOnZoomChange by rememberUpdatedState(onZoomChange)
     val maxVolumeBoost by rememberUpdatedState(playerSettings.maxVolumeBoostPercent.toFloat())
     val holdTo2X by rememberUpdatedState(playerSettings.holdTo2XEnabled)
     val subDragEnabled by rememberUpdatedState(playerSettings.subtitleVerticalDragEnabled)
+    val latestOnHudPill by rememberUpdatedState(onHudPill)
+    val latestOnSetPlaybackSpeed by rememberUpdatedState(onSetPlaybackSpeed)
+    val latestOnToggleControlsVisibility by rememberUpdatedState(onToggleControlsVisibility)
+    val latestOnTogglePlayPause by rememberUpdatedState(onTogglePlayPause)
+    val latestOnTriggerDoubleTapSeek by rememberUpdatedState(onTriggerDoubleTapSeek)
+    val latestOnUpdateSubtitleConfig by rememberUpdatedState(onUpdateSubtitleConfig)
+    val latestOnBrightnessChange by rememberUpdatedState(onBrightnessChange)
+    val latestOnVolumeChange by rememberUpdatedState(onVolumeChange)
+    val latestOnBrightnessDragStart by rememberUpdatedState(onBrightnessDragStart)
+    val latestOnVolumeDragStart by rememberUpdatedState(onVolumeDragStart)
+    val latestOnBrightnessDragEnd by rememberUpdatedState(onBrightnessDragEnd)
+    val latestOnVolumeDragEnd by rememberUpdatedState(onVolumeDragEnd)
 
     var isMultiTouchActive by remember { mutableStateOf(false) }
     var is2xSpeedHolding by remember { mutableStateOf(false) }
@@ -163,8 +181,8 @@ fun PlayerGesturesHandler(
 
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
-                                if (zoomChange != 1.0f || (videoZoomScale > 1.05f && panChange != Offset.Zero)) {
-                                    val newScale = (videoZoomScale * zoomChange).coerceIn(0.5f, 5.0f)
+                                if (zoomChange != 1.0f || (currentZoomScale > 1.05f && panChange != Offset.Zero)) {
+                                    val newScale = (currentZoomScale * zoomChange).coerceIn(0.5f, 5.0f)
                                     val zoomPct = (newScale * 100).roundToInt()
                                     onHudPill("Zoom: $zoomPct%", Icons.Default.ZoomIn)
 
@@ -173,13 +191,13 @@ fun PlayerGesturesHandler(
                                     if (newScale > 1.05f) {
                                         val maxX = (newScale - 1f) * 400f
                                         val maxY = (newScale - 1f) * 400f
-                                        newOffsetX = (videoZoomOffsetX + panChange.x).coerceIn(-maxX, maxX)
-                                        newOffsetY = (videoZoomOffsetY + panChange.y).coerceIn(-maxY, maxY)
+                                        newOffsetX = (currentZoomOffsetX + panChange.x).coerceIn(-maxX, maxX)
+                                        newOffsetY = (currentZoomOffsetY + panChange.y).coerceIn(-maxY, maxY)
                                     } else {
                                         newOffsetX = 0f
                                         newOffsetY = 0f
                                     }
-                                    onZoomChange(newScale, newOffsetX, newOffsetY)
+                                    latestOnZoomChange(newScale, newOffsetX, newOffsetY)
                                 }
                                 event.changes.forEach { it.consume() }
                             } else if (pressedPointers == 0) {
@@ -196,7 +214,7 @@ fun PlayerGesturesHandler(
                     modifier = Modifier
                         .weight(0.35f)
                         .fillMaxHeight()
-                        .pointerInput(playerSettings.volumeOnRight, isPlaying) {
+                        .pointerInput(Unit) {
                             var originalBrightness = 0f
                             var originalVolume = 0f
                             var dragStartY = 0f
@@ -212,10 +230,10 @@ fun PlayerGesturesHandler(
                                 val longPressJob = scope.launch {
                                     delay(450L)
                                     if (!isDragging && down.pressed && holdTo2X) {
-                                        if (isPlaying) {
+                                        if (currentIsPlaying) {
                                             isLongPressed = true
                                             speedBeforeHold = currentSpeedState
-                                            onSetPlaybackSpeed(2.0f)
+                                            latestOnSetPlaybackSpeed(2.0f)
                                             is2xSpeedHolding = true
                                         }
                                     }
@@ -227,7 +245,7 @@ fun PlayerGesturesHandler(
                                         if (isMultiTouchActive || event.changes.count { it.pressed } >= 2) {
                                             longPressJob.cancel()
                                             if (isLongPressed) {
-                                                onSetPlaybackSpeed(speedBeforeHold)
+                                                latestOnSetPlaybackSpeed(speedBeforeHold)
                                                 is2xSpeedHolding = false
                                                 isLongPressed = false
                                             }
@@ -246,40 +264,40 @@ fun PlayerGesturesHandler(
                                             if (abs(deltaY) > abs(deltaX) * 1.25f) {
                                                 isDragging = true
                                                 dragStartY = currentPos.y
-                                                if (playerSettings.volumeOnRight) {
+                                                if (volumeOnRight) {
                                                     originalBrightness = currentBrightness
-                                                    onBrightnessDragStart()
+                                                    latestOnBrightnessDragStart()
                                                 } else {
                                                     originalVolume = currentVolume
-                                                    onVolumeDragStart()
+                                                    latestOnVolumeDragStart()
                                                 }
                                             }
                                         }
 
                                         if (isDragging) {
                                             pointer.consume()
-                                            if (playerSettings.volumeOnRight) {
+                                            if (volumeOnRight) {
                                                 val dragDelta = (dragStartY - currentPos.y) / (size.height * 0.75f) * 100f
                                                 val newBrightness = (originalBrightness + dragDelta).coerceIn(1f, 100f)
-                                                onBrightnessChange(newBrightness)
+                                                latestOnBrightnessChange(newBrightness)
                                             } else {
                                                 val dragDelta = (dragStartY - currentPos.y) / (size.height * 0.85f) * 200f
                                                 val newVol = (originalVolume + dragDelta).coerceIn(0f, maxVolumeBoost)
-                                                onVolumeChange(newVol)
+                                                latestOnVolumeChange(newVol)
                                             }
                                         }
 
                                         if (!pointer.pressed) {
                                             longPressJob.cancel()
                                             if (isLongPressed) {
-                                                onSetPlaybackSpeed(speedBeforeHold)
+                                                latestOnSetPlaybackSpeed(speedBeforeHold)
                                                 is2xSpeedHolding = false
                                                 isLongPressed = false
                                             } else if (isDragging) {
-                                                if (playerSettings.volumeOnRight) {
-                                                    onBrightnessDragEnd()
+                                                if (volumeOnRight) {
+                                                    latestOnBrightnessDragEnd()
                                                 } else {
-                                                    onVolumeDragEnd()
+                                                    latestOnVolumeDragEnd()
                                                 }
                                             } else {
                                                 val now = System.currentTimeMillis()
@@ -287,13 +305,13 @@ fun PlayerGesturesHandler(
                                                     leftTapJob?.cancel()
                                                     leftTapJob = null
                                                     lastLeftTapTime = now
-                                                    onTriggerDoubleTapSeek(false)
+                                                    latestOnTriggerDoubleTapSeek(false)
                                                 } else {
                                                     lastLeftTapTime = now
                                                     leftTapJob?.cancel()
                                                     leftTapJob = scope.launch {
                                                         delay(280L)
-                                                        onToggleControlsVisibility()
+                                                        latestOnToggleControlsVisibility()
                                                     }
                                                 }
                                             }
@@ -303,7 +321,7 @@ fun PlayerGesturesHandler(
                                 } finally {
                                     longPressJob.cancel()
                                     if (isLongPressed) {
-                                        onSetPlaybackSpeed(speedBeforeHold)
+                                        latestOnSetPlaybackSpeed(speedBeforeHold)
                                         is2xSpeedHolding = false
                                         isLongPressed = false
                                     }
@@ -313,12 +331,17 @@ fun PlayerGesturesHandler(
                 )
 
                 // 2. Center Zone (30%)
+                val latestSubConfig by rememberUpdatedState(subConfig)
+                val latestIsPlaying by rememberUpdatedState(isPlaying)
+                val latestHoldTo2X by rememberUpdatedState(holdTo2X)
+                val latestSubDragEnabled by rememberUpdatedState(subDragEnabled)
+                val latestSpeedState by rememberUpdatedState(currentSpeedState)
                 Box(
                     modifier = Modifier
                         .weight(0.30f)
                         .fillMaxHeight()
-                        .pointerInput(subConfig, isPlaying) {
-                            var originalPadding = subConfig.bottomPaddingFraction
+                        .pointerInput(Unit) {
+                            var originalPadding = latestSubConfig.bottomPaddingFraction
                             var dragStartY = 0f
                             var isDragging = false
                             var isLongPressed = false
@@ -331,11 +354,11 @@ fun PlayerGesturesHandler(
 
                                 val longPressJob = scope.launch {
                                     delay(450L)
-                                    if (!isDragging && down.pressed && holdTo2X) {
-                                        if (isPlaying) {
+                                    if (!isDragging && down.pressed && latestHoldTo2X) {
+                                        if (latestIsPlaying) {
                                             isLongPressed = true
-                                            speedBeforeHold = currentSpeedState
-                                            onSetPlaybackSpeed(2.0f)
+                                            speedBeforeHold = latestSpeedState
+                                            latestOnSetPlaybackSpeed(2.0f)
                                             is2xSpeedHolding = true
                                         }
                                     }
@@ -347,7 +370,7 @@ fun PlayerGesturesHandler(
                                         if (isMultiTouchActive || event.changes.count { it.pressed } >= 2) {
                                             longPressJob.cancel()
                                             if (isLongPressed) {
-                                                onSetPlaybackSpeed(speedBeforeHold)
+                                                latestOnSetPlaybackSpeed(speedBeforeHold)
                                                 is2xSpeedHolding = false
                                                 isLongPressed = false
                                             }
@@ -363,11 +386,11 @@ fun PlayerGesturesHandler(
 
                                         if (!isDragging && !isLongPressed && distance > 28f) {
                                             longPressJob.cancel()
-                                            if (abs(deltaY) > abs(deltaX) * 1.25f && subDragEnabled) {
+                                            if (abs(deltaY) > abs(deltaX) * 1.25f && latestSubDragEnabled) {
                                                 isDragging = true
                                                 dragStartY = currentPos.y
-                                                originalPadding = subConfig.bottomPaddingFraction
-                                                onHudPill("Subtitle Position: ${(originalPadding * 100).toInt()}%", Icons.Default.Subtitles)
+                                                originalPadding = latestSubConfig.bottomPaddingFraction
+                                                latestOnHudPill("Subtitle Position: ${(originalPadding * 100).toInt()}%", Icons.Default.Subtitles)
                                             }
                                         }
 
@@ -375,14 +398,14 @@ fun PlayerGesturesHandler(
                                             pointer.consume()
                                             val dragDelta = (dragStartY - currentPos.y) / (size.height * 1.5f)
                                             val newPadding = (originalPadding + dragDelta).coerceIn(0.02f, 0.85f)
-                                            onUpdateSubtitleConfig(subConfig.copy(bottomPaddingFraction = newPadding))
-                                            onHudPill("Subtitle Position: ${(newPadding * 100).toInt()}%", Icons.Default.Subtitles)
+                                            latestOnUpdateSubtitleConfig(latestSubConfig.copy(bottomPaddingFraction = newPadding))
+                                            latestOnHudPill("Subtitle Position: ${(newPadding * 100).toInt()}%", Icons.Default.Subtitles)
                                         }
 
                                         if (!pointer.pressed) {
                                             longPressJob.cancel()
                                             if (isLongPressed) {
-                                                onSetPlaybackSpeed(speedBeforeHold)
+                                                latestOnSetPlaybackSpeed(speedBeforeHold)
                                                 is2xSpeedHolding = false
                                                 isLongPressed = false
                                             } else if (!isDragging) {
@@ -391,13 +414,13 @@ fun PlayerGesturesHandler(
                                                     centerTapJob?.cancel()
                                                     centerTapJob = null
                                                     lastCenterTapTime = 0L
-                                                    onTogglePlayPause()
+                                                    latestOnTogglePlayPause()
                                                 } else {
                                                     lastCenterTapTime = now
                                                     centerTapJob?.cancel()
                                                     centerTapJob = scope.launch {
                                                         delay(280L)
-                                                        onToggleControlsVisibility()
+                                                        latestOnToggleControlsVisibility()
                                                     }
                                                 }
                                             }
@@ -407,7 +430,7 @@ fun PlayerGesturesHandler(
                                 } finally {
                                     longPressJob.cancel()
                                     if (isLongPressed) {
-                                        onSetPlaybackSpeed(speedBeforeHold)
+                                        latestOnSetPlaybackSpeed(speedBeforeHold)
                                         is2xSpeedHolding = false
                                         isLongPressed = false
                                     }
@@ -421,7 +444,7 @@ fun PlayerGesturesHandler(
                     modifier = Modifier
                         .weight(0.35f)
                         .fillMaxHeight()
-                        .pointerInput(playerSettings.volumeOnRight, isPlaying) {
+                        .pointerInput(Unit) {
                             var originalBrightness = 0f
                             var originalVolume = 0f
                             var dragStartY = 0f
@@ -437,10 +460,10 @@ fun PlayerGesturesHandler(
                                 val longPressJob = scope.launch {
                                     delay(450L)
                                     if (!isDragging && down.pressed && holdTo2X) {
-                                        if (isPlaying) {
+                                        if (currentIsPlaying) {
                                             isLongPressed = true
                                             speedBeforeHold = currentSpeedState
-                                            onSetPlaybackSpeed(2.0f)
+                                            latestOnSetPlaybackSpeed(2.0f)
                                             is2xSpeedHolding = true
                                         }
                                     }
@@ -452,7 +475,7 @@ fun PlayerGesturesHandler(
                                         if (isMultiTouchActive || event.changes.count { it.pressed } >= 2) {
                                             longPressJob.cancel()
                                             if (isLongPressed) {
-                                                onSetPlaybackSpeed(speedBeforeHold)
+                                                latestOnSetPlaybackSpeed(speedBeforeHold)
                                                 is2xSpeedHolding = false
                                                 isLongPressed = false
                                             }
@@ -471,40 +494,40 @@ fun PlayerGesturesHandler(
                                             if (abs(deltaY) > abs(deltaX) * 1.25f) {
                                                 isDragging = true
                                                 dragStartY = currentPos.y
-                                                if (playerSettings.volumeOnRight) {
+                                                if (volumeOnRight) {
                                                     originalVolume = currentVolume
-                                                    onVolumeDragStart()
+                                                    latestOnVolumeDragStart()
                                                 } else {
                                                     originalBrightness = currentBrightness
-                                                    onBrightnessDragStart()
+                                                    latestOnBrightnessDragStart()
                                                 }
                                             }
                                         }
 
                                         if (isDragging) {
                                             pointer.consume()
-                                            if (playerSettings.volumeOnRight) {
+                                            if (volumeOnRight) {
                                                 val dragDelta = (dragStartY - currentPos.y) / (size.height * 0.85f) * 200f
                                                 val newVol = (originalVolume + dragDelta).coerceIn(0f, maxVolumeBoost)
-                                                onVolumeChange(newVol)
+                                                latestOnVolumeChange(newVol)
                                             } else {
                                                 val dragDelta = (dragStartY - currentPos.y) / (size.height * 0.75f) * 100f
                                                 val newBrightness = (originalBrightness + dragDelta).coerceIn(1f, 100f)
-                                                onBrightnessChange(newBrightness)
+                                                latestOnBrightnessChange(newBrightness)
                                             }
                                         }
 
                                         if (!pointer.pressed) {
                                             longPressJob.cancel()
                                             if (isLongPressed) {
-                                                onSetPlaybackSpeed(speedBeforeHold)
+                                                latestOnSetPlaybackSpeed(speedBeforeHold)
                                                 is2xSpeedHolding = false
                                                 isLongPressed = false
                                             } else if (isDragging) {
-                                                if (playerSettings.volumeOnRight) {
-                                                    onVolumeDragEnd()
+                                                if (volumeOnRight) {
+                                                    latestOnVolumeDragEnd()
                                                 } else {
-                                                    onBrightnessDragEnd()
+                                                    latestOnBrightnessDragEnd()
                                                 }
                                             } else {
                                                 val now = System.currentTimeMillis()
@@ -512,13 +535,13 @@ fun PlayerGesturesHandler(
                                                     rightTapJob?.cancel()
                                                     rightTapJob = null
                                                     lastRightTapTime = now
-                                                    onTriggerDoubleTapSeek(true)
+                                                    latestOnTriggerDoubleTapSeek(true)
                                                 } else {
                                                     lastRightTapTime = now
                                                     rightTapJob?.cancel()
                                                     rightTapJob = scope.launch {
                                                         delay(280L)
-                                                        onToggleControlsVisibility()
+                                                        latestOnToggleControlsVisibility()
                                                     }
                                                 }
                                             }
@@ -528,7 +551,7 @@ fun PlayerGesturesHandler(
                                 } finally {
                                     longPressJob.cancel()
                                     if (isLongPressed) {
-                                        onSetPlaybackSpeed(speedBeforeHold)
+                                        latestOnSetPlaybackSpeed(speedBeforeHold)
                                         is2xSpeedHolding = false
                                         isLongPressed = false
                                     }

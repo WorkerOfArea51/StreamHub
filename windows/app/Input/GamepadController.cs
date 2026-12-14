@@ -54,22 +54,32 @@ public sealed class GamepadController : IDisposable
 
     private void StartPolling()
     {
+        CancellationTokenSource cts;
         CancellationToken token;
         lock (_pollLock)
         {
             if (_disposed || _pollCts is not null) return;
-            _pollCts = new CancellationTokenSource();
-            token = _pollCts.Token;
+            cts = new CancellationTokenSource();
+            _pollCts = cts;
+            token = cts.Token;
         }
 
         _ = Task.Run(async () =>
         {
-            while (!token.IsCancellationRequested && !_disposed)
+            try
             {
-                try { PollOnce(); }
-                catch { }
-                try { await Task.Delay(33, token).ConfigureAwait(false); }
-                catch (OperationCanceledException) { break; }
+                while (!token.IsCancellationRequested && !_disposed)
+                {
+                    try { PollOnce(); }
+                    catch { }
+                    try { await Task.Delay(33, token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { break; }
+                    catch (ObjectDisposedException) { break; }
+                }
+            }
+            finally
+            {
+                try { cts?.Dispose(); } catch { }
             }
         });
     }
@@ -86,13 +96,13 @@ public sealed class GamepadController : IDisposable
             _prevRtHeld = false;
         }
         try { old?.Cancel(); } catch { }
-        try { old?.Dispose(); } catch { }
     }
 
     private void PollOnce()
     {
         if (_disposed) return;
-        var pad = Gamepad.Gamepads.FirstOrDefault();
+        var pads = Gamepad.Gamepads;
+        var pad = pads.Count > 0 ? pads[0] : null;
         if (pad is null) return;
 
         var reading = pad.GetCurrentReading();

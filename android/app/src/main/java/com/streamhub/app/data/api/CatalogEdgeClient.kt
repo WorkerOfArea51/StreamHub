@@ -105,6 +105,14 @@ object CatalogEdgeClient {
         AdminManager.getValidAdminToken()?.let { token ->
             header("Authorization", "Bearer $token")
         }
+        return withDeviceHeader()
+    }
+
+    private fun Request.Builder.withDeviceHeader(explicitDeviceId: String = ""): Request.Builder {
+        val devId = explicitDeviceId.ifBlank { AccessGateManager.getCachedDeviceId() }
+        if (devId.isNotBlank()) {
+            header("X-Device-Id", devId)
+        }
         return this
     }
 
@@ -113,6 +121,7 @@ object CatalogEdgeClient {
             val request = Request.Builder()
                 .url(CATALOG_URL)
                 .header("User-Agent", userAgentHeader())
+                .withDeviceHeader()
                 .get()
                 .build()
 
@@ -214,18 +223,19 @@ object CatalogEdgeClient {
     }
 
     suspend fun authenticateOwner(password: String, deviceId: String): Result<ServerAuthResult> = withContext(Dispatchers.IO) {
-        authenticateInternal(AUTH_OWNER_URL, mapOf("password" to password, "deviceId" to deviceId))
+        authenticateInternal(AUTH_OWNER_URL, mapOf("password" to password, "deviceId" to deviceId), deviceId)
     }
 
     suspend fun authenticateUnlock(code: String, deviceId: String): Result<ServerAuthResult> = withContext(Dispatchers.IO) {
-        authenticateInternal(AUTH_UNLOCK_URL, mapOf("code" to code, "deviceId" to deviceId))
+        authenticateInternal(AUTH_UNLOCK_URL, mapOf("code" to code, "deviceId" to deviceId), deviceId)
     }
 
-    private fun authenticateInternal(url: String, payloadMap: Map<String, String>): Result<ServerAuthResult> = runCatching {
+    private fun authenticateInternal(url: String, payloadMap: Map<String, String>, deviceId: String = ""): Result<ServerAuthResult> = runCatching {
         val body = gson.toJson(payloadMap).toRequestBody(jsonMediaType)
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", userAgentHeader())
+            .withDeviceHeader(deviceId)
             .post(body)
             .build()
 
@@ -298,25 +308,31 @@ object CatalogEdgeClient {
 
     suspend fun saveMediaItemsBatch(items: List<MediaItem>): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            executeWithRetry(tag = "saveMediaItemsBatch(${items.size} items)") {
-                val payload = mapOf("items" to items)
-                val jsonPayload = gson.toJson(payload)
-                val body = jsonPayload.toRequestBody(jsonMediaType)
-                val request = Request.Builder()
-                    .url(IMPORT_URL)
-                    .header("User-Agent", userAgentHeader())
-                    .withAdminAuth()
-                    .post(body)
-                    .build()
+            if (items.isEmpty()) return@runCatching 0
+            var totalSaved = 0
+            val chunks = items.chunked(500)
+            for ((idx, chunk) in chunks.withIndex()) {
+                executeWithRetry(tag = "saveMediaItemsBatch(${chunk.size} items, chunk ${idx + 1}/${chunks.size})") {
+                    val payload = mapOf("items" to chunk)
+                    val jsonPayload = gson.toJson(payload)
+                    val body = jsonPayload.toRequestBody(jsonMediaType)
+                    val request = Request.Builder()
+                        .url(IMPORT_URL)
+                        .header("User-Agent", userAgentHeader())
+                        .withAdminAuth()
+                        .post(body)
+                        .build()
 
-                SharedHttpClient.baseClient.newCall(request).execute().use { response ->
-                    if (response.code == 401) AdminManager.disableAdmin()
-                    if (!response.isSuccessful) {
-                        throw IllegalStateException("Cloudflare Edge batch import returned HTTP ${response.code}: ${response.message}")
+                    SharedHttpClient.baseClient.newCall(request).execute().use { response ->
+                        if (response.code == 401) AdminManager.disableAdmin()
+                        if (!response.isSuccessful) {
+                            throw IllegalStateException("Cloudflare Edge batch import returned HTTP ${response.code}: ${response.message}")
+                        }
                     }
+                    totalSaved += chunk.size
                 }
-                items.size
             }
+            totalSaved
         }
     }
 
@@ -517,6 +533,7 @@ object CatalogEdgeClient {
             val request = Request.Builder()
                 .url("$VOUCHERS_URL/redeem")
                 .header("User-Agent", userAgentHeader())
+                .withDeviceHeader(deviceId)
                 .post(body)
                 .build()
 
@@ -560,6 +577,7 @@ object CatalogEdgeClient {
             val reqBuilder = Request.Builder()
                 .url("$VOUCHERS_URL/check/${Uri.encode(deviceId)}")
                 .header("User-Agent", userAgentHeader())
+                .withDeviceHeader(deviceId)
                 .get()
             if (storedSyncToken.isNotBlank()) reqBuilder.header("X-Sync-Token", storedSyncToken)
             if (unlockType == AccessGateManager.UNLOCK_TYPE_VOUCHER && storedCode.isNotBlank()) {

@@ -91,6 +91,7 @@ public sealed partial class MyListPage : Page
     private static readonly Brush FlyoutCheckFg = new SolidColorBrush(ColorHelper.FromArgb(255, 229, 9, 20));
     private static readonly Brush FlyoutDangerFg = new SolidColorBrush(ColorHelper.FromArgb(255, 248, 113, 113));
     private static readonly Brush FlyoutAccentFg = new SolidColorBrush(ColorHelper.FromArgb(255, 214, 195, 245));
+    private static readonly Brush FlyoutOptionFg = new SolidColorBrush(ColorHelper.FromArgb(245, 242, 243, 248));
 
     private static readonly Brush AutoNormalBg = new SolidColorBrush(ColorHelper.FromArgb(255, 24, 26, 38));
     private static readonly Brush AutoSelectedBg = new SolidColorBrush(ColorHelper.FromArgb(44, 229, 9, 20));
@@ -172,6 +173,19 @@ public sealed partial class MyListPage : Page
         }
         RefreshAll();
 
+        if (_pendingRestoreOffset > 10)
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, TryRestorePendingScroll);
+    }
+
+    public void RefreshOnShellReturn()
+    {
+        var restoreTarget = _savedScrollOffset;
+        if (restoreTarget > 10)
+        {
+            _pendingRestoreOffset = restoreTarget;
+            _restoreExpiresAtTicks = Environment.TickCount64 + 1500;
+        }
+        RefreshAll();
         if (_pendingRestoreOffset > 10)
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, TryRestorePendingScroll);
     }
@@ -462,10 +476,9 @@ public sealed partial class MyListPage : Page
             if (!IsMovie(i))
             {
                 var ordered = StreamHub.Windows.Data.Catalog.EpisodeOrderingService.NormalizeAndSort(i.Episodes);
-                int idx = Math.Max(0, progress.EpisodeNumber - 1);
-                int epNum = ordered.Count > 0 && idx < ordered.Count
-                    ? ordered[idx].EpisodeNumber
-                    : Math.Max(1, progress.EpisodeNumber);
+                var matchedEp = ordered.FirstOrDefault(e => e.EpisodeNumber == progress.EpisodeNumber)
+                    ?? (progress.EpisodeNumber >= 1 && progress.EpisodeNumber <= ordered.Count ? ordered[progress.EpisodeNumber - 1] : null);
+                int epNum = matchedEp?.EpisodeNumber ?? Math.Max(1, progress.EpisodeNumber);
                 subtitle = $"Ep {epNum} · {remText}";
             }
             else
@@ -784,7 +797,7 @@ public sealed partial class MyListPage : Page
             Text = title,
             FontSize = 12.5,
             FontWeight = isSelected || accent ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.SemiBold,
-            Foreground = accent ? FlyoutAccentFg : ActivePrimaryFg,
+            Foreground = accent ? FlyoutAccentFg : FlyoutOptionFg,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };

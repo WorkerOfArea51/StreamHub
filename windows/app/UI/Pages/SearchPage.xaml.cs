@@ -306,6 +306,15 @@ public sealed partial class SearchPage : Page
     private void OnSyncUpdated() => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) RefreshRecent(); });
     private void OnNotificationsUpdated() => DispatcherQueue.TryEnqueue(() => { if (IsLoaded) UpdateNotificationBadge(); });
 
+    public void RefreshOnShellReturn()
+    {
+        if (!IsLoaded) return;
+        RefreshRecent();
+        RefreshDynamicTrending();
+        UpdateNotificationBadge();
+        RunFilter();
+    }
+
     private void UpdateNotificationBadge()
     {
         int unread = AppServices.Current.Notifications.UnreadCount;

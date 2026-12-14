@@ -145,27 +145,45 @@ public sealed partial class EditProfilePage : Page
             using var inStream = await file.OpenAsync(FileAccessMode.Read);
             var decoder = await BitmapDecoder.CreateAsync(inStream);
             uint targetSize = 160;
-            using var outStream = new InMemoryRandomAccessStream();
-            var softwareBitmap = await decoder.GetSoftwareBitmapAsync(
-                BitmapPixelFormat.Bgra8,
-                BitmapAlphaMode.Premultiplied);
-            var props = new BitmapPropertySet
+            var transform = new BitmapTransform
             {
-                { "ImageQuality", new BitmapTypedValue(0.82, global::Windows.Foundation.PropertyType.Single) }
+                ScaledWidth = targetSize,
+                ScaledHeight = targetSize,
+                InterpolationMode = BitmapInterpolationMode.Fant
             };
-            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, outStream, props);
-            encoder.SetSoftwareBitmap(softwareBitmap);
-            encoder.BitmapTransform.ScaledWidth = targetSize;
-            encoder.BitmapTransform.ScaledHeight = targetSize;
-            encoder.BitmapTransform.InterpolationMode = BitmapInterpolationMode.Fant;
-            await encoder.FlushAsync();
+            var pixelData = await decoder.GetPixelDataAsync(
+                BitmapPixelFormat.Bgra8,
+                BitmapAlphaMode.Ignore,
+                transform,
+                ExifOrientationMode.RespectExifOrientation,
+                ColorManagementMode.DoNotColorManage);
+            var pixels = pixelData.DetachPixelData();
 
-            outStream.Seek(0);
-            var bytes = new byte[outStream.Size];
-            using var reader = new DataReader(outStream.GetInputStreamAt(0));
-            await reader.LoadAsync((uint)bytes.Length);
-            reader.ReadBytes(bytes);
-            return "data:image/jpeg;base64," + Convert.ToBase64String(bytes);
+            float quality = 0.82f;
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                using var outStream = new InMemoryRandomAccessStream();
+                var props = new BitmapPropertySet
+                {
+                    { "ImageQuality", new BitmapTypedValue(quality, global::Windows.Foundation.PropertyType.Single) }
+                };
+                var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, outStream, props);
+                encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, targetSize, targetSize, 96, 96, pixels);
+                await encoder.FlushAsync();
+
+                if (outStream.Size <= 35_000 || attempt == 3)
+                {
+                    outStream.Seek(0);
+                    var bytes = new byte[outStream.Size];
+                    using var reader = new DataReader(outStream.GetInputStreamAt(0));
+                    await reader.LoadAsync((uint)bytes.Length);
+                    reader.ReadBytes(bytes);
+                    var dataUri = "data:image/jpeg;base64," + Convert.ToBase64String(bytes);
+                    return dataUri.Length <= 49_152 ? dataUri : null;
+                }
+                quality = MathF.Max(0.28f, quality - 0.16f);
+            }
+            return null;
         }
         catch
         {

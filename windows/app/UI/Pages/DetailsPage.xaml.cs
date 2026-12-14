@@ -300,7 +300,10 @@ public sealed partial class DetailsPage : Page
         }
 
         _glowTimer?.Stop();
-        _metaCts?.Cancel();
+        var prevMetaCts = _metaCts;
+        _metaCts = null;
+        prevMetaCts?.Cancel();
+        prevMetaCts?.Dispose();
         AppServices.Current.Downloads.DownloadsUpdated -= OnLiveChanged;
         AppServices.Current.WatchHistory.HistoryUpdated -= OnLiveChanged;
         AppServices.Current.MyList.MyListUpdated -= OnLiveChanged;
@@ -324,7 +327,10 @@ public sealed partial class DetailsPage : Page
     private void BindShow(MediaItem item)
     {
         _glowTimer?.Stop();
-        _metaCts?.Cancel();
+        var prevMetaCts = _metaCts;
+        _metaCts = null;
+        prevMetaCts?.Cancel();
+        prevMetaCts?.Dispose();
         _metaCts = new CancellationTokenSource();
         var ct = _metaCts.Token;
 

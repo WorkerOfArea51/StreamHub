@@ -226,7 +226,13 @@ public sealed partial class DownloadsPage : Page
     {
         InitializeComponent();
         GroupsControl.ItemsSource = _groups;
-        Loaded += (_, _) => ApplyResponsiveLayout(ActualWidth);
+        Loaded += (_, _) =>
+        {
+            ApplyResponsiveLayout(ActualWidth);
+            if (_pulseTimer is { IsRunning: false }) _pulseTimer.Start();
+            if (IsLoaded) RefreshAll();
+        };
+        Unloaded += (_, _) => _pulseTimer?.Stop();
         SizeChanged += (_, e) => ApplyResponsiveLayout(e.NewSize.Width);
         KeyDown += OnPageKeyDown;
         _pulseTimer = DispatcherQueue.CreateTimer();
@@ -283,6 +289,14 @@ public sealed partial class DownloadsPage : Page
         RefreshAll();
     }
 
+    public void RefreshOnShellReturn()
+    {
+        if (!IsLoaded) return;
+        UpdateNotificationBadge();
+        UpdateFilterButtonStyles();
+        RefreshAll();
+    }
+
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
@@ -293,7 +307,10 @@ public sealed partial class DownloadsPage : Page
         AppServices.Current.Notifications.InboxUpdated -= OnNotificationsUpdated;
     }
 
-    private void OnDownloadsChanged() => DispatcherQueue.TryEnqueue(RefreshAll);
+    private void OnDownloadsChanged() => DispatcherQueue.TryEnqueue(() =>
+    {
+        if (IsLoaded) RefreshAll();
+    });
     private void OnNotificationsUpdated() => DispatcherQueue.TryEnqueue(UpdateNotificationBadge);
     private void OnDriveFlyoutOpening(object sender, object e) => PopulateDriveFlyout();
     private void OnPolicyFlyoutOpening(object sender, object e) => PopulatePolicyFlyouts();

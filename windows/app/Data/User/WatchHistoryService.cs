@@ -428,14 +428,18 @@ public sealed class WatchHistoryService : IDisposable
         }
     }
 
+    private volatile bool _disposed;
+
     private void Save()
     {
-        _debounceSaveTimer.Change(300, Timeout.Infinite);
+        if (_disposed) return;
+        try { _debounceSaveTimer.Change(300, Timeout.Infinite); } catch (ObjectDisposedException) { }
     }
 
     public void FlushPendingSave()
     {
-        _debounceSaveTimer.Change(Timeout.Infinite, Timeout.Infinite);
+        if (_disposed) return;
+        try { _debounceSaveTimer.Change(Timeout.Infinite, Timeout.Infinite); } catch (ObjectDisposedException) { }
         WriteSnapshotToDisk();
     }
 
@@ -467,7 +471,9 @@ public sealed class WatchHistoryService : IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
         FlushPendingSave();
-        _debounceSaveTimer.Dispose();
+        _disposed = true;
+        try { _debounceSaveTimer.Dispose(); } catch { }
     }
 }

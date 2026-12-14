@@ -139,7 +139,8 @@ public sealed class HorizontalShelfInputHelper
             var sameScroller = _lastVertScroller is not null &&
                                _lastVertScroller.TryGetTarget(out var prev) &&
                                ReferenceEquals(prev, parentVert) &&
-                               (now - _lastVertWheelTick) < 320;
+                               (now - _lastVertWheelTick) < 180 &&
+                               Math.Abs(_pendingVertTarget - parentVert.VerticalOffset) <= 180;
 
             var baseY = sameScroller
                 ? _pendingVertTarget
@@ -207,9 +208,14 @@ public sealed class HorizontalShelfInputHelper
 
         if (!_isDragging && !_verticalScrollDetected && Math.Abs(dx) >= DragThresholdPx && _scrollViewer.ScrollableWidth > 0)
         {
+            if (!_contentTarget.CapturePointer(e.Pointer))
+            {
+                _pointerDown = false;
+                _pendingPayload = null;
+                return;
+            }
             _isDragging = true;
             _pendingPayload = null;
-            _contentTarget.CapturePointer(e.Pointer);
         }
 
         if (_isDragging)
@@ -268,7 +274,9 @@ public sealed class HorizontalShelfInputHelper
         {
             _lastDragEndTick = Environment.TickCount64;
             if (pointer is not null)
-                _contentTarget.ReleasePointerCapture(pointer);
+            {
+                try { _contentTarget.ReleasePointerCapture(pointer); } catch { }
+            }
         }
 
         if (triggerClick && !wasDragging && payload is not null)

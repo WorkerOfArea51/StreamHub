@@ -85,7 +85,9 @@ public sealed class AppServices : IDisposable
 
     public void Dispose()
     {
+        StreamPrewarm.Dispose();
         Downloads.Dispose();
+        ProfileSync.Dispose();
         StreamCache.Dispose();
         PlayerEngine.Dispose();
         MediaTransport.Dispose();

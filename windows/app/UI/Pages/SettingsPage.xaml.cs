@@ -346,10 +346,12 @@ public sealed partial class SettingsPage : Page
             PcInputSection.Visibility = all || _activeCategory == "pcinput" ? Visibility.Visible : Visibility.Collapsed;
             AudioSection.Visibility = all || _activeCategory == "audio" ? Visibility.Visible : Visibility.Collapsed;
             AdvancedSection.Visibility = all || _activeCategory == "advanced" ? Visibility.Visible : Visibility.Collapsed;
+            LivePreviewSeekbar.SetHostVisible(AppearanceSection.Visibility == Visibility.Visible);
             return;
         }
 
         AppearanceSection.Visibility = ContainsAny("ui appearance theme accent classic enhanced white crimson ocean violet emerald amber rose messenger amethyst blossom lagoon sunset custom amoled black seekbar wavy thick standard preview home carousel hero continue trending recent categories micro genre poster portrait landscape density columns grid rows viscosity", q);
+        LivePreviewSeekbar.SetHostVisible(AppearanceSection.Visibility == Visibility.Visible);
         PlaybackSection.Visibility = ContainsAny("playback video engine libmpv d3d11 hwdec gpu cpu pip mini player keep screen awake auto play next episode content advisory warnings skip intro 60 85 90 ambient backlight glow intensity mood cozy warm oled vibrant prewarm binge precache", q);
         PcInputSection.Visibility = ContainsAny("pc mouse wheel scroll volume scrub arrow key seek 5 10 15 double click fullscreen shortcuts space mute frame step gamepad xinput", q);
         AudioSection.Visibility = ContainsAny("media audio sound volume normalization boost 200 amplifier dialogue", q);

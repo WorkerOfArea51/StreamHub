@@ -169,14 +169,40 @@ object UserProfileManager {
         val file = File(ctx.filesDir, "custom_avatar.jpg")
         if (!file.exists() || file.length() == 0L) return ""
         return try {
-            val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return ""
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, boundsOpts)
+            val srcW = boundsOpts.outWidth
+            val srcH = boundsOpts.outHeight
+            if (srcW <= 0 || srcH <= 0) return ""
+            var sampleSize = 1
+            while ((srcW / sampleSize) > 320 && (srcH / sampleSize) > 320) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val bitmap = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return ""
             val size = 160
-            val scaled = Bitmap.createScaledBitmap(bitmap, size, size, true)
-            val baos = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 80, baos)
-            val base64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-            val result = "data:image/jpeg;base64,$base64"
-            cachedAvatarBase64 = result
+            val scaled = if (bitmap.width == size && bitmap.height == size) {
+                bitmap
+            } else {
+                Bitmap.createScaledBitmap(bitmap, size, size, true)
+            }
+            val result = try {
+                val baos = ByteArrayOutputStream()
+                var quality = 78
+                var encoded = ""
+                do {
+                    baos.reset()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                    val candidate = "data:image/jpeg;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                    encoded = candidate
+                    quality -= 12
+                } while (encoded.length > 48_000 && quality >= 30)
+                if (encoded.length <= 48_000) encoded else ""
+            } finally {
+                if (scaled !== bitmap) scaled.recycle()
+                bitmap.recycle()
+            }
+            if (result.isNotBlank()) cachedAvatarBase64 = result
             result
         } catch (e: Exception) {
             Log.w("UserProfileManager", "Failed to create avatar thumbnail base64", e)
@@ -225,13 +251,23 @@ object UserProfileManager {
         if (!::appContext.isInitialized || profile == null) return
         val current = _profileFlow.value
         val resolvedAvatarUri = resolveSyncedAvatarUri(profile.avatarUri, current.avatarUri, allowBlankOverwrite)
+        val preservedBg = if (allowBlankOverwrite) {
+            // Only preserve a local custom file wallpaper when the remote side didn't send a background URI
+            if (profile.backgroundUri.isBlank() && current.backgroundUri.startsWith("file://", ignoreCase = true)) {
+                current.backgroundUri
+            } else {
+                profile.backgroundUri
+            }
+        } else {
+            profile.backgroundUri.ifBlank { current.backgroundUri }
+        }
         val updated = current.copy(
             customName = if (allowBlankOverwrite) profile.customName else profile.customName.ifBlank { current.customName },
             customTagline = if (allowBlankOverwrite) profile.customTagline else profile.customTagline.ifBlank { current.customTagline },
             avatarPresetIndex = profile.avatarPresetIndex.coerceIn(0, PRESET_AVATARS.size - 1),
             memberId = profile.memberId.ifBlank { current.memberId },
             avatarUri = resolvedAvatarUri,
-            backgroundUri = if (allowBlankOverwrite) profile.backgroundUri else profile.backgroundUri.ifBlank { current.backgroundUri }
+            backgroundUri = preservedBg
         )
         _profileFlow.value = updated
         getPrefs().edit()

@@ -265,16 +265,38 @@ object OnlineSubtitleService {
                     return@withContext null
                 }
                 val body = resp.body ?: return@withContext null
-                body.bytes()
+                val contentLength = body.contentLength()
+                if (contentLength > maxBytes) {
+                    Log.w(TAG, "Subtitle response too large ($contentLength bytes), skipping")
+                    return@withContext null
+                }
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0L
+                body.byteStream().use { stream ->
+                    while (true) {
+                        val n = stream.read(buf)
+                        if (n == -1) break
+                        total += n
+                        if (total > maxBytes) return@withContext null
+                        out.write(buf, 0, n)
+                    }
+                }
+                out.toByteArray()
             }
-            if (bytes.isEmpty() || bytes.size > maxBytes) return@withContext null
+            if (bytes.isEmpty()) return@withContext null
 
             val cacheDir = File(context.cacheDir, "online_subtitles")
             if (!cacheDir.exists()) cacheDir.mkdirs()
+            cacheDir.listFiles()?.let { files ->
+                if (files.size > 20) {
+                    files.sortedBy { it.lastModified() }.take(files.size - 15).forEach { runCatching { it.delete() } }
+                }
+            }
 
             val cleanId = subtitle.id.replace(Regex("[^a-zA-Z0-9]"), "_")
             val ext = subtitle.format.ifBlank { "srt" }
-            val targetFile = File(cacheDir, "sub_${subtitle.languageCode}_${cleanId}_${System.currentTimeMillis()}.$ext")
+            var targetFile = File(cacheDir, "sub_${subtitle.languageCode}_${cleanId}_${System.currentTimeMillis()}.$ext")
 
             // Check if ZIP archive (PK\x03\x04 header) with Zip-Bomb byte cap
             if (bytes.size > 4 && bytes[0] == 0x50.toByte() && bytes[1] == 0x4B.toByte()) {
@@ -283,7 +305,14 @@ object OnlineSubtitleService {
                     var entry = zipStream.nextEntry
                     while (entry != null) {
                         val name = entry.name.lowercase()
-                        if (name.endsWith(".srt") || name.endsWith(".vtt") || name.endsWith(".ass")) {
+                        if (name.endsWith(".srt") || name.endsWith(".vtt") || name.endsWith(".ass") || name.endsWith(".ssa")) {
+                            val entryExt = when {
+                                name.endsWith(".ass") -> "ass"
+                                name.endsWith(".ssa") -> "ssa"
+                                name.endsWith(".vtt") -> "vtt"
+                                else -> "srt"
+                            }
+                            targetFile = File(cacheDir, "sub_${subtitle.languageCode}_${cleanId}_${System.currentTimeMillis()}.$entryExt")
                             targetFile.outputStream().use { out ->
                                 val buf = ByteArray(16384)
                                 var total = 0L

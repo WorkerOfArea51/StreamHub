@@ -39,6 +39,11 @@ public sealed partial class MyProfilePage : Page
         AppServices.Current.MyList.MyListUpdated -= OnDataUpdated;
     }
 
+    public void RefreshOnShellReturn()
+    {
+        if (IsLoaded) RefreshAll();
+    }
+
     private void OnDataUpdated() => DispatcherQueue.TryEnqueue(RefreshAll);
 
     private void RefreshAll()
@@ -198,14 +203,18 @@ public sealed partial class MyProfilePage : Page
 
     private async void OnCopyIdClicked(object sender, RoutedEventArgs e)
     {
-        var pkg = new DataPackage();
-        pkg.SetText(_memberId);
-        Clipboard.SetContent(pkg);
-        var original = $"ID: {_memberId}";
-        MemberIdPillText.Text = "✓ Copied!";
-        await System.Threading.Tasks.Task.Delay(1400);
-        if (MemberIdPillText.Text == "✓ Copied!")
-            MemberIdPillText.Text = original;
+        try
+        {
+            var pkg = new DataPackage();
+            pkg.SetText(_memberId);
+            Clipboard.SetContent(pkg);
+            var original = $"ID: {_memberId}";
+            MemberIdPillText.Text = "✓ Copied!";
+            await System.Threading.Tasks.Task.Delay(1400);
+            if (IsLoaded && MemberIdPillText.Text == "✓ Copied!")
+                MemberIdPillText.Text = original;
+        }
+        catch { }
     }
 
     private void OnEditProfileClicked(object sender, RoutedEventArgs e) =>

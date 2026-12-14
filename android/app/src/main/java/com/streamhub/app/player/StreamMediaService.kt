@@ -60,13 +60,21 @@ class StreamMediaService : MediaSessionService() {
                 }
             }
             ACTION_STOP -> {
-                mediaSession?.player?.pause()
+                PlayerHolder.isBackgroundAudioActive = false
+                if (!PlayerHolder.hasActiveUiClient) {
+                    mediaSession?.player?.let { p ->
+                        p.pause()
+                        p.stop()
+                    }
+                }
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
+                return START_NOT_STICKY
             }
         }
         updateForegroundNotification()
-        return super.onStartCommand(intent, flags, startId)
+        super.onStartCommand(intent, flags, startId)
+        return START_NOT_STICKY
     }
 
     override fun onCreate() {
@@ -143,7 +151,8 @@ class StreamMediaService : MediaSessionService() {
         val player = mediaSession?.player
         val title = player?.currentMediaItem?.mediaMetadata?.title?.toString()
             ?.ifBlank { "StreamHub" } ?: "StreamHub"
-        val subtitle = if (player?.isPlaying == true) "Playing in background" else "Paused"
+        val isIntendedPlaying = player?.playWhenReady == true && player.playbackState != Player.STATE_ENDED
+        val subtitle = if (isIntendedPlaying) "Playing in background" else "Paused"
         val notification = buildPlaybackNotification(title, subtitle)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
@@ -161,9 +170,9 @@ class StreamMediaService : MediaSessionService() {
         val title = player.currentMediaItem?.mediaMetadata?.title?.toString()
             ?.ifBlank { "StreamHub" } ?: "StreamHub"
         val subtitle = when {
-            player.isPlaying -> "Playing in background"
-            player.playbackState == Player.STATE_BUFFERING -> "Buffering…"
             player.playbackState == Player.STATE_ENDED -> "Playback ended"
+            player.playbackState == Player.STATE_BUFFERING && player.playWhenReady -> "Buffering…"
+            player.playWhenReady -> "Playing in background"
             else -> "Paused"
         }
         val notification = buildPlaybackNotification(title, subtitle)
@@ -174,8 +183,19 @@ class StreamMediaService : MediaSessionService() {
     }
 
     private fun buildPlaybackNotification(title: String, subtitle: String): Notification {
+        val rawMediaId = PlayerHolder.currentMediaId
+        val activeEpIdx = PlayerHolder.currentEpisodeIndex
+        val routeMediaId = if (!rawMediaId.isNullOrBlank() && PlayerHolder.isOfflinePlayback && !rawMediaId.startsWith("offline:")) {
+            "offline:$rawMediaId:$activeEpIdx"
+        } else {
+            rawMediaId
+        }
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (!routeMediaId.isNullOrBlank()) {
+                action = Intent.ACTION_VIEW
+                data = android.net.Uri.parse("streamhub://player/${android.net.Uri.encode(routeMediaId)}?ep=$activeEpIdx")
+            }
         }
         val pendingIntent = PendingIntent.getActivity(
             this, 0, intent,
@@ -183,7 +203,7 @@ class StreamMediaService : MediaSessionService() {
         )
 
         val player = mediaSession?.player
-        val isPlaying = player?.isPlaying == true
+        val isPlaying = player?.playWhenReady == true && player.playbackState != Player.STATE_ENDED
 
         val playPauseIntent = PendingIntent.getService(
             this, 1,
@@ -270,7 +290,7 @@ class StreamMediaService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
-        if (player != null && player.isPlaying) {
+        if (player != null && !PlayerHolder.hasActiveUiClient && player.playWhenReady) {
             player.stop()
             player.clearMediaItems()
         }
@@ -287,21 +307,25 @@ class StreamMediaService : MediaSessionService() {
         }
         playerListener = null
 
+        val uiStillOwnsPlayer = PlayerHolder.hasActiveUiClient
         mediaSession?.run {
             val sharedPlayer = StreamPlayerViewModel.currentPlayer
             val sessionPlayer = player
             if (sessionPlayer !== sharedPlayer) {
                 sessionPlayer.release()
-            } else {
+            } else if (!uiStillOwnsPlayer) {
                 sessionPlayer.release()
                 StreamPlayerViewModel.currentPlayer = null
             }
             release()
         }
-        if (PlayerHolder.consumeCacheReaderOwnership()) {
-            StreamCacheManager.releaseReader()
+        if (!uiStillOwnsPlayer) {
+            PlayerHolder.currentVolumeBoostManager?.release()
+            if (PlayerHolder.consumeCacheReaderOwnership()) {
+                StreamCacheManager.releaseReader()
+            }
+            PlayerHolder.clear()
         }
-        PlayerHolder.clear()
         mediaSession = null
         fallbackPlayer = null
         super.onDestroy()

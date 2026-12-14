@@ -56,6 +56,8 @@ public sealed class ClickableSurface : Grid
         PointerEntered += OnSurfacePointerEntered;
         PointerExited += OnSurfacePointerExited;
         PointerCanceled += OnSurfacePointerExited;
+        PointerCaptureLost += OnSurfacePointerExited;
+        Unloaded += (_, _) => ResetHoverState();
         Tapped += OnSurfaceTapped;
         KeyDown += OnSurfaceKeyDown;
     }
@@ -68,15 +70,22 @@ public sealed class ClickableSurface : Grid
     {
         if (!_isPointerOver) return;
         _isPointerOver = false;
-        if (_restBorderBrush is not null) BorderBrush = _restBorderBrush;
-        if (_restBackground is not null) Background = _restBackground;
+        if (_restBorderBrush is not null && (HoverBorderBrush is null || ReferenceEquals(BorderBrush, HoverBorderBrush)))
+            BorderBrush = _restBorderBrush;
+        if (_restBackground is not null && (HoverBackground is null || ReferenceEquals(Background, HoverBackground)))
+            Background = _restBackground;
+        _restBorderBrush = null;
+        _restBackground = null;
     }
 
     private void OnSurfacePointerEntered(object sender, PointerRoutedEventArgs e)
     {
+        if (!_isPointerOver)
+        {
+            _restBorderBrush = BorderBrush;
+            _restBackground = Background;
+        }
         _isPointerOver = true;
-        _restBorderBrush ??= BorderBrush;
-        _restBackground ??= Background;
         if (HoverBorderBrush is not null)
             BorderBrush = HoverBorderBrush;
         if (HoverBackground is not null)
@@ -86,10 +95,12 @@ public sealed class ClickableSurface : Grid
     private void OnSurfacePointerExited(object sender, PointerRoutedEventArgs e)
     {
         _isPointerOver = false;
-        if (_restBorderBrush is not null)
+        if (_restBorderBrush is not null && (HoverBorderBrush is null || ReferenceEquals(BorderBrush, HoverBorderBrush)))
             BorderBrush = _restBorderBrush;
-        if (_restBackground is not null)
+        if (_restBackground is not null && (HoverBackground is null || ReferenceEquals(Background, HoverBackground)))
             Background = _restBackground;
+        _restBorderBrush = null;
+        _restBackground = null;
     }
 
     private void OnSurfaceTapped(object sender, TappedRoutedEventArgs e)

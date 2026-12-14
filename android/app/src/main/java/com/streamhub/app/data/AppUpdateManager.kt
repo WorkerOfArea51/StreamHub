@@ -219,6 +219,12 @@ object AppUpdateManager {
                 // Compare version numbers (e.g. "v2.2.3" vs "2.2.0")
                 val hasUpdate = isNewerVersion(tag, currentVersionName)
                 if (!hasUpdate) {
+                    appContext?.let { ctx ->
+                        runCatching {
+                            val staleApk = File(ctx.filesDir, "updates/streamhub_update.apk")
+                            if (staleApk.exists()) staleApk.delete()
+                        }
+                    }
                     _updateState.value = UpdateState.UpToDate
                     return@launch
                 }
@@ -366,6 +372,12 @@ object AppUpdateManager {
 
             val tag = latestTag ?: return@withContext null
             if (!isNewerVersion(tag, currentVersionName)) {
+                appContext?.let { ctx ->
+                    runCatching {
+                        val staleApk = File(ctx.filesDir, "updates/streamhub_update.apk")
+                        if (staleApk.exists()) staleApk.delete()
+                    }
+                }
                 return@withContext null
             }
 
@@ -501,12 +513,16 @@ object AppUpdateManager {
     }
 
     private fun findBestAsset(assets: org.json.JSONArray): JSONObject? {
-        // Priority 1: arm64 APK
-        for (i in 0 until assets.length()) {
-            val asset = assets.getJSONObject(i)
-            val name = asset.optString("name", "")
-            if (name.contains("arm64", ignoreCase = true) && name.endsWith(".apk")) {
-                return asset
+        val abis = android.os.Build.SUPPORTED_ABIS?.joinToString(",")?.lowercase() ?: ""
+        val supportsArm64 = abis.contains("arm64") || abis.contains("v8a")
+        // Priority 1: arm64 APK (when supported by device ABI)
+        if (supportsArm64) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.getJSONObject(i)
+                val name = asset.optString("name", "")
+                if (name.contains("arm64", ignoreCase = true) && name.endsWith(".apk")) {
+                    return asset
+                }
             }
         }
         // Priority 2: arm32 APK
@@ -533,8 +549,12 @@ object AppUpdateManager {
      * Calls [installApk] automatically when download completes.
      */
     fun startDownload(context: Context) {
-        val state = _updateState.value
-        if (state !is UpdateState.UpdateAvailable) {
+        val info = when (val state = _updateState.value) {
+            is UpdateState.UpdateAvailable -> state.info
+            is UpdateState.Error -> currentUpdateInfo
+            else -> currentUpdateInfo
+        }
+        if (info == null) {
             Log.w(TAG, "startDownload called but no update is available")
             return
         }
@@ -542,7 +562,6 @@ object AppUpdateManager {
         downloadJob?.cancel()
         downloadJob = scope.launch {
             try {
-                val info = state.info
                 if (!info.downloadUrl.startsWith("https://")) {
                     _updateState.value = UpdateState.Error("Insecure update URL rejected (HTTPS required)")
                     return@launch
@@ -565,7 +584,7 @@ object AppUpdateManager {
                                 .build()
                             httpClient.newCall(fallbackRequest).execute().use { fallbackResponse ->
                                 if (fallbackResponse.isSuccessful) {
-                                    downloadStreamToApk(context, fallbackResponse, totalBytes)
+                                    downloadStreamToApk(context, fallbackResponse, 0L)
                                     return@use
                                 }
                             }
@@ -585,7 +604,7 @@ object AppUpdateManager {
         }
     }
 
-    private fun downloadStreamToApk(context: Context, response: okhttp3.Response, totalBytes: Long) {
+    private suspend fun downloadStreamToApk(context: Context, response: okhttp3.Response, totalBytes: Long) {
         val responseBody = response.body
             ?: throw Exception("Empty response body")
 
@@ -597,14 +616,14 @@ object AppUpdateManager {
         val actualTotal = if (totalBytes > 0) totalBytes
                           else responseBody.contentLength()
 
+        var totalRead = 0L
         responseBody.byteStream().use { input ->
             apkFile.outputStream().use { output ->
                 val buffer = ByteArray(8192)
                 var bytesRead: Int
-                var totalRead = 0L
 
                 while (input.read(buffer).also { bytesRead = it } != -1) {
-                    if (downloadJob?.isActive == false) throw kotlinx.coroutines.CancellationException("Download cancelled")
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     output.write(buffer, 0, bytesRead)
                     totalRead += bytesRead
 
@@ -620,6 +639,11 @@ object AppUpdateManager {
                     }
                 }
             }
+        }
+
+        if (totalRead <= 0L || (actualTotal > 0L && totalRead < actualTotal)) {
+            runCatching { apkFile.delete() }
+            throw Exception("Incomplete APK download ($totalRead / $actualTotal bytes)")
         }
 
         _updateState.value = UpdateState.Downloaded(apkFile)

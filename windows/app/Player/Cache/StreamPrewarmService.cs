@@ -16,7 +16,7 @@ namespace StreamHub.Windows.Player.Cache;
 /// on Details entry and strictly during closing >=65% + >=30s buffer binge stretches,
 /// keeping 100% network exclusivity during early/mid active playback.
 /// </summary>
-public sealed class StreamPrewarmService
+public sealed class StreamPrewarmService : IDisposable
 {
     private readonly HighThroughputHttpClient _http;
     private readonly LocalStreamCacheServer _cache;
@@ -24,6 +24,7 @@ public sealed class StreamPrewarmService
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly object _ctsLock = new();
     private CancellationTokenSource? _activeCts;
+    private volatile bool _disposed;
 
     public Func<bool>? SmartPrewarmEnabledProvider { get; set; }
     public Func<bool>? BingePrecacheEnabledProvider { get; set; }
@@ -58,6 +59,19 @@ public sealed class StreamPrewarmService
         }
     }
 
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        lock (_ctsLock)
+        {
+            try { _activeCts?.Cancel(); } catch { }
+            try { _activeCts?.Dispose(); } catch { }
+            _activeCts = null;
+        }
+        _warmedUrls.Clear();
+    }
+
     private bool CanPrewarm(string? url)
     {
         if (string.IsNullOrWhiteSpace(url) || !url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
@@ -71,16 +85,22 @@ public sealed class StreamPrewarmService
 
     private async Task PrewarmHeadAndTailAsync(string url)
     {
-        if (!await _gate.WaitAsync(250).ConfigureAwait(false)) return;
+        if (_disposed || !await _gate.WaitAsync(250).ConfigureAwait(false)) return;
         CancellationTokenSource cts;
         lock (_ctsLock)
         {
+            if (_disposed)
+            {
+                _gate.Release();
+                return;
+            }
             _activeCts?.Dispose();
             _activeCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             cts = _activeCts;
         }
         try
         {
+            if (_warmedUrls.Count > 256) _warmedUrls.Clear();
             _warmedUrls[url] = DateTimeOffset.UtcNow;
             var cleanUrl = Core.Config.BackendConfig.SanitizePlayableUrl(url, appendStreamFlag: true);
             var proxied = _cache.WrapUrl(cleanUrl);

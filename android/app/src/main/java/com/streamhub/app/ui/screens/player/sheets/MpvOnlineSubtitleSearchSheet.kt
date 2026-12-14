@@ -119,15 +119,16 @@ fun MpvOnlineSubtitleSearchSheet(
         OnlineSubtitleService.sanitizeTitle(initialQuery)
     }
 
-    var searchQuery by remember { mutableStateOf(cleanInitialQuery) }
-    var currentSeason by remember { mutableIntStateOf(if (initialSeason > 0) initialSeason else 1) }
-    var currentEpisode by remember { mutableIntStateOf(if (initialEpisode > 0) initialEpisode else 1) }
+    var searchQuery by remember(cleanInitialQuery) { mutableStateOf(cleanInitialQuery) }
+    var currentSeason by remember(initialSeason) { mutableIntStateOf(if (initialSeason > 0) initialSeason else 1) }
+    var currentEpisode by remember(initialEpisode) { mutableIntStateOf(if (initialEpisode > 0) initialEpisode else 1) }
     var selectedLanguageCode by remember { mutableStateOf("all") }
 
     var isSearching by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
     var allSubtitles by remember { mutableStateOf<List<OnlineSubtitle>>(emptyList()) }
     var downloadingSubtitleId by remember { mutableStateOf<String?>(null) }
+    var searchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     val subtitlePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -141,9 +142,11 @@ fun MpvOnlineSubtitleSearchSheet(
     val performSearch: () -> Unit = {
         if (searchQuery.isNotBlank()) {
             keyboardController?.hide()
+            searchJob?.cancel()
             isSearching = true
             searchError = null
-            scope.launch {
+            lateinit var currentJob: kotlinx.coroutines.Job
+            currentJob = scope.launch {
                 try {
                     val results = OnlineSubtitleService.searchSubtitles(
                         query = searchQuery,
@@ -156,12 +159,17 @@ fun MpvOnlineSubtitleSearchSheet(
                     if (results.isEmpty()) {
                         searchError = "No online subtitles found. Try refining title or adjust episode."
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     searchError = "Search error: ${e.localizedMessage ?: "Network connection error"}"
                 } finally {
-                    isSearching = false
+                    if (searchJob === currentJob) {
+                        isSearching = false
+                    }
                 }
             }
+            searchJob = currentJob
         }
     }
 
@@ -178,28 +186,32 @@ fun MpvOnlineSubtitleSearchSheet(
     }
 
     val handleDownloadAndApply: (OnlineSubtitle) -> Unit = { sub ->
-        downloadingSubtitleId = sub.id
-        scope.launch {
-            val file = OnlineSubtitleService.downloadSubtitle(context, sub)
-            downloadingSubtitleId = null
-            if (file != null && file.exists()) {
-                val uri = Uri.fromFile(file)
-                val label = "${sub.languageName} (Online)"
-                onApplySubtitle(uri, label)
-                onAddLocalSubtitleUri?.invoke(uri)
-                onSelectSubtitle?.invoke(
-                    OnlineSubtitleResult(
-                        id = sub.id,
-                        title = sub.title,
-                        language = sub.languageName,
-                        format = sub.format,
-                        provider = sub.provider,
-                        downloadUrl = sub.downloadUrl
-                    )
-                )
-                onDismiss()
-            } else {
-                ToastManager.showToast("Failed to download subtitle file", Icons.Default.Close)
+        if (downloadingSubtitleId == null) {
+            downloadingSubtitleId = sub.id
+            scope.launch {
+                try {
+                    val file = OnlineSubtitleService.downloadSubtitle(context, sub)
+                    if (file != null && file.exists()) {
+                        val uri = Uri.fromFile(file)
+                        val label = "${sub.languageName} (Online)"
+                        onApplySubtitle(uri, label)
+                        onSelectSubtitle?.invoke(
+                            OnlineSubtitleResult(
+                                id = sub.id,
+                                title = sub.title,
+                                language = sub.languageName,
+                                format = sub.format,
+                                provider = sub.provider,
+                                downloadUrl = sub.downloadUrl
+                            )
+                        )
+                        onDismiss()
+                    } else {
+                        ToastManager.showToast("Failed to download subtitle file", Icons.Default.Close)
+                    }
+                } finally {
+                    downloadingSubtitleId = null
+                }
             }
         }
     }
@@ -397,7 +409,6 @@ fun MpvOnlineSubtitleSearchSheet(
                                             if (currentSeason > 1) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 currentSeason--
-                                                performSearch()
                                             }
                                         },
                                     contentAlignment = Alignment.Center
@@ -417,7 +428,6 @@ fun MpvOnlineSubtitleSearchSheet(
                                         .clickable(interactionSource = sPlusInteraction, indication = null) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             currentSeason++
-                                            performSearch()
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -461,7 +471,6 @@ fun MpvOnlineSubtitleSearchSheet(
                                             if (currentEpisode > 1) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 currentEpisode--
-                                                performSearch()
                                             }
                                         },
                                     contentAlignment = Alignment.Center
@@ -481,7 +490,6 @@ fun MpvOnlineSubtitleSearchSheet(
                                         .clickable(interactionSource = epPlusInteraction, indication = null) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             currentEpisode++
-                                            performSearch()
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {

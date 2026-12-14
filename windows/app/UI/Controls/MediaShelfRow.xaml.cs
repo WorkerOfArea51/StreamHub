@@ -81,9 +81,16 @@ public sealed partial class MediaShelfRow : UserControl
         ShelfCountPill.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         var prefs = AppServices.Current.StorageAndPrefs;
+        var theme = AppServices.Current.Theme;
+        var history = AppServices.Current.WatchHistory;
         int rows = prefs.HomeShelfRows;
-        var sig = $"{title}|{rows}|{prefs.PosterLayoutMode}|{prefs.PosterSizeDensity}|" +
-            string.Join(",", items.Select(i => i.Id));
+        var sig = $"{title}|{rows}|{prefs.PosterLayoutMode}|{prefs.PosterSizeDensity}|{theme.CurrentAccent.Primary}|{theme.IsAmoledBlack}|" +
+            string.Join(",", items.Select(i =>
+            {
+                var p = history.GetProgress(i.Id);
+                var pSig = p is null ? "" : $"{p.EpisodeNumber}:{p.PositionMs}:{p.DurationMs}:{(p.IsCompleted ? 1 : 0)}";
+                return $"{i.Id}:{i.Title}:{i.PosterUrl}:{i.BannerUrl}:{i.Rating}:{i.RelationType}:{i.SeasonNumber}:{i.PartNumber}:{i.Category}:{i.Episodes.Count}:{FranchiseService.GetPosterBadge(i)}:{pSig}";
+            }));
         if (string.Equals(sig, _lastShelfSig, StringComparison.Ordinal))
             return;
         _lastShelfSig = sig;
@@ -247,6 +254,12 @@ public sealed partial class MediaShelfRow : UserControl
     }
 
     private void OnCardPointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is ClickableSurface surface)
+            SetCardHoverVisuals(surface, hovered: false);
+    }
+
+    private void OnCardUnloaded(object sender, RoutedEventArgs e)
     {
         if (sender is ClickableSurface surface)
             SetCardHoverVisuals(surface, hovered: false);
