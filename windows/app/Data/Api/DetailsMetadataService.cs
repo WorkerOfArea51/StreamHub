@@ -27,9 +27,21 @@ public sealed record ExtendedMediaDetails(
 /// </summary>
 public sealed class DetailsMetadataService
 {
+    private const int MaxCacheEntries = 200;
     private readonly HighThroughputHttpClient _http;
     private readonly ConcurrentDictionary<string, ExtendedMediaDetails> _extCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, IReadOnlyList<MediaItem>> _recCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private static void TrimCacheIfOversized<T>(ConcurrentDictionary<string, T> cache)
+    {
+        if (cache.Count < MaxCacheEntries) return;
+        int removeTarget = cache.Count - MaxCacheEntries + 40;
+        foreach (var k in cache.Keys)
+        {
+            if (removeTarget <= 0) break;
+            if (cache.TryRemove(k, out _)) removeTarget--;
+        }
+    }
 
     public DetailsMetadataService(HighThroughputHttpClient http)
     {
@@ -48,6 +60,7 @@ public sealed class DetailsMetadataService
         if (!needFetch)
         {
             var local = new ExtendedMediaDetails(item.Director, item.Writers, item.CastMembers, item.Trailers);
+            TrimCacheIfOversized(_extCache);
             _extCache[key] = local;
             return local;
         }
@@ -63,7 +76,10 @@ public sealed class DetailsMetadataService
             remote is { Trailers.Count: > 0 } ? remote.Trailers : item.Trailers);
 
         if (merged.CastMembers.Count > 0 || merged.Trailers.Count > 0 || !string.IsNullOrWhiteSpace(merged.Director))
+        {
+            TrimCacheIfOversized(_extCache);
             _extCache[key] = merged;
+        }
 
         return merged;
     }
@@ -79,7 +95,11 @@ public sealed class DetailsMetadataService
         if (list.Count == 0)
             list = await FetchTmdbRecsAsync(item, IsMovie(item), ct).ConfigureAwait(false);
 
-        if (list.Count > 0) _recCache[key] = list;
+        if (list.Count > 0)
+        {
+            TrimCacheIfOversized(_recCache);
+            _recCache[key] = list;
+        }
         return list;
     }
 

@@ -1,5 +1,6 @@
 package com.streamhub.app.ui.screens.storage
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Image
@@ -100,7 +103,7 @@ fun StorageCacheBreakdownCard(
                     subtitle = "Cached video chunks & temporary stream segments",
                     sizeStr = StorageCacheManager.formatBytes(metrics.videoCacheBytes),
                     actionText = "Clear",
-                    inspectHint = "Inspect Streams ▾",
+                    inspectHint = "Inspect Cached Streams",
                     onClick = onInspectStreams,
                     onAction = onClearVideoCache
                 )
@@ -232,89 +235,114 @@ fun CacheActionRow(
     onClick: (() -> Unit)? = null,
     onAction: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(iconColor.copy(alpha = 0.15f)),
-                contentAlignment = Alignment.Center
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconColor,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(14.dp))
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(iconColor.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(14.dp))
+                Column {
                     Text(
                         text = title,
                         color = TextPrimary,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 14.sp
                     )
-                    if (inspectHint != null) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Surface(
-                            shape = CircleShape,
-                            color = iconColor.copy(alpha = 0.15f)
-                        ) {
-                            Text(
-                                text = inspectHint,
-                                color = iconColor,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
+                    Text(
+                        text = subtitle,
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
                 }
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = subtitle,
-                    color = TextSecondary,
-                    fontSize = 11.sp
+                    text = sizeStr,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                Surface(
+                    shape = CircleShape,
+                    color = if (actionText == "Manage") MaterialTheme.colorScheme.surfaceContainerHighest else PrimaryRed.copy(alpha = 0.15f),
+                    modifier = Modifier
+                        .bouncyTouch()
+                        .clickable { onAction() }
+                ) {
+                    Text(
+                        text = actionText,
+                        color = if (actionText == "Manage") TextPrimary else PrimaryRed,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
         }
 
-        Spacer(modifier = Modifier.width(8.dp))
-
-        Column(horizontalAlignment = Alignment.End) {
-            Text(
-                text = sizeStr,
-                color = TextPrimary,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Surface(
-                shape = CircleShape,
-                color = if (actionText == "Manage") MaterialTheme.colorScheme.surfaceContainerHighest else PrimaryRed.copy(alpha = 0.15f),
-                modifier = Modifier
-                    .bouncyTouch()
-                    .clickable { onAction() }
-            ) {
-                Text(
-                    text = actionText,
-                    color = if (actionText == "Manage") TextPrimary else PrimaryRed,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
+        if (inspectHint != null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(modifier = Modifier.padding(start = 54.dp)) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, iconColor.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .bouncyTouch()
+                        .clip(CircleShape)
+                        .clickable { (onClick ?: onAction)() }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
+                            contentDescription = null,
+                            tint = iconColor,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = inspectHint,
+                            color = iconColor,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = iconColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
             }
         }
     }

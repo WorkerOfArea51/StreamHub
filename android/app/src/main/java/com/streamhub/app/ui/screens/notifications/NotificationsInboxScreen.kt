@@ -118,8 +118,10 @@ fun NotificationsInboxScreen(
     }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
+        NotificationInboxManager.pruneExpiredNow()
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                NotificationInboxManager.pruneExpiredNow()
                 isSystemNotificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
             }
         }

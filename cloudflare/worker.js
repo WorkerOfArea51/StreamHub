@@ -76,6 +76,14 @@ function isRateLimited(bucket, ip, maxRequests, windowMs) {
     for (const [k, v] of RATE_LIMIT_MAP) {
       if (now >= v.resetAt) RATE_LIMIT_MAP.delete(k);
     }
+    if (RATE_LIMIT_MAP.size > 5000) {
+      let overflow = RATE_LIMIT_MAP.size - 4500;
+      for (const k of RATE_LIMIT_MAP.keys()) {
+        if (overflow <= 0) break;
+        RATE_LIMIT_MAP.delete(k);
+        overflow -= 1;
+      }
+    }
   }
   const key = `${bucket}:${ip}`;
   const entry = RATE_LIMIT_MAP.get(key);
@@ -1745,10 +1753,14 @@ export default {
           activatedAt: voucher.activatedAt || 0,
           expiresAt: voucher.expiresAt || 0,
         };
+        const headerDeviceName = (request.headers.get("X-Device-Name") || "").trim().slice(0, 80);
+        const headerAppVer = (request.headers.get("X-App-Version") || "").trim().slice(0, 24);
+        const fallbackModel = voucher.boundPcDeviceId === deviceId ? (voucher.pcDeviceModel || "") : (voucher.deviceModel || "");
         await recordDeviceAudit({
           deviceId,
           platform: detectDevicePlatform(request),
-          deviceName: voucher.boundPcDeviceId === deviceId ? (voucher.pcDeviceModel || "") : (voucher.deviceModel || ""),
+          deviceName: headerDeviceName || fallbackModel,
+          appVersion: headerAppVer,
           accountType: "VOUCHER",
           accountRef: voucher.code,
           force: false,
@@ -2591,10 +2603,67 @@ export default {
         if (existing && Array.isArray(existing.devices) && existing.devices.length > 0) {
           devices = Array.from(new Set([...existing.devices, deviceId]));
         }
+        const mergeDeleteMap = (a, b) => {
+          const out = { ...(a && typeof a === "object" ? a : {}) };
+          if (b && typeof b === "object") {
+            for (const [k, v] of Object.entries(b)) {
+              const nv = Number(v || 0);
+              if (nv > Number(out[k] || 0)) out[k] = nv;
+            }
+          }
+          return out;
+        };
+        const incomingPayload = body.payload || body;
+        let finalPayload = incomingPayload;
+        if (existing && existing.payload && typeof existing.payload === "object" && incomingPayload && typeof incomingPayload === "object") {
+          const prev = existing.payload;
+          const inc = incomingPayload;
+          const merged = { ...inc };
+          const prevProfTs = Number(prev.profileUpdatedAt || 0);
+          const incProfTs = Number(inc.profileUpdatedAt || 0);
+          if (prevProfTs > incProfTs && prev.profile) {
+            merged.profile = prev.profile;
+            merged.profileUpdatedAt = prevProfTs;
+          }
+          const prevListTs = Math.max(Number(prev.myListUpdatedAt || 0), Number(prev.myListClearedAt || 0));
+          const incListTs = Math.max(Number(inc.myListUpdatedAt || 0), Number(inc.myListClearedAt || 0));
+          if (prevListTs > incListTs && Array.isArray(prev.myListIds)) {
+            merged.myListIds = prev.myListIds;
+            merged.myListUpdatedAt = prev.myListUpdatedAt || 0;
+            merged.myListClearedAt = prev.myListClearedAt || 0;
+          } else {
+            merged.myListClearedAt = Math.max(Number(prev.myListClearedAt || 0), Number(inc.myListClearedAt || 0));
+          }
+          merged.deletedMyListIds = mergeDeleteMap(prev.deletedMyListIds, inc.deletedMyListIds);
+
+          const prevHistTs = Math.max(Number(prev.watchHistoryUpdatedAt || 0), Number(prev.watchHistoryClearedAt || 0));
+          const incHistTs = Math.max(Number(inc.watchHistoryUpdatedAt || 0), Number(inc.watchHistoryClearedAt || 0));
+          if (prevHistTs > incHistTs && Array.isArray(prev.watchHistory)) {
+            merged.watchHistory = prev.watchHistory;
+            merged.watchHistoryUpdatedAt = prev.watchHistoryUpdatedAt || 0;
+            merged.watchHistoryClearedAt = prev.watchHistoryClearedAt || 0;
+          } else {
+            merged.watchHistoryClearedAt = Math.max(Number(prev.watchHistoryClearedAt || 0), Number(inc.watchHistoryClearedAt || 0));
+          }
+          merged.deletedHistoryIds = mergeDeleteMap(prev.deletedHistoryIds, inc.deletedHistoryIds);
+
+          const prevSearchTs = Number(prev.recentSearchesUpdatedAt || 0);
+          const incSearchTs = Number(inc.recentSearchesUpdatedAt || 0);
+          if (prevSearchTs > incSearchTs && Array.isArray(prev.recentSearches)) {
+            merged.recentSearches = prev.recentSearches;
+            merged.recentSearchesUpdatedAt = prevSearchTs;
+          }
+          if (prev.userStats && inc.userStats) {
+            merged.userStats = Number(prev.userStats.totalWatchMs || 0) > Number(inc.userStats.totalWatchMs || 0)
+              ? prev.userStats
+              : inc.userStats;
+          }
+          finalPayload = merged;
+        }
         const syncEnvelope = {
           updatedAt: Date.now(),
           devices,
-          payload: body.payload || body,
+          payload: finalPayload,
         };
         const serialized = JSON.stringify(syncEnvelope);
         if (TEXT_ENCODER.encode(serialized).length > MAX_SYNC_BYTES) {

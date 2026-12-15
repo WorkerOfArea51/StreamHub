@@ -22,59 +22,6 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 
-data class FetchedMetadata(
-    val title: String,
-    val synopsis: String,
-    val posterUrl: String,
-    val backdropUrl: String,
-    val releaseYear: Int,
-    val rating: String,
-    val category: String,
-    val genres: List<String>,
-    val resolution: String = "1080p",
-    val studio: String = "",
-    val producers: String = "",
-    val source: String = "",
-    val duration: String = "",
-    val status: String = "",
-    val totalEpisodes: String = "",
-    val alternativeTitles: String = "",
-    val anilistId: String = "",
-    val tmdbId: String = "",
-    val castList: String = "",
-    val youtubeTrailerId: String = "",
-    val aired: String = "",
-    val maturityRating: String = "",
-    val franchiseId: String = "",
-    val franchiseTitle: String = "",
-    val seasonNumber: Int = 1,
-    val seasonTitle: String = "",
-    val relationType: String = "",
-    val director: String = "",
-    val writers: String = "",
-    val castMembers: List<CastMember> = emptyList(),
-    val trailers: List<MediaTrailer> = emptyList()
-)
-
-data class ExtendedMediaDetails(
-    val director: String = "",
-    val writers: String = "",
-    val castMembers: List<CastMember> = emptyList(),
-    val trailers: List<MediaTrailer> = emptyList()
-)
-
-private fun JSONObject?.optCleanString(key: String, fallback: String = ""): String {
-    if (this == null || isNull(key)) return fallback
-    val v = optString(key, fallback).trim()
-    return if (v.isEmpty() || v.equals("null", ignoreCase = true)) fallback else v
-}
-
-private fun JSONArray?.optCleanString(index: Int, fallback: String = ""): String {
-    if (this == null || isNull(index)) return fallback
-    val v = optString(index, fallback).trim()
-    return if (v.isEmpty() || v.equals("null", ignoreCase = true)) fallback else v
-}
-
 /**
  * Metadata Auto-Fetcher Engine:
  * - Queries TMDB API for Movies & Series
@@ -87,23 +34,41 @@ object MetadataFetchManager {
     private const val TAG = "MetadataFetchManager"
     private const val TMDB_BASE = "https://api.themoviedb.org/3"
 
+    private const val MAX_EXTENDED_CACHE_ENTRIES = 200
+    private val prewarmScope = CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
     private val extendedDetailsCache = ConcurrentHashMap<String, ExtendedMediaDetails>()
+
+    private fun putCachedExtendedDetails(key: String, details: ExtendedMediaDetails) {
+        if (extendedDetailsCache.size >= MAX_EXTENDED_CACHE_ENTRIES && !extendedDetailsCache.containsKey(key)) {
+            val iterator = extendedDetailsCache.keys.iterator()
+            var toRemove = extendedDetailsCache.size - MAX_EXTENDED_CACHE_ENTRIES + 40
+            while (iterator.hasNext() && toRemove > 0) {
+                iterator.next()
+                iterator.remove()
+                toRemove--
+            }
+        }
+        extendedDetailsCache[key] = details
+    }
 
     fun getCachedExtendedDetails(key: String): ExtendedMediaDetails? {
         if (key.isBlank()) return null
         return extendedDetailsCache[key]
     }
 
-    fun prewarmExtendedDetails(item: MediaItem, scope: CoroutineScope = CoroutineScope(Dispatchers.IO)) {
+    fun prewarmExtendedDetails(item: MediaItem, scope: CoroutineScope = prewarmScope) {
         val cacheKey = item.id.ifBlank { item.title }
         if (cacheKey.isBlank() || extendedDetailsCache.containsKey(cacheKey)) return
 
         if (item.castMembers.isNotEmpty() || item.trailers.isNotEmpty()) {
-            extendedDetailsCache[cacheKey] = ExtendedMediaDetails(
-                director = item.director,
-                writers = item.writers,
-                castMembers = item.castMembers,
-                trailers = item.trailers
+            putCachedExtendedDetails(
+                cacheKey,
+                ExtendedMediaDetails(
+                    director = item.director,
+                    writers = item.writers,
+                    castMembers = item.castMembers,
+                    trailers = item.trailers
+                )
             )
             return
         }
@@ -111,7 +76,7 @@ object MetadataFetchManager {
         scope.launch {
             try {
                 val details = fetchExtendedDetails(item)
-                extendedDetailsCache[cacheKey] = details
+                putCachedExtendedDetails(cacheKey, details)
             } catch (e: Exception) {
                 Log.w(TAG, "Prewarm failed for ${item.title}: ${e.message}")
             }
@@ -165,117 +130,20 @@ object MetadataFetchManager {
         results: JSONArray,
         searchCleanTerm: String,
         isMovie: Boolean
-    ): JSONObject {
-        if (results.length() == 0) return JSONObject()
-        val normTarget = searchCleanTerm.lowercase().replace(Regex("[^a-z0-9]"), "")
-        var bestObj: JSONObject = results.getJSONObject(0)
-        var bestScore = -1
-
-        for (i in 0 until results.length()) {
-            val obj = results.optJSONObject(i) ?: continue
-            val title = if (isMovie) obj.optString("title", "") else obj.optString("name", "")
-            val origTitle = if (isMovie) obj.optString("original_title", "") else obj.optString("original_name", "")
-            val normTitle = title.lowercase().replace(Regex("[^a-z0-9]"), "")
-            val normOrig = origTitle.lowercase().replace(Regex("[^a-z0-9]"), "")
-
-            val score = when {
-                normTitle == normTarget -> 100
-                normOrig == normTarget -> 95
-                normTitle.startsWith(normTarget) -> 80
-                normTarget.startsWith(normTitle) -> 75
-                normTitle.contains(normTarget) -> 60
-                normTarget.contains(normTitle) -> 50
-                else -> 0
-            }
-
-            if (score > bestScore) {
-                bestScore = score
-                bestObj = obj
-            }
-        }
-        return bestObj
-    }
+    ): JSONObject = MetadataParsersAndMaps.findBestMatchingTmdbResult(results, searchCleanTerm, isMovie)
 
     private val httpClient: OkHttpClient
         get() = TmdbClient.okHttpClient
 
-    private val movieGenreMap = ConcurrentHashMap<Int, String>().apply {
-        put(28, "Action")
-        put(12, "Adventure")
-        put(16, "Animation")
-        put(35, "Comedy")
-        put(80, "Crime")
-        put(99, "Documentary")
-        put(18, "Drama")
-        put(10751, "Family")
-        put(14, "Fantasy")
-        put(36, "History")
-        put(27, "Horror")
-        put(10402, "Music")
-        put(9648, "Mystery")
-        put(10749, "Romance")
-        put(878, "Sci-Fi")
-        put(10770, "TV Movie")
-        put(53, "Thriller")
-        put(10752, "War")
-        put(37, "Western")
-    }
+    private val movieGenreMap get() = MetadataParsersAndMaps.movieGenreMap
 
-    private val tvGenreMap = ConcurrentHashMap<Int, String>().apply {
-        put(10759, "Action & Adventure")
-        put(16, "Animation")
-        put(35, "Comedy")
-        put(80, "Crime")
-        put(99, "Documentary")
-        put(18, "Drama")
-        put(10751, "Family")
-        put(10762, "Kids")
-        put(9648, "Mystery")
-        put(10763, "News")
-        put(10764, "Reality")
-        put(10765, "Sci-Fi & Fantasy")
-        put(10766, "Soap")
-        put(10767, "Talk")
-        put(10768, "War & Politics")
-        put(37, "Western")
-    }
+    private val tvGenreMap get() = MetadataParsersAndMaps.tvGenreMap
 
-    fun extractAniListId(query: String): Pair<Int?, Int?> {
-        val trimmed = query.trim()
-        Regex("""(?i)anilist\.co/anime/(\d+)""").find(trimmed)?.let {
-            return Pair(it.groupValues[1].toIntOrNull(), null)
-        }
-        Regex("""(?i)^anilist[:/\s-]+(\d+)""").find(trimmed)?.let {
-            return Pair(it.groupValues[1].toIntOrNull(), null)
-        }
-        Regex("""(?i)myanimelist\.net/anime/(\d+)""").find(trimmed)?.let {
-            return Pair(null, it.groupValues[1].toIntOrNull())
-        }
-        Regex("""(?i)^mal[:/\s-]+(\d+)""").find(trimmed)?.let {
-            return Pair(null, it.groupValues[1].toIntOrNull())
-        }
-        if (trimmed.toIntOrNull() != null && trimmed.toInt() in 1..999999) {
-            return Pair(trimmed.toInt(), null)
-        }
-        return Pair(null, null)
-    }
+    fun extractAniListId(query: String): Pair<Int?, Int?> =
+        MetadataParsersAndMaps.extractAniListId(query)
 
-    fun extractTmdbTarget(query: String): Pair<Int, Boolean?>? {
-        val trimmed = query.trim()
-        Regex("""(?i)themoviedb\.org/tv/(\d+)""").find(trimmed)?.let {
-            return Pair(it.groupValues[1].toIntOrNull() ?: return null, false)
-        }
-        Regex("""(?i)themoviedb\.org/movie/(\d+)""").find(trimmed)?.let {
-            return Pair(it.groupValues[1].toIntOrNull() ?: return null, true)
-        }
-        Regex("""(?i)^tmdb:\s*(?:tv/|series/)?(\d+)""").find(trimmed)?.let {
-            return Pair(it.groupValues[1].toIntOrNull() ?: return null, false)
-        }
-        Regex("""(?i)^tmdb:\s*movie/(\d+)""").find(trimmed)?.let {
-            return Pair(it.groupValues[1].toIntOrNull() ?: return null, true)
-        }
-        return null
-    }
+    fun extractTmdbTarget(query: String): Pair<Int, Boolean?>? =
+        MetadataParsersAndMaps.extractTmdbTarget(query)
 
     suspend fun fetchMetadata(
         titleQuery: String,
@@ -1148,39 +1016,8 @@ object MetadataFetchManager {
         }
     """
 
-    fun extractTargetSeasonNumber(query: String, explicitSeason: Int = 1): Int {
-        if (query.isBlank()) return if (explicitSeason > 0) explicitSeason else 1
-        val t = query.trim()
-
-        // 1. "Season 2", "Season 02"
-        Regex("""(?i)\bseason\s*(\d+)\b""").find(t)?.let {
-            it.groupValues[1].toIntOrNull()?.let { s -> if (s > 0) return s }
-        }
-        // 2. "S2", "S02" (word boundary)
-        Regex("""(?i)\bS(\d+)\b""").find(t)?.let {
-            it.groupValues[1].toIntOrNull()?.let { s -> if (s > 0) return s }
-        }
-        // 3. "2nd Season", "3rd Season", "4th Season", "1st Season"
-        Regex("""(?i)\b(\d+)(?:nd|rd|th|st)\s+season\b""").find(t)?.let {
-            it.groupValues[1].toIntOrNull()?.let { s -> if (s > 0) return s }
-        }
-        // 4. "Part 2", "Part 02", "Cour 2"
-        Regex("""(?i)\b(?:part|cour)\s*(\d+)\b""").find(t)?.let {
-            it.groupValues[1].toIntOrNull()?.let { s -> if (s > 0) return s }
-        }
-        // 5. Trailing season number (e.g. "The Angel Next Door Spoils Me Rotten 2", "Saekano 2")
-        Regex("""(?i)(?:^|\s)(\d+)$""").find(t)?.let {
-            val num = it.groupValues[1].toIntOrNull()
-            if (num != null && num in 1..20) return num
-        }
-        // 6. Roman numerals (e.g. "Classroom of the Elite II" -> 2, "III" -> 3, "IV" -> 4)
-        if (Regex("""(?i)\b(II|2nd)\b\s*$""").containsMatchIn(t)) return 2
-        if (Regex("""(?i)\b(III|3rd)\b\s*$""").containsMatchIn(t)) return 3
-        if (Regex("""(?i)\b(IV|4th)\b\s*$""").containsMatchIn(t)) return 4
-        if (Regex("""(?i)\b(V|5th)\b\s*$""").containsMatchIn(t)) return 5
-
-        return if (explicitSeason > 0) explicitSeason else 1
-    }
+    fun extractTargetSeasonNumber(query: String, explicitSeason: Int = 1): Int =
+        MetadataParsersAndMaps.extractTargetSeasonNumber(query, explicitSeason)
 
     /**
      * Intelligently resolves the best English localized title for Anime.

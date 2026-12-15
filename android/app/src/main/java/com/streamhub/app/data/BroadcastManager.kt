@@ -72,6 +72,7 @@ object BroadcastManager {
                         handleIncomingBroadcast(bcast)
                     } else {
                         _activeBroadcast.value = null
+                        NotificationInboxManager.pruneExpiredNow()
                     }
                 }
             } catch (e: Exception) {
@@ -84,6 +85,11 @@ object BroadcastManager {
         val now = System.currentTimeMillis()
         if (bcast.expiresAt in 1..now) {
             _activeBroadcast.value = null
+            NotificationInboxManager.pruneExpiredNow()
+            appContext?.let { ctx ->
+                val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.cancel(NotificationAlertManager.NOTIFICATION_ID_ADMIN_ANNOUNCEMENT)
+            }
             return
         }
 
@@ -245,6 +251,7 @@ object BroadcastManager {
         lastProcessedSignature = null
         prefs?.edit()?.remove(KEY_LAST_BROADCAST_SIGNATURE)?.apply()
         _activeBroadcast.value = null
+        NotificationInboxManager.clearBroadcastNotifications()
 
         appContext?.let { ctx ->
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager

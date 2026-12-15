@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using StreamHub.Windows;
 using StreamHub.Windows.Core;
 using StreamHub.Windows.Core.Config;
 using StreamHub.Windows.Core.Diagnostics;
@@ -56,7 +57,7 @@ public static class AppUpdateService
 
                 var htmlUrl = root.TryGetProperty("html_url", out var h) ? (h.GetString() ?? string.Empty) : "https://github.com/WorkerOfArea51/StreamHub/releases/latest";
                 var body = root.TryGetProperty("body", out var b) ? (b.GetString() ?? string.Empty).Trim() : string.Empty;
-                if (body.Length > 420) body = body[..420].TrimEnd() + "...";
+                if (body.Length > 1800) body = body[..1800].TrimEnd() + "...";
 
                 string? exeUrl = null;
                 long exeBytes = 0;
@@ -134,32 +135,69 @@ public static class AppUpdateService
 
     public static async Task PromptUpdateDialogAsync(XamlRoot xamlRoot, WindowsReleaseUpdateInfo update)
     {
-        var sizeText = update.InstallerSizeBytes > 0
-            ? $" ({update.InstallerSizeBytes / (1024.0 * 1024.0):F1} MB)"
-            : string.Empty;
-        var notes = string.IsNullOrWhiteSpace(update.NotesPreview)
-            ? "A new version of StreamHub Desktop is available."
-            : update.NotesPreview;
+        var dlg = new AppUpdateDialog(update);
+        await DialogHostHelper.TryShowAsync(xamlRoot, dlg);
+    }
 
-        var dlg = new ContentDialog
-        {
-            Title = $"Update Available — {update.TagName}",
-            Content = $"StreamHub {update.TagName}{sizeText} is ready to install.\n\n{notes}",
-            PrimaryButtonText = string.IsNullOrWhiteSpace(update.InstallerDownloadUrl) ? "Open Release Page" : "Download & Install",
-            CloseButtonText = "Later",
-            DefaultButton = ContentDialogButton.Primary
-        };
-
-        if (await DialogHostHelper.TryShowAsync(xamlRoot, dlg) != ContentDialogResult.Primary)
-            return;
-
+    public static async Task<string> DownloadInstallerAsync(
+        WindowsReleaseUpdateInfo update,
+        Action<double, long, long> onProgress,
+        CancellationToken ct)
+    {
         if (string.IsNullOrWhiteSpace(update.InstallerDownloadUrl))
+            throw new InvalidOperationException("No Windows installer URL found in release.");
+
+        var destPath = Path.Combine(Path.GetTempPath(), $"StreamHub-Setup-x64-{update.TagName}.exe");
+        using var req = new HttpRequestMessage(HttpMethod.Get, update.InstallerDownloadUrl);
+        req.Headers.TryAddWithoutValidation("User-Agent", "StreamHub-Windows-Updater");
+        using var res = await AppServices.Current.Http.DownloadClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+        res.EnsureSuccessStatusCode();
+
+        long totalBytes = res.Content.Headers.ContentLength ?? update.InstallerSizeBytes;
+        long received = 0;
+        var buffer = new byte[65536];
+        var lastUiTick = Environment.TickCount64;
+
+        await using (var src = await res.Content.ReadAsStreamAsync(ct))
+        await using (var fs = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None))
         {
-            try { await global::Windows.System.Launcher.LaunchUriAsync(new Uri(update.ReleasePageUrl)); } catch { }
-            return;
+            int read;
+            while ((read = await src.ReadAsync(buffer, ct)) > 0)
+            {
+                await fs.WriteAsync(buffer.AsMemory(0, read), ct);
+                received += read;
+                var now = Environment.TickCount64;
+                if (now - lastUiTick >= 80)
+                {
+                    lastUiTick = now;
+                    double pct = totalBytes > 0 ? Math.Clamp(received * 100.0 / totalBytes, 0, 100) : 0;
+                    onProgress(pct, received, totalBytes);
+                }
+            }
         }
 
-        await DownloadAndLaunchWithProgressAsync(xamlRoot, update);
+        if ((totalBytes > 0 && received < totalBytes) || received < 1_000_000)
+        {
+            try { if (File.Exists(destPath)) File.Delete(destPath); } catch { }
+            throw new IOException($"Installer download incomplete ({received}/{totalBytes} bytes)");
+        }
+
+        onProgress(100, received, Math.Max(totalBytes, received));
+        return destPath;
+    }
+
+    public static void LaunchSilentUpdateAndExit(string installerPath)
+    {
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = installerPath,
+            Arguments = "/SP- /SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /FORCECLOSEAPPLICATIONS /RELAUNCH=1",
+            UseShellExecute = true
+        });
+        MainWindow.ActiveInstance?.DispatcherQueue.TryEnqueue(() =>
+        {
+            try { MainWindow.ActiveInstance?.Close(); } catch { }
+        });
     }
 
     private static async Task<string> FetchReleaseNotesFallbackAsync(string tag, CancellationToken ct)
@@ -177,120 +215,12 @@ public static class AppUpdateService
             {
                 var end = md.IndexOf("\n---", idx, StringComparison.Ordinal);
                 var slice = (end > idx ? md[idx..end] : md[idx..]).Trim();
-                if (slice.Length > 500) slice = slice[..500].TrimEnd() + "...";
+                if (slice.Length > 1800) slice = slice[..1800].TrimEnd() + "...";
                 return slice;
             }
         }
         catch { }
         return $"A new StreamHub Desktop release ({tag}) is available on GitHub.";
-    }
-
-    private static async Task DownloadAndLaunchWithProgressAsync(XamlRoot xamlRoot, WindowsReleaseUpdateInfo update)
-    {
-        using var dlCts = new CancellationTokenSource();
-        var statusText = new TextBlock
-        {
-            Text = "Connecting to GitHub Releases...",
-            FontSize = 13,
-            TextWrapping = TextWrapping.Wrap
-        };
-        var progressBar = new ProgressBar
-        {
-            Minimum = 0,
-            Maximum = 100,
-            IsIndeterminate = true,
-            Height = 6
-        };
-        var pctText = new TextBlock
-        {
-            Text = "0%",
-            FontSize = 12,
-            Opacity = 0.8
-        };
-        var panel = new StackPanel { Spacing = 10, MinWidth = 340 };
-        panel.Children.Add(statusText);
-        panel.Children.Add(progressBar);
-        panel.Children.Add(pctText);
-
-        var dlDialog = new ContentDialog
-        {
-            Title = $"Downloading {update.TagName}",
-            Content = panel,
-            CloseButtonText = "Cancel"
-        };
-
-        void OnDialogClosed(ContentDialog sender, ContentDialogClosedEventArgs args)
-        {
-            try { dlCts.Cancel(); } catch { }
-        }
-        dlDialog.Closed += OnDialogClosed;
-        var dialogTask = DialogHostHelper.TryShowAsync(xamlRoot, dlDialog);
-
-        try
-        {
-            var destPath = Path.Combine(Path.GetTempPath(), $"StreamHub-Setup-x64-{update.TagName}.exe");
-            using var req = new HttpRequestMessage(HttpMethod.Get, update.InstallerDownloadUrl);
-            req.Headers.TryAddWithoutValidation("User-Agent", "StreamHub-Windows-Updater");
-            using var res = await AppServices.Current.Http.DownloadClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, dlCts.Token);
-            res.EnsureSuccessStatusCode();
-
-            long totalBytes = res.Content.Headers.ContentLength ?? update.InstallerSizeBytes;
-            long received = 0;
-            var buffer = new byte[65536];
-            var lastUiTick = Environment.TickCount64;
-
-            await using (var src = await res.Content.ReadAsStreamAsync(dlCts.Token))
-            await using (var fs = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None))
-            {
-                int read;
-                while ((read = await src.ReadAsync(buffer, dlCts.Token)) > 0)
-                {
-                    await fs.WriteAsync(buffer.AsMemory(0, read), dlCts.Token);
-                    received += read;
-                    var now = Environment.TickCount64;
-                    if (now - lastUiTick >= 100)
-                    {
-                        lastUiTick = now;
-                        dlDialog.DispatcherQueue.TryEnqueue(() =>
-                        {
-                            if (totalBytes > 0)
-                            {
-                                double pct = Math.Clamp(received * 100.0 / totalBytes, 0, 100);
-                                progressBar.IsIndeterminate = false;
-                                progressBar.Value = pct;
-                                statusText.Text = $"{received / (1024.0 * 1024.0):F1} MB / {totalBytes / (1024.0 * 1024.0):F1} MB";
-                                pctText.Text = $"{pct:F0}%";
-                            }
-                            else
-                            {
-                                statusText.Text = $"{received / (1024.0 * 1024.0):F1} MB downloaded...";
-                            }
-                        });
-                    }
-                }
-            }
-
-            if ((totalBytes > 0 && received < totalBytes) || received < 1_000_000)
-            {
-                try { if (File.Exists(destPath)) File.Delete(destPath); } catch { }
-                throw new IOException($"Installer download incomplete ({received}/{totalBytes} bytes)");
-            }
-
-            dlDialog.DispatcherQueue.TryEnqueue(() => { try { dlDialog.Hide(); } catch { } });
-            Process.Start(new ProcessStartInfo { FileName = destPath, UseShellExecute = true });
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch
-        {
-            dlDialog.DispatcherQueue.TryEnqueue(() => { try { dlDialog.Hide(); } catch { } });
-            try { await global::Windows.System.Launcher.LaunchUriAsync(new Uri(update.ReleasePageUrl)); } catch { }
-        }
-        finally
-        {
-            dlDialog.Closed -= OnDialogClosed;
-        }
     }
 
     public static Version GetCurrentVersion()
