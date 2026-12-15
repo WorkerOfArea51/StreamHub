@@ -505,8 +505,8 @@ export default {
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
           ON CONFLICT(device_id) DO UPDATE SET
             platform = CASE WHEN excluded.platform != 'UNKNOWN' THEN excluded.platform ELSE device_audit.platform END,
-            account_type = excluded.account_type,
-            account_ref = excluded.account_ref,
+            account_type = CASE WHEN excluded.account_ref = 'vip_legacy' AND device_audit.account_type != '' THEN device_audit.account_type ELSE excluded.account_type END,
+            account_ref = CASE WHEN excluded.account_ref = 'vip_legacy' AND device_audit.account_ref != '' THEN device_audit.account_ref ELSE excluded.account_ref END,
             last_ip = excluded.last_ip,
             user_agent = CASE WHEN excluded.user_agent != '' THEN excluded.user_agent ELSE device_audit.user_agent END,
             device_name = CASE WHEN excluded.device_name != '' THEN excluded.device_name ELSE device_audit.device_name END,
@@ -2374,6 +2374,15 @@ export default {
             platform: detectDevicePlatform(request),
             accountType: sid.startsWith("owner_") ? "OWNER" : (sid.startsWith("vip_perm_") ? "VIP" : "VOUCHER"),
             accountRef: sid.startsWith("owner_") ? "owner" : (sid.startsWith("vip_perm_") ? "vip_perm" : sid),
+            force: false,
+          });
+        } else if (!bearer && !syncHeader && ((request.headers.get("X-Device-Name") || "").trim() || (request.headers.get("X-App-Version") || "").trim())) {
+          // Legacy Permanent VIP installs unlocked before syncToken was added call session-check without tokens
+          await recordDeviceAudit({
+            deviceId: devId,
+            platform: detectDevicePlatform(request),
+            accountType: "VIP",
+            accountRef: "vip_legacy",
             force: false,
           });
         }
