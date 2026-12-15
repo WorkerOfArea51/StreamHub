@@ -288,6 +288,8 @@ object AccessGateManager {
             val reqBuilder = okhttp3.Request.Builder()
                 .url("https://${StreamBackendConfig.DEFAULT_STREAMING_HOST}/api/pair/session-check?deviceId=${android.net.Uri.encode(deviceId)}")
                 .header("X-Device-Id", deviceId)
+                .header("X-Device-Name", VoucherManager.getDeviceModel())
+                .header("X-App-Version", com.streamhub.app.BuildConfig.VERSION_NAME)
                 .get()
             if (syncToken.isNotBlank()) reqBuilder.header("X-Sync-Token", syncToken)
             if (adminToken.isNotBlank()) reqBuilder.header("Authorization", "Bearer $adminToken")

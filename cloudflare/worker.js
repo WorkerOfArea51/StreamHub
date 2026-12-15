@@ -1745,6 +1745,14 @@ export default {
           activatedAt: voucher.activatedAt || 0,
           expiresAt: voucher.expiresAt || 0,
         };
+        await recordDeviceAudit({
+          deviceId,
+          platform: detectDevicePlatform(request),
+          deviceName: voucher.boundPcDeviceId === deviceId ? (voucher.pcDeviceModel || "") : (voucher.deviceModel || ""),
+          accountType: "VOUCHER",
+          accountRef: voucher.code,
+          force: false,
+        });
         return jsonRes({ status: "ACTIVE", voucher: sanitizedVoucher, syncToken }, 200, { "Cache-Control": "no-store" });
       } catch (err) {
         return jsonRes({ status: "VERIFICATION_FAILED", reason: sanitizeError(err) }, 500);
@@ -2357,6 +2365,17 @@ export default {
               }
             }
           }
+        }
+
+        if (ctxAuth && ctxAuth.syncId) {
+          const sid = ctxAuth.syncId;
+          await recordDeviceAudit({
+            deviceId: devId,
+            platform: detectDevicePlatform(request),
+            accountType: sid.startsWith("owner_") ? "OWNER" : (sid.startsWith("vip_perm_") ? "VIP" : "VOUCHER"),
+            accountRef: sid.startsWith("owner_") ? "owner" : (sid.startsWith("vip_perm_") ? "vip_perm" : sid),
+            force: false,
+          });
         }
 
         return jsonRes(refreshedSyncToken

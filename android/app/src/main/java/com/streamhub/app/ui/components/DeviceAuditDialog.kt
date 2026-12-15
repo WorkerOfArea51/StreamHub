@@ -46,6 +46,7 @@ private data class PendingBanAction(
 fun DeviceAuditDialog(onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val currentDeviceId = remember { com.streamhub.app.data.AccessGateManager.getCachedDeviceId() }
 
     var snapshot by remember { mutableStateOf<DeviceAuditSnapshot?>(null) }
     var isLoading by remember { mutableStateOf(true) }
@@ -438,6 +439,7 @@ fun DeviceAuditDialog(onDismiss: () -> Unit) {
                                 val ipIsBanned = dev.lastIp.isNotBlank() && bannedIpSet.contains(dev.lastIp)
                                 AuditDeviceCard(
                                     device = dev,
+                                    isCurrentDevice = currentDeviceId.isNotBlank() && dev.deviceId == currentDeviceId,
                                     ipIsBanned = ipIsBanned,
                                     onCopy = { label, value ->
                                         clipboard.setText(AnnotatedString(value))
@@ -540,6 +542,7 @@ private fun BannedIpRow(entry: AuditBannedIpEntry, onUnbanIp: () -> Unit) {
 @Composable
 private fun AuditDeviceCard(
     device: AuditDeviceEntry,
+    isCurrentDevice: Boolean,
     ipIsBanned: Boolean,
     onCopy: (String, String) -> Unit,
     onBanDevice: () -> Unit,
@@ -618,19 +621,21 @@ private fun AuditDeviceCard(
                 modifier = Modifier.clickable { onCopy("Device ID", device.deviceId) }
             )
 
-            if (!isOwner) {
+            if (!isOwner || !isCurrentDevice) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 2.dp)) {
-                    if (device.isBanned || ipIsBanned) {
-                        OutlinedButton(onClick = onUnban, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.height(30.dp)) {
-                            Text("Unban", color = Color(0xFF34D399), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    } else {
-                        OutlinedButton(onClick = onBanDevice, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.height(30.dp)) {
-                            Text("Ban Device", color = Color(0xFFF87171), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                        if (device.lastIp.isNotBlank() && device.lastIp != "unknown") {
-                            OutlinedButton(onClick = onBanIp, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.height(30.dp)) {
-                                Text("Ban IP", color = Color(0xFFEF4444), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    if (!isOwner) {
+                        if (device.isBanned || ipIsBanned) {
+                            OutlinedButton(onClick = onUnban, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.height(30.dp)) {
+                                Text("Unban", color = Color(0xFF34D399), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            OutlinedButton(onClick = onBanDevice, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.height(30.dp)) {
+                                Text("Ban Device", color = Color(0xFFF87171), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                            if (device.lastIp.isNotBlank() && device.lastIp != "unknown") {
+                                OutlinedButton(onClick = onBanIp, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.height(30.dp)) {
+                                    Text("Ban IP", color = Color(0xFFEF4444), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
