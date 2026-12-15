@@ -374,9 +374,9 @@ fun DeviceAuditDialog(onDismiss: () -> Unit) {
                                 }
                             }
                         }
-                        if (selectedFilter != "ALL") {
+                        if (selectedFilter != "ALL" || searchQuery.isNotBlank()) {
                             Button(
-                                onClick = { selectedFilter = "ALL" },
+                                onClick = { selectedFilter = "ALL"; searchQuery = "" },
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                                 shape = RoundedCornerShape(14.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
@@ -411,6 +411,35 @@ fun DeviceAuditDialog(onDismiss: () -> Unit) {
                         }
                     }
 
+                    val trimmedSearch = searchQuery.trim()
+                    if (trimmedSearch.startsWith("SH-", ignoreCase = true)) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            border = BorderStroke(1.dp, Color(0x5538BDF8)),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                                    Text("Voucher Filter:", color = Color(0xFF38BDF8), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text(trimmedSearch.uppercase(), color = TextPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("(${filteredDevices.size})", color = TextSecondary, fontSize = 11.sp)
+                                }
+                                Text(
+                                    text = "Clear",
+                                    color = Color(0xFF38BDF8),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable { searchQuery = "" }.padding(horizontal = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
                     if (filteredDevices.isEmpty() && !(selectedFilter == "BANNED" && data.bannedIps.isNotEmpty())) {
                         Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Text("No matching devices found.", color = TextSecondary, fontSize = 12.sp)
@@ -441,6 +470,16 @@ fun DeviceAuditDialog(onDismiss: () -> Unit) {
                                     device = dev,
                                     isCurrentDevice = currentDeviceId.isNotBlank() && dev.deviceId == currentDeviceId,
                                     ipIsBanned = ipIsBanned,
+                                    isVoucherFiltered = dev.accountType == "VOUCHER" && dev.accountRef.isNotBlank() && searchQuery.trim().equals(dev.accountRef, ignoreCase = true),
+                                    onFilterByVoucher = { code ->
+                                        if (searchQuery.trim().equals(code, ignoreCase = true)) {
+                                            searchQuery = ""
+                                        } else {
+                                            selectedFilter = "ALL"
+                                            searchQuery = code
+                                            ToastManager.showToast("Filtered to devices using $code")
+                                        }
+                                    },
                                     onCopy = { label, value ->
                                         clipboard.setText(AnnotatedString(value))
                                         ToastManager.showToast("Copied $label")
@@ -544,6 +583,8 @@ private fun AuditDeviceCard(
     device: AuditDeviceEntry,
     isCurrentDevice: Boolean,
     ipIsBanned: Boolean,
+    isVoucherFiltered: Boolean = false,
+    onFilterByVoucher: (String) -> Unit = {},
     onCopy: (String, String) -> Unit,
     onBanDevice: () -> Unit,
     onBanIp: () -> Unit,
@@ -575,8 +616,23 @@ private fun AuditDeviceCard(
                     Icon(platformIcon, contentDescription = null, tint = acctColor, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Surface(shape = RoundedCornerShape(6.dp), color = acctColor.copy(alpha = 0.2f)) {
-                            Text(badgeText, color = acctColor, fontSize = 10.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                        val isVoucherBadge = device.accountType == "VOUCHER" && device.accountRef.isNotBlank()
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = acctColor.copy(alpha = 0.2f),
+                            border = if (isVoucherFiltered) BorderStroke(1.dp, acctColor) else null,
+                            modifier = if (isVoucherBadge) Modifier.clickable { onFilterByVoucher(device.accountRef) } else Modifier
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(badgeText, color = acctColor, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                                if (isVoucherBadge) {
+                                    Icon(Icons.Default.FilterAlt, contentDescription = "Filter by voucher", tint = acctColor, modifier = Modifier.size(11.dp))
+                                }
+                            }
                         }
                         Text(modelText, color = TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                         if (device.appVersion.isNotBlank()) {

@@ -187,7 +187,7 @@ fun HistoryFilterChipsRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier.fillMaxWidth()
     ) {
-        items(filterOptions) { filter ->
+        items(filterOptions, key = { it }) { filter ->
             val isSelected = selectedFilter == filter
             FilterChip(
                 selected = isSelected,

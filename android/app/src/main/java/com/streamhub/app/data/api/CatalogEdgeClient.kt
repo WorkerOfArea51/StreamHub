@@ -14,6 +14,7 @@ import com.streamhub.app.data.AccessGateManager
 import com.streamhub.app.data.AdminManager
 import com.streamhub.app.data.EpisodeOrderingManager
 import com.streamhub.app.data.StreamBackendConfig
+import com.streamhub.app.data.VoucherManager
 import com.streamhub.app.data.models.MediaItem
 import com.streamhub.app.data.models.VipVoucher
 import com.streamhub.app.data.models.VoucherStatusCheck
@@ -108,11 +109,27 @@ object CatalogEdgeClient {
         return withDeviceHeader()
     }
 
+    @Volatile
+    var lastCatalogUpdatedAt: Long = 0L
+        private set
+
+    private fun parseUpdatedAtFromEtag(etag: String?): Long {
+        if (etag.isNullOrBlank()) return 0L
+        val parts = etag.removePrefix("W/").trim('"').split('_')
+        return parts.getOrNull(1)?.toLongOrNull() ?: 0L
+    }
+
     private fun Request.Builder.withDeviceHeader(explicitDeviceId: String = ""): Request.Builder {
         val devId = explicitDeviceId.ifBlank { AccessGateManager.getCachedDeviceId() }
         if (devId.isNotBlank()) {
             header("X-Device-Id", devId)
         }
+        val model = VoucherManager.getDeviceModel()
+        if (model.isNotBlank()) {
+            header("X-Device-Name", model)
+        }
+        header("X-App-Version", BuildConfig.VERSION_NAME)
+        header("X-Platform", "ANDROID")
         return this
     }
 
@@ -145,6 +162,10 @@ object CatalogEdgeClient {
                     throw IllegalStateException("Cloudflare Edge catalog returned HTTP $code: ${res.message}")
                 }
 
+                val etagUpdatedAt = parseUpdatedAtFromEtag(res.header("ETag"))
+                if (etagUpdatedAt > 0L) {
+                    lastCatalogUpdatedAt = etagUpdatedAt
+                }
                 val body = res.body ?: throw IllegalStateException("Empty body from Cloudflare Edge catalog")
                 InputStreamReader(body.byteStream(), Charsets.UTF_8).use { isr ->
                     JsonReader(isr).use { reader ->

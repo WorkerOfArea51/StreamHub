@@ -289,29 +289,59 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleDeepLink(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_VIEW) return
-        val uri = intent.data ?: return
-        if (uri.scheme == "streamhub" && uri.host == "player") {
+        if (intent == null) return
+        if (intent.action == Intent.ACTION_VIEW) {
+            val uri = intent.data ?: return
+            if (uri.scheme == "streamhub" && uri.host == "player") {
+                val mediaId = uri.lastPathSegment
+                val epIdx = uri.getQueryParameter("ep")?.toIntOrNull() ?: com.streamhub.app.player.PlayerHolder.currentEpisodeIndex
+                if (isValidDeepLinkId(mediaId)) {
+                    openPlayerRequest.value = mediaId!! to epIdx.coerceAtLeast(0)
+                } else {
+                    Log.w(TAG, "Invalid player deep link mediaId rejected: $mediaId")
+                }
+                return
+            }
+            if (uri.scheme != "streamhub" || uri.host != "media") return
             val mediaId = uri.lastPathSegment
-            val epIdx = uri.getQueryParameter("ep")?.toIntOrNull() ?: com.streamhub.app.player.PlayerHolder.currentEpisodeIndex
-            if (isValidDeepLinkId(mediaId)) {
-                openPlayerRequest.value = mediaId!! to epIdx.coerceAtLeast(0)
-            } else {
-                Log.w(TAG, "Invalid player deep link mediaId rejected: $mediaId")
+            if (!isValidDeepLinkId(mediaId)) {
+                Log.w(TAG, "Invalid deep link mediaId rejected: $mediaId")
+                return
+            }
+            Log.d(TAG, "Deep link: streamhub://media/$mediaId")
+            // FIX: Only update if different — prevents re-navigation when the same deep link
+            // is delivered twice (e.g. via onNewIntent after onCreate already handled it).
+            if (deepLinkMediaId.value != mediaId) {
+                deepLinkMediaId.value = mediaId
             }
             return
         }
-        if (uri.scheme != "streamhub" || uri.host != "media") return
-        val mediaId = uri.lastPathSegment
-        if (!isValidDeepLinkId(mediaId)) {
-            Log.w(TAG, "Invalid deep link mediaId rejected: $mediaId")
+
+        // Notification tap fallback when launched with extras instead of ACTION_VIEW
+        val extraMediaId = intent.getStringExtra("mediaId")?.trim()
+        if (!extraMediaId.isNullOrBlank() && isValidDeepLinkId(extraMediaId)) {
+            if (deepLinkMediaId.value != extraMediaId) {
+                deepLinkMediaId.value = extraMediaId
+            }
             return
         }
-        Log.d(TAG, "Deep link: streamhub://media/$mediaId")
-        // FIX: Only update if different — prevents re-navigation when the same deep link
-        // is delivered twice (e.g. via onNewIntent after onCreate already handled it).
-        if (deepLinkMediaId.value != mediaId) {
-            deepLinkMediaId.value = mediaId
+
+        val actionType = intent.getStringExtra("broadcast_action_type")?.trim()
+        val actionTarget = intent.getStringExtra("broadcast_action_target")?.trim()
+        if (!actionType.isNullOrBlank() && !actionTarget.isNullOrBlank()) {
+            when (actionType) {
+                "WATCH" -> if (isValidDeepLinkId(actionTarget) && deepLinkMediaId.value != actionTarget) {
+                    deepLinkMediaId.value = actionTarget
+                }
+                "LINK" -> {
+                    val lower = actionTarget.lowercase()
+                    if (lower.startsWith("https://") || lower.startsWith("http://")) {
+                        runCatching {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(actionTarget)))
+                        }.onFailure { e -> Log.w(TAG, "Failed to open broadcast link: ${e.message}") }
+                    }
+                }
+            }
         }
     }
 

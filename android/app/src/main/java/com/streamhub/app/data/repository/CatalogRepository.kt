@@ -173,8 +173,11 @@ class CatalogRepository private constructor() {
                 runCatching {
                     com.streamhub.app.data.api.CatalogEdgeClient.fetchCatalogVersion().onSuccess { versionInfo ->
                         val localCount = _mediaCatalog.value.size
-                        if (versionInfo.count > 0 && versionInfo.count != localCount) {
-                            Log.d(TAG, "Cloudflare Edge catalog version/count updated (${versionInfo.count} vs $localCount), refreshing...")
+                        val knownUpdatedAt = com.streamhub.app.data.api.CatalogEdgeClient.lastCatalogUpdatedAt
+                        val updatedChanged = versionInfo.updatedAt > 0L && knownUpdatedAt > 0L && versionInfo.updatedAt != knownUpdatedAt
+                        val countChanged = versionInfo.count > 0 && versionInfo.count != localCount
+                        if (updatedChanged || countChanged || (knownUpdatedAt == 0L && versionInfo.updatedAt > 0L)) {
+                            Log.d(TAG, "Cloudflare Edge catalog changed (count=${versionInfo.count}/$localCount, updatedAt=${versionInfo.updatedAt}/$knownUpdatedAt), refreshing...")
                             loadEdgeCatalog()
                         }
                     }

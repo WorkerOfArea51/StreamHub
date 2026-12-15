@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using StreamHub.Windows.Core.Models;
 using StreamHub.Windows.Data.Catalog;
 
@@ -36,6 +38,7 @@ public sealed class NotificationInboxService
     private readonly MyListService _myList;
     private readonly StorageAndPrefsService _prefs;
     private InboxStateDto _state = new();
+    private CancellationTokenSource? _expiryCts;
 
     public event Action? InboxUpdated;
 
@@ -48,6 +51,11 @@ public sealed class NotificationInboxService
         _myList = myList;
         _prefs = prefs;
         Load();
+        lock (_lock)
+        {
+            if (PruneExpiredLocked()) Save();
+            ScheduleNextExpiryLocked();
+        }
 
         _catalog.BroadcastUpdated += OnBroadcastReceived;
         _catalog.CatalogUpdated += OnCatalogUpdated;
@@ -181,12 +189,26 @@ public sealed class NotificationInboxService
 
     private void OnBroadcastReceived(BroadcastPayload? bcast)
     {
-        if (!_prefs.BroadcastAlertsEnabled || bcast is null || string.IsNullOrWhiteSpace(bcast.Message))
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (bcast is null || (bcast.ExpiresAt > 0 && now >= bcast.ExpiresAt))
+        {
+            bool pruned = false;
+            lock (_lock)
+            {
+                if (PruneExpiredLocked())
+                {
+                    Save();
+                    pruned = true;
+                }
+                ScheduleNextExpiryLocked();
+            }
+            if (pruned) InboxUpdated?.Invoke();
+            return;
+        }
+        if (!_prefs.BroadcastAlertsEnabled || string.IsNullOrWhiteSpace(bcast.Message))
             return;
 
         var id = $"bcast_{bcast.Id}";
-        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        if (bcast.ExpiresAt > 0 && now >= bcast.ExpiresAt) return;
 
         AddOrUpdate(new AppNotificationItem
         {
@@ -251,7 +273,11 @@ public sealed class NotificationInboxService
                     countsChanged = true;
                 }
             }
-            if (changed || countsChanged) Save();
+            if (changed || countsChanged)
+            {
+                Save();
+                ScheduleNextExpiryLocked();
+            }
         }
         if (changed) InboxUpdated?.Invoke();
     }
@@ -265,8 +291,58 @@ public sealed class NotificationInboxService
             PruneExpiredLocked();
             _state.Items.Add(entry);
             Save();
+            ScheduleNextExpiryLocked();
         }
         InboxUpdated?.Invoke();
+    }
+
+    private void ScheduleNextExpiryLocked()
+    {
+        try { _expiryCts?.Cancel(); } catch { }
+        try { _expiryCts?.Dispose(); } catch { }
+        _expiryCts = null;
+
+        long? nextExpiry = null;
+        foreach (var item in _state.Items)
+        {
+            if (item.ExpiresAtUtcMs > 0 && (nextExpiry is null || item.ExpiresAtUtcMs < nextExpiry.Value))
+                nextExpiry = item.ExpiresAtUtcMs;
+        }
+        if (nextExpiry is null) return;
+
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var waitMs = Math.Max(250L, nextExpiry.Value - now);
+        var cts = new CancellationTokenSource();
+        _expiryCts = cts;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var remaining = waitMs;
+                while (remaining > 0 && !cts.IsCancellationRequested)
+                {
+                    var slice = (int)Math.Min(remaining, 3_600_000L);
+                    await Task.Delay(slice, cts.Token).ConfigureAwait(false);
+                    remaining -= slice;
+                }
+                if (cts.IsCancellationRequested) return;
+
+                bool pruned = false;
+                lock (_lock)
+                {
+                    if (!ReferenceEquals(_expiryCts, cts)) return;
+                    if (PruneExpiredLocked())
+                    {
+                        Save();
+                        pruned = true;
+                    }
+                    ScheduleNextExpiryLocked();
+                }
+                if (pruned) InboxUpdated?.Invoke();
+            }
+            catch (OperationCanceledException) { }
+        });
     }
 
     private bool PruneExpiredLocked()

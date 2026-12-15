@@ -459,7 +459,7 @@ public sealed partial class DownloadManagerService : IDisposable
             {
                 try { await Task.WhenAny(Task.WhenAll(tasks), Task.Delay(3000)).ConfigureAwait(false); } catch { }
             }
-            else
+            if (tasks.All(t => t.IsCompleted))
             {
                 foreach (var cts in ctsList) { try { cts.Dispose(); } catch { } }
             }

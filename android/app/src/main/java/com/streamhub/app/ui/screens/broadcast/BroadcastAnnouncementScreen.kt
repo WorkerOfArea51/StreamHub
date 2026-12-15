@@ -249,31 +249,13 @@ fun BroadcastAnnouncementScreen(
                 // Live In-App Home Banner Preview
                 item(key = "live_preview") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "LIVE IN-APP HOME BANNER PREVIEW",
-                                color = Color.Gray,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 1.sp
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = BroadcastEmeraldAccent.copy(alpha = 0.15f),
-                                border = BorderStroke(1.dp, BroadcastEmeraldAccent.copy(alpha = 0.3f))
-                            ) {
-                                Text(
-                                    text = "0ms Sync",
-                                    color = BroadcastEmeraldAccent,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
+                        Text(
+                            text = "LIVE IN-APP HOME BANNER PREVIEW",
+                            color = Color.Gray,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.sp
+                        )
 
                         val previewPayload = BroadcastPayload(
                             id = "preview",

@@ -266,6 +266,8 @@ object NotificationAlertManager {
 
         try {
             val intent = Intent(context, MainActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                data = android.net.Uri.parse("streamhub://media/${android.net.Uri.encode(mediaId)}")
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra("mediaId", mediaId)
             }
@@ -328,6 +330,8 @@ object NotificationAlertManager {
 
         try {
             val intent = Intent(context, MainActivity::class.java).apply {
+                action = Intent.ACTION_VIEW
+                data = android.net.Uri.parse("streamhub://media/${android.net.Uri.encode(mediaId)}")
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra("mediaId", mediaId)
             }
@@ -389,6 +393,10 @@ object NotificationAlertManager {
 
         try {
             val intent = Intent(context, MainActivity::class.java).apply {
+                if (actionType == com.streamhub.app.data.api.BroadcastPayload.ACTION_WATCH && !actionTarget.isNullOrBlank()) {
+                    action = Intent.ACTION_VIEW
+                    data = android.net.Uri.parse("streamhub://media/${android.net.Uri.encode(actionTarget)}")
+                }
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 if (!actionType.isNullOrBlank()) putExtra("broadcast_action_type", actionType)
                 if (!actionTarget.isNullOrBlank()) putExtra("broadcast_action_target", actionTarget)

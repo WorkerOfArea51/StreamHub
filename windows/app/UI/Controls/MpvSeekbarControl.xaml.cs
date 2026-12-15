@@ -104,6 +104,11 @@ public sealed partial class MpvSeekbarControl : UserControl
         };
         Unloaded += (_, _) =>
         {
+            if (_isScrubbing)
+            {
+                _isScrubbing = false;
+                ScrubHoverChanged?.Invoke(false, _positionSec, _durationSec);
+            }
             if (_visibilityCallbackToken != 0)
             {
                 UnregisterPropertyChangedCallback(VisibilityProperty, _visibilityCallbackToken);

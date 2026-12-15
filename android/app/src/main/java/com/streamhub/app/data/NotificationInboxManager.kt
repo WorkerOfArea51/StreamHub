@@ -1,10 +1,17 @@
 package com.streamhub.app.data
 
+import android.app.NotificationManager
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -39,6 +46,9 @@ object NotificationInboxManager {
     private const val MAX_DISMISSED_IDS = 200
 
     private val lock = Any()
+    private val expiryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var expiryTimerJob: Job? = null
+    private var appContext: Context? = null
     private var prefs: SharedPreferences? = null
     private val items = mutableListOf<AppNotificationItem>()
     private val dismissedIds = linkedSetOf<String>()
@@ -54,7 +64,14 @@ object NotificationInboxManager {
 
     fun init(context: Context) {
         synchronized(lock) {
-            if (prefs != null) return
+            appContext = context.applicationContext
+            if (prefs != null) {
+                if (pruneExpiredLocked()) {
+                    saveLocked()
+                    publishLocked()
+                }
+                return
+            }
             val p = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             prefs = p
             _broadcastAlertsEnabled.value = p.getBoolean(KEY_BROADCAST_ALERTS, true)
@@ -235,6 +252,44 @@ object NotificationInboxManager {
         }
     }
 
+    fun pruneExpiredNow() {
+        var expiredBroadcastRemoved = false
+        synchronized(lock) {
+            val now = System.currentTimeMillis()
+            expiredBroadcastRemoved = items.any { it.category == CATEGORY_BROADCAST && it.expiresAtUtcMs in 1L..now }
+            if (pruneExpiredLocked()) {
+                saveLocked()
+                publishLocked()
+            } else {
+                scheduleNextExpiryLocked()
+            }
+        }
+        if (expiredBroadcastRemoved) {
+            cancelSystemBroadcastNotification()
+        }
+    }
+
+    fun clearBroadcastNotifications() {
+        var changed = false
+        synchronized(lock) {
+            changed = items.removeAll { it.category == CATEGORY_BROADCAST }
+            if (changed) {
+                saveLocked()
+                publishLocked()
+            }
+        }
+        if (changed) {
+            cancelSystemBroadcastNotification()
+        }
+    }
+
+    private fun cancelSystemBroadcastNotification() {
+        appContext?.let { ctx ->
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(NotificationAlertManager.NOTIFICATION_ID_ADMIN_ANNOUNCEMENT)
+        }
+    }
+
     private fun pruneExpiredLocked(): Boolean {
         val now = System.currentTimeMillis()
         return items.removeAll { it.expiresAtUtcMs in 1L..now }
@@ -244,6 +299,27 @@ object NotificationInboxManager {
         val sorted = items.sortedByDescending { it.createdAtUtcMs }
         _itemsFlow.value = sorted
         _unreadCountFlow.value = sorted.count { !it.isSeen }
+        scheduleNextExpiryLocked(sorted)
+    }
+
+    private fun scheduleNextExpiryLocked(currentItems: List<AppNotificationItem> = items) {
+        expiryTimerJob?.cancel()
+        val now = System.currentTimeMillis()
+        val nextExpiry = currentItems
+            .asSequence()
+            .filter { it.expiresAtUtcMs > 0L }
+            .minOfOrNull { it.expiresAtUtcMs } ?: return
+
+        val waitMs = (nextExpiry - now).coerceAtLeast(250L)
+        expiryTimerJob = expiryScope.launch {
+            var remaining = waitMs
+            while (remaining > 0L) {
+                val slice = remaining.coerceAtMost(3_600_000L)
+                delay(slice)
+                remaining -= slice
+            }
+            pruneExpiredNow()
+        }
     }
 
     private fun saveLocked() {
