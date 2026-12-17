@@ -106,6 +106,7 @@ class StreamHubApplication : Application(), coil.ImageLoaderFactory {
                 lastForegroundTimeMs = System.currentTimeMillis()
                 Log.d(TAG, "App returned to foreground — caches preserved")
                 runCatching { DownloadManager.resumeProgressPolling() }
+                runCatching { AccessGateManager.checkSessionOnForeground(applicationContext) }
                 runCatching { com.streamhub.app.data.BroadcastManager.checkBroadcast() }
                 runCatching { com.streamhub.app.data.CloudSyncManager.pullAndMergeAsync(applicationContext) }
                 runCatching { com.streamhub.app.data.CloudSyncManager.startForegroundSync(applicationContext) }

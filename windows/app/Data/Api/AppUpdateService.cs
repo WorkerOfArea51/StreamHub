@@ -226,7 +226,7 @@ public static class AppUpdateService
     public static Version GetCurrentVersion()
     {
         var v = Assembly.GetExecutingAssembly().GetName().Version;
-        return v is null ? new Version(4, 8, 458) : new Version(v.Major, v.Minor, Math.Max(0, v.Build));
+        return v is null ? new Version(4, 8, 474) : new Version(v.Major, v.Minor, Math.Max(0, v.Build));
     }
 
     private static Version? ParseSemVer(string raw)

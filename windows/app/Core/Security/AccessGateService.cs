@@ -67,7 +67,12 @@ public sealed class AccessGateService
                 deviceId,
                 data.SyncToken,
                 _adminGate.GetValidAdminToken(),
-                ct).ConfigureAwait(false);
+                ct,
+                freshTok =>
+                {
+                    _vault.Update(v => v.SyncToken = freshTok);
+                    SyncToken = freshTok;
+                }).ConfigureAwait(false);
             if (!stillActive)
             {
                 SecureLogger.Warn("AccessGate", "PC session was unlinked/terminated remotely — locking app.");

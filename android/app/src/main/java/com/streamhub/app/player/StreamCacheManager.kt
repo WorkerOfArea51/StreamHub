@@ -33,6 +33,9 @@ object StreamCacheManager {
     private var activeReaderCount: Int = 0
     private var pendingClearRequest: Boolean = false
     private val cacheLock = ReentrantReadWriteLock()
+    private val cacheScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
 
     /** Observable cache state so UI can show "cache locked" indicators. */
     private val _cacheStateFlow = MutableStateFlow(CacheState.IDLE)
@@ -221,7 +224,7 @@ object StreamCacheManager {
                         null
                     }
                     if (targetDelete != null) {
-                        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        cacheScope.launch {
                             try {
                                 targetDelete.deleteRecursively()
                             } catch (e: Exception) { Log.e(TAG, "Failed to delete cache dir", e) }

@@ -46,11 +46,13 @@ public sealed class AppServices : IDisposable
         Vault = new WindowsVaultStorage();
         AdminGate = new AdminSecurityGate(Vault);
         Http = new HighThroughputHttpClient();
-        CloudflareClient = new CloudflareCatalogClient(Http)
+        var appVer = Data.Api.AppUpdateService.GetCurrentVersion();
+        var appVerString = $"{appVer.Major}.{appVer.Minor}.{Math.Max(0, appVer.Build)}";
+        CloudflareClient = new CloudflareCatalogClient(Http, appVerString)
         {
             AdminTokenProvider = () => AdminGate.GetValidAdminToken()
         };
-        PairingClient = new PairingAndSyncClient(Http);
+        PairingClient = new PairingAndSyncClient(Http, appVerString);
         SpeedTest = new SpeedTestService(Http);
         DetailsMetadata = new DetailsMetadataService(Http);
         OnlineSubtitles = new OnlineSubtitleService(Http);

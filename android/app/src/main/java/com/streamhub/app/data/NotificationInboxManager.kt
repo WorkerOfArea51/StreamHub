@@ -232,6 +232,12 @@ object NotificationInboxManager {
     private fun addIfNotDismissed(entry: AppNotificationItem) {
         if (entry.id.isBlank()) return
         synchronized(lock) {
+            if (entry.category == CATEGORY_BROADCAST) {
+                if (items.removeAll { it.category == CATEGORY_BROADCAST && it.id != entry.id }) {
+                    saveLocked()
+                    publishLocked()
+                }
+            }
             if (dismissedIds.contains(entry.id)) return
             if (items.any { it.id == entry.id }) return
             pruneExpiredLocked()

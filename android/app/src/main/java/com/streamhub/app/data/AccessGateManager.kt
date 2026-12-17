@@ -29,8 +29,10 @@ object AccessGateManager {
     private const val KEY_UNLOCK_TYPE = "unlock_type" // "PERMANENT" or "VOUCHER"
     private const val KEY_VOUCHER_CODE = "voucher_code"
     private const val KEY_VOUCHER_EXPIRES_AT = "voucher_expires_at"
+    private const val KEY_LAST_SEEN_UTC_MS = "last_seen_utc_ms"
     private const val KEY_SYNC_ID = "sync_id"
     private const val KEY_SYNC_TOKEN = "sync_token"
+    private const val FOREGROUND_REVERIFY_THROTTLE_MS = 120_000L
 
     const val UNLOCK_TYPE_PERMANENT = "PERMANENT"
     const val UNLOCK_TYPE_VOUCHER = "VOUCHER"
@@ -57,6 +59,80 @@ object AccessGateManager {
     private var failedAttempts = 0
     @Volatile
     private var lockoutUntilMs = 0L
+    @Volatile
+    private var lastForegroundCheckMs = 0L
+
+    /**
+     * Guards against offline clock-rollback bypass by monotonically advancing stored last-seen UTC time.
+     */
+    private fun computeEffectiveNow(p: SharedPreferences?, wallNow: Long): Long {
+        val lastSeen = p?.getLong(KEY_LAST_SEEN_UTC_MS, 0L) ?: 0L
+        if (lastSeen > 0L && wallNow + 300_000L < lastSeen) {
+            Log.w(TAG, "AccessGate: System clock rollback detected — holding effective timestamp at $lastSeen")
+            return lastSeen
+        }
+        if (wallNow > lastSeen) {
+            p?.edit()?.putLong(KEY_LAST_SEEN_UTC_MS, wallNow)?.apply()
+        }
+        return wallNow
+    }
+
+    private fun verifyRemoteSessionAsync(appContext: Context, unlockType: String) {
+        managerScope.launch {
+            if (unlockType == UNLOCK_TYPE_VOUCHER) {
+                when (val status = VoucherManager.checkDeviceActiveVoucherStatus(appContext)) {
+                    VoucherStatusCheck.Revoked -> {
+                        Log.w(TAG, "Voucher revoked on Cloudflare Edge KV. Relocking.")
+                        lockApp()
+                    }
+                    is VoucherStatusCheck.VerificationFailed -> {
+                        Log.w(TAG, "Voucher verification inconclusive (${status.reason}) — keeping local unlock.")
+                    }
+                    is VoucherStatusCheck.Active -> {
+                        val syncId = status.voucher.code.trim().uppercase()
+                        if (syncId.isNotBlank() && status.syncToken.isNotBlank()) {
+                            storeSyncCredentials(syncId, status.syncToken)
+                        }
+                        if (status.voucher.expiresAt > 0L) {
+                            prefs?.edit()?.putLong(KEY_VOUCHER_EXPIRES_AT, status.voucher.expiresAt)?.apply()
+                            _remainingDays.value = status.voucher.remainingDays.coerceAtLeast(1)
+                        }
+                    }
+                }
+            } else {
+                val isRevoked = checkPermanentSessionRevoked(appContext)
+                if (isRevoked) {
+                    Log.w(TAG, "Permanent session revoked/banned on Cloudflare Edge — relocking app.")
+                    lockApp()
+                }
+            }
+        }
+    }
+
+    /**
+     * Re-verifies active session ban/revocation on foreground resume (throttled to avoid KV quota drain).
+     */
+    fun checkSessionOnForeground(context: Context) {
+        if (!_isUnlocked.value) return
+        val p = prefs ?: return
+        val appContext = context.applicationContext
+        val now = System.currentTimeMillis()
+        val unlockType = p.getString(KEY_UNLOCK_TYPE, UNLOCK_TYPE_PERMANENT) ?: UNLOCK_TYPE_PERMANENT
+
+        if (unlockType == UNLOCK_TYPE_VOUCHER) {
+            val voucherExpiresAt = p.getLong(KEY_VOUCHER_EXPIRES_AT, 0L)
+            val effectiveNow = computeEffectiveNow(p, now)
+            if (voucherExpiresAt in 1..effectiveNow) {
+                Log.w(TAG, "AccessGate: 30-day VIP voucher expired on foreground check. Locking app.")
+                lockApp()
+                return
+            }
+        }
+
+        if (now - lastForegroundCheckMs < FOREGROUND_REVERIFY_THROTTLE_MS) return
+        lastForegroundCheckMs = now
+        verifyRemoteSessionAsync(appContext, unlockType)
+    }
 
     fun init(context: Context) {
         if (prefs != null) return
@@ -88,43 +164,23 @@ object AccessGateManager {
         val now = System.currentTimeMillis()
 
         if (unlocked) {
+            val effectiveNow = computeEffectiveNow(p, now)
             if (unlockType == UNLOCK_TYPE_VOUCHER) {
-                if (voucherExpiresAt in 1..now) {
+                if (voucherExpiresAt in 1..effectiveNow) {
                     Log.w(TAG, "AccessGate: 30-day VIP voucher expired. Locking app.")
                     lockApp()
                 } else {
-                    val daysLeft = (((voucherExpiresAt - now) / (1000L * 60 * 60 * 24L)).toInt()).coerceAtLeast(1)
+                    val daysLeft = (((voucherExpiresAt - effectiveNow) / (1000L * 60 * 60 * 24L)).toInt()).coerceAtLeast(1)
                     _isUnlocked.value = true
                     _remainingDays.value = daysLeft
-
-                    managerScope.launch {
-                        when (val status = VoucherManager.checkDeviceActiveVoucherStatus(appContext)) {
-                            VoucherStatusCheck.Revoked -> {
-                                Log.w(TAG, "Voucher revoked on Cloudflare Edge KV. Relocking.")
-                                lockApp()
-                            }
-                            is VoucherStatusCheck.VerificationFailed -> {
-                                Log.w(TAG, "Voucher verification inconclusive (${status.reason}) — keeping local unlock.")
-                            }
-                            is VoucherStatusCheck.Active -> {
-                                val syncId = status.voucher.code.trim().uppercase()
-                                if (syncId.isNotBlank() && status.syncToken.isNotBlank()) {
-                                    storeSyncCredentials(syncId, status.syncToken)
-                                }
-                            }
-                        }
-                    }
+                    lastForegroundCheckMs = now
+                    verifyRemoteSessionAsync(appContext, UNLOCK_TYPE_VOUCHER)
                 }
             } else {
                 _isUnlocked.value = true
                 _remainingDays.value = -1
-                managerScope.launch {
-                    val isRevoked = checkPermanentSessionRevoked(appContext)
-                    if (isRevoked) {
-                        Log.w(TAG, "Permanent session revoked/banned on Cloudflare Edge — relocking app.")
-                        lockApp()
-                    }
-                }
+                lastForegroundCheckMs = now
+                verifyRemoteSessionAsync(appContext, UNLOCK_TYPE_PERMANENT)
             }
         } else {
             _isUnlocked.value = false
