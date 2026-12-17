@@ -11,7 +11,7 @@ namespace StreamHub.Windows.UI.Pages;
 
 public sealed partial class AboutPage : Page
 {
-    private string _verLabel = "v4.8.458";
+    private string _verLabel = "v4.8.474";
     private string _pipelineLabel = "libmpv Direct3D11 · Active";
 
     public AboutPage()

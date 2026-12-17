@@ -582,22 +582,7 @@ public sealed partial class DownloadsPage : Page
             _lastDriveDir = dir;
             _lastDriveQueryUtc = nowUtc;
             var ver = ++_driveQueryVersion;
-            _ = Task.Run(() => StorageAndPrefsService.GetDriveStats(dir)).ContinueWith(t =>
-            {
-                if (t.IsCompletedSuccessfully)
-                {
-                    var stats = t.Result;
-                    DispatcherQueue.TryEnqueue(() =>
-                    {
-                        if (ver != _driveQueryVersion || !IsLoaded) return;
-                        _cachedDriveLabel = stats.DriveLabel;
-                        _cachedFreeBytes = stats.FreeBytes;
-                        _cachedTotalBytes = stats.TotalBytes;
-                        var currentUsed = AppServices.Current.Downloads.GetTotalDownloadedBytes();
-                        ApplyDriveMetrics(dir, currentUsed, stats.DriveLabel, stats.FreeBytes, stats.TotalBytes);
-                    });
-                }
-            }, TaskScheduler.Default);
+            _ = RefreshDriveStatsAsync(dir, ver);
         }
 
         AutoResumeValueText.Text = prefs.AutoResumeOnNetwork ? "On" : "Off";
@@ -1347,6 +1332,24 @@ public sealed partial class DownloadsPage : Page
         if (sep <= 0) return false;
         mediaId = token[..sep];
         return int.TryParse(token[(sep + 2)..], out episodeIndex);
+    }
+
+    private async Task RefreshDriveStatsAsync(string dir, long ver)
+    {
+        try
+        {
+            var stats = await Task.Run(() => StorageAndPrefsService.GetDriveStats(dir)).ConfigureAwait(false);
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (ver != _driveQueryVersion || !IsLoaded) return;
+                _cachedDriveLabel = stats.DriveLabel;
+                _cachedFreeBytes = stats.FreeBytes;
+                _cachedTotalBytes = stats.TotalBytes;
+                var currentUsed = AppServices.Current.Downloads.GetTotalDownloadedBytes();
+                ApplyDriveMetrics(dir, currentUsed, stats.DriveLabel, stats.FreeBytes, stats.TotalBytes);
+            });
+        }
+        catch { }
     }
 
     private void OnEmptyActionClicked(object sender, RoutedEventArgs e)

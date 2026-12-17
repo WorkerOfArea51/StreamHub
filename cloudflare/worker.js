@@ -2343,13 +2343,38 @@ export default {
               const p = expSync.payload;
               const checkDev = (typeof p.did === "string" && p.did !== "*") ? p.did : devId;
               const isPermanentSid = p.sid.startsWith("owner_") || p.sid.startsWith("vip_perm_");
-              if (isPermanentSid && !await isSessionTokenRevoked(checkDev, p.iat) && !await isDeviceRevoked(checkDev, true)) {
-                ctxAuth = { syncId: p.sid, isOwner: p.sid.startsWith("owner_"), callerDid: checkDev };
-                const now = Date.now();
-                refreshedSyncToken = await issueSignedToken(
-                  { typ: "sync", sid: p.sid, did: checkDev, iat: now, exp: now + SYNC_TOKEN_TTL_MS },
-                  env.AUTH_SIGNING_SECRET
-                );
+              const notRevoked = !await isSessionTokenRevoked(checkDev, p.iat) && !await isDeviceRevoked(checkDev, true);
+              if (notRevoked) {
+                let validSid = isPermanentSid;
+                if (!validSid && p.sid.toUpperCase().startsWith("SH-")) {
+                  const nowCheck = Date.now();
+                  let vObj = null;
+                  if (env.DB) {
+                    try {
+                      await ensureVoucherDualSlotSchema(env.DB);
+                      const vRow = await env.DB.prepare(
+                        "SELECT data_json FROM vouchers WHERE code = ? AND status = 'ACTIVE' AND (bound_device_id = ? OR bound_pc_device_id = ?)"
+                      ).bind(p.sid.toUpperCase(), checkDev, checkDev).first();
+                      if (vRow && vRow.data_json) vObj = safeJsonParse(vRow.data_json, null);
+                    } catch (_) {}
+                  }
+                  if (!vObj && env.CATALOG_KV) {
+                    const rawV = await env.CATALOG_KV.get("voucher:device:" + checkDev);
+                    const parsedV = safeJsonParse(rawV, null);
+                    if (parsedV && parsedV.code && parsedV.code.toUpperCase() === p.sid.toUpperCase()) vObj = parsedV;
+                  }
+                  if (vObj && (!vObj.expiresAt || nowCheck < vObj.expiresAt)) {
+                    validSid = true;
+                  }
+                }
+                if (validSid) {
+                  ctxAuth = { syncId: p.sid, isOwner: p.sid.startsWith("owner_"), callerDid: checkDev };
+                  const now = Date.now();
+                  refreshedSyncToken = await issueSignedToken(
+                    { typ: "sync", sid: p.sid, did: checkDev, iat: now, exp: now + SYNC_TOKEN_TTL_MS },
+                    env.AUTH_SIGNING_SECRET
+                  );
+                }
               }
             }
           }
@@ -2784,7 +2809,8 @@ export default {
         const targetId = decodeURIComponent(pathname.replace("/api/admin/audit/device/", "")).trim();
         if (!targetId) return jsonRes({ error: "Missing deviceId" }, 400);
         await env.DB.prepare("DELETE FROM device_audit WHERE device_id = ?").bind(targetId).run();
-        if (env.CATALOG_KV) await env.CATALOG_KV.delete("revoked_pc:" + targetId);
+        DEVICE_AUDIT_WRITE_MAP.delete(targetId);
+        // Preserve revoked_pc: KV ban markers when removing an audit row; use /api/admin/audit/unban to unban.
         return jsonRes({ ok: true });
       } catch (err) {
         return jsonRes({ error: sanitizeError(err) }, 500);
@@ -2873,7 +2899,7 @@ export default {
       JSON.stringify({
         status: "healthy",
         service: "StreamHub Edge Proxy & Hybrid D1/KV Sharded Catalog Server",
-        version: "4.8.470",
+        version: "4.8.474",
         database: env.DB ? "D1 Connected" : "KV Fallback",
       }),
       {

@@ -286,14 +286,22 @@ public sealed partial class HomePage : Page
             return;
         }
 
-        var badgeLabel = !string.IsNullOrWhiteSpace(bcast.ActionType)
-            ? bcast.ActionType.Replace('_', ' ').ToUpperInvariant()
-            : "ANNOUNCEMENT";
+        var badgeLabel = bcast.Category?.Trim().ToUpperInvariant() switch
+        {
+            "CONTENT" => "NEW RELEASE",
+            "ALERT" => "URGENT NOTICE",
+            "INFO" => "ANNOUNCEMENT",
+            var c when !string.IsNullOrWhiteSpace(c) => c,
+            _ => "ANNOUNCEMENT"
+        };
         BroadcastTypeText.Text = badgeLabel.Length > 18 ? badgeLabel[..18] : badgeLabel;
         BroadcastTitleText.Text = string.IsNullOrWhiteSpace(bcast.Title) ? "StreamHub Announcement" : bcast.Title;
         BroadcastMessageText.Text = bcast.Message;
-        bool hasAction = !string.IsNullOrWhiteSpace(bcast.ActionTarget) || !string.IsNullOrWhiteSpace(bcast.ActionLabel);
-        BroadcastActionBtn.Content = string.IsNullOrWhiteSpace(bcast.ActionLabel) ? "Open" : bcast.ActionLabel;
+        bool isNoneAction = bcast.ActionType.Equals("NONE", StringComparison.OrdinalIgnoreCase);
+        bool hasAction = !isNoneAction && (!string.IsNullOrWhiteSpace(bcast.ActionTarget) || !string.IsNullOrWhiteSpace(bcast.ActionLabel));
+        BroadcastActionBtn.Content = string.IsNullOrWhiteSpace(bcast.ActionLabel)
+            ? (bcast.ActionType.Equals("WATCH", StringComparison.OrdinalIgnoreCase) ? "Watch Now" : "Open")
+            : bcast.ActionLabel;
         BroadcastActionBtn.Visibility = hasAction ? Visibility.Visible : Visibility.Collapsed;
         BroadcastBanner.Visibility = Visibility.Visible;
     }
@@ -303,7 +311,11 @@ public sealed partial class HomePage : Page
         var bcast = AppServices.Current.Catalog.ActiveBroadcast;
         if (bcast is null) return;
         var target = bcast.ActionTarget.Trim();
-        var item = AppServices.Current.Catalog.Items.FirstOrDefault(i => i.Id.Equals(target, StringComparison.OrdinalIgnoreCase));
+        var item = string.IsNullOrWhiteSpace(target)
+            ? null
+            : AppServices.Current.Catalog.Items.FirstOrDefault(i => i.Id.Equals(target, StringComparison.OrdinalIgnoreCase))
+              ?? AppServices.Current.Catalog.Items.FirstOrDefault(i => i.Title.Equals(target, StringComparison.OrdinalIgnoreCase))
+              ?? AppServices.Current.Catalog.Items.FirstOrDefault(i => i.Title.Contains(target, StringComparison.OrdinalIgnoreCase));
         if (item is not null)
         {
             MainWindow.ActiveInstance?.OpenDetails(item);

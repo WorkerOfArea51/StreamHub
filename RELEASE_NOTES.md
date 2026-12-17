@@ -4,6 +4,20 @@ Welcome to the official release notes for **StreamHub** — the high-performance
 
 ---
 
+### What's New in StreamHub v4.8.474 (Android + Windows PC) 🚀
+
+- 🖥️ **Accurate Windows PC Version Tracking & Smooth Session Refresh**:
+  - Fixed Windows PC showing `v4.8.458` in **Device & VIP Audit** — desktop builds now automatically send their live release version across all API & pairing requests.
+  - Active 30-day Windows voucher users seamlessly refresh expired sync tokens without false session lockouts, while idle foreground polling is throttled (`90s`) to save Cloudflare quota.
+- 🛡️ **Stronger Security Parity & Ban Protection (Android + Edge)**:
+  - Android now re-checks bans and expirations when returning to the foreground (`120s` cooldown) and guards offline vouchers against clock-rollback tampering.
+  - Removing a stale entry in **Device & VIP Audit** no longer lifts active device bans, and banned cards require **Unban** first before **Remove**.
+- 📢 **Broadcast & Notification Cleanup Polish (Android + PC)**:
+  - Clicking **Watch Now** on announcements now matches show titles as well as media IDs on both platforms.
+  - Windows announcements now display clean tone badges (*New Release*, *Urgent Notice*, *Announcement*), open linked shows directly from Notifications, and auto-clear retired or superseded alerts just like Android.
+
+---
+
 ### What's New in StreamHub v4.8.473 (Android + Windows PC) 🚀
 
 - 🔔 **Reliable Notification Taps & Auto-Expiring Alerts (Android + PC)**:

@@ -695,8 +695,10 @@ private fun AuditDeviceCard(
                             }
                         }
                     }
-                    OutlinedButton(onClick = onRemove, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.height(30.dp)) {
-                        Text("Remove", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    if (!device.isBanned && !ipIsBanned) {
+                        OutlinedButton(onClick = onRemove, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp), modifier = Modifier.height(30.dp)) {
+                            Text("Remove", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

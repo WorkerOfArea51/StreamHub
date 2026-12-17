@@ -238,7 +238,7 @@ public sealed partial class MainWindow : Window
         _gamepadController.ActionTriggered += OnGlobalGamepadAction;
 
         _sessionHealthTimer = _uiQueue.CreateTimer();
-        _sessionHealthTimer.Interval = TimeSpan.FromSeconds(3);
+        _sessionHealthTimer.Interval = TimeSpan.FromSeconds(15);
         _sessionHealthTimer.Tick += OnSessionHealthTick;
         _sessionHealthTimer.Start();
 
@@ -548,7 +548,7 @@ public sealed partial class MainWindow : Window
         {
             if (!AppServices.Current.AccessGate.IsUnlocked) return;
             var now = DateTimeOffset.UtcNow;
-            if (forceSync || (now - _lastSessionCheckUtc).TotalSeconds >= 30)
+            if (forceSync || (now - _lastSessionCheckUtc).TotalSeconds >= 90)
             {
                 _lastSessionCheckUtc = now;
                 var stillValid = await AppServices.Current.AccessGate.VerifyActiveSessionAsync();
@@ -580,7 +580,7 @@ public sealed partial class MainWindow : Window
         }
         if (AppServices.Current.AccessGate.IsUnlocked)
         {
-            if ((DateTimeOffset.UtcNow - _lastSessionCheckUtc).TotalSeconds >= 10)
+            if ((DateTimeOffset.UtcNow - _lastSessionCheckUtc).TotalSeconds >= 30)
                 _ = VerifyAndSyncSessionAsync(forceSync: true);
             else
                 TriggerSilentBackgroundSync(force: false);

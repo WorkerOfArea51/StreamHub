@@ -192,23 +192,37 @@ public sealed class NotificationInboxService
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         if (bcast is null || (bcast.ExpiresAt > 0 && now >= bcast.ExpiresAt))
         {
-            bool pruned = false;
+            bool changed = false;
             lock (_lock)
             {
+                if (_state.Items.RemoveAll(n => n.Category.Equals("BROADCAST", StringComparison.OrdinalIgnoreCase)) > 0)
+                    changed = true;
                 if (PruneExpiredLocked())
-                {
-                    Save();
-                    pruned = true;
-                }
+                    changed = true;
+                if (changed) Save();
                 ScheduleNextExpiryLocked();
             }
-            if (pruned) InboxUpdated?.Invoke();
+            if (changed) InboxUpdated?.Invoke();
             return;
         }
         if (!_prefs.BroadcastAlertsEnabled || string.IsNullOrWhiteSpace(bcast.Message))
             return;
 
         var id = $"bcast_{bcast.Id}";
+        lock (_lock)
+        {
+            if (_state.Items.RemoveAll(n => n.Category.Equals("BROADCAST", StringComparison.OrdinalIgnoreCase) && !n.Id.Equals(id, StringComparison.Ordinal)) > 0)
+                Save();
+        }
+        var resolvedMediaId = string.Empty;
+        if (bcast.ActionType.Equals("WATCH", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(bcast.ActionTarget))
+        {
+            var q = bcast.ActionTarget.Trim();
+            var match = _catalog.Items.FirstOrDefault(i => i.Id.Equals(q, StringComparison.OrdinalIgnoreCase))
+                ?? _catalog.Items.FirstOrDefault(i => i.Title.Equals(q, StringComparison.OrdinalIgnoreCase))
+                ?? _catalog.Items.FirstOrDefault(i => i.Title.Contains(q, StringComparison.OrdinalIgnoreCase));
+            if (match is not null) resolvedMediaId = match.Id;
+        }
 
         AddOrUpdate(new AppNotificationItem
         {
@@ -216,6 +230,7 @@ public sealed class NotificationInboxService
             Title = string.IsNullOrWhiteSpace(bcast.Title) ? "StreamHub Announcement" : bcast.Title,
             Message = bcast.Message,
             Category = "BROADCAST",
+            MediaId = resolvedMediaId,
             CreatedAtUtcMs = bcast.Timestamp > 0 ? bcast.Timestamp : now,
             ExpiresAtUtcMs = bcast.ExpiresAt > 0 ? bcast.ExpiresAt : now + 7L * 86_400_000L,
             IsSeen = false

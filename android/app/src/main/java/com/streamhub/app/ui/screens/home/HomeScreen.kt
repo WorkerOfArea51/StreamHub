@@ -274,7 +274,12 @@ fun HomeScreen(
                                     onActionClick = { actionType, actionTarget ->
                                         when (actionType) {
                                             BroadcastPayload.ACTION_WATCH -> {
-                                                val targetMedia = catalog.find { it.id.equals(actionTarget, ignoreCase = true) }
+                                                val q = actionTarget.trim()
+                                                val targetMedia = if (q.isNotBlank()) {
+                                                    catalog.find { it.id.equals(q, ignoreCase = true) }
+                                                        ?: catalog.find { it.title.equals(q, ignoreCase = true) }
+                                                        ?: catalog.find { it.title.contains(q, ignoreCase = true) }
+                                                } else null
                                                 if (targetMedia != null) onMediaClick(targetMedia)
                                                 else ToastManager.showToast("Show not found in catalog")
                                             }
