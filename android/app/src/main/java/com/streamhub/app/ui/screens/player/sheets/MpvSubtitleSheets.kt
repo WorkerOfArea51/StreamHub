@@ -941,7 +941,7 @@ fun MpvSubtitleSettingsDrawer(
                 Text("Text:", color = TextSecondary, fontSize = 12.sp, modifier = Modifier.width(44.dp))
                 listOf(
                     0xFFFFFFFFL to "White",
-                    0xFFFFEB3BL to "Yellow",
+                    0xFFFFE066L to "Yellow",
                     0xFF00E5FFL to "Cyan",
                     0xFF69F0AEL to "Green",
                     0xFFFF5252L to "Red"
@@ -1041,7 +1041,11 @@ fun MpvSubtitleSettingsDrawer(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(18.dp),
-                    contentAlignment = Alignment.Center
+                    contentAlignment = when (config.alignment) {
+                        "LEFT" -> Alignment.CenterStart
+                        "RIGHT" -> Alignment.CenterEnd
+                        else -> Alignment.Center
+                    }
                 ) {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
@@ -1053,6 +1057,11 @@ fun MpvSubtitleSettingsDrawer(
                             fontSize = config.fontSizeSp.sp,
                             fontWeight = if (config.bold) FontWeight.Bold else FontWeight.Normal,
                             fontStyle = if (config.italic) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
+                            textAlign = when (config.alignment) {
+                                "LEFT" -> androidx.compose.ui.text.style.TextAlign.Start
+                                "RIGHT" -> androidx.compose.ui.text.style.TextAlign.End
+                                else -> androidx.compose.ui.text.style.TextAlign.Center
+                            },
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }

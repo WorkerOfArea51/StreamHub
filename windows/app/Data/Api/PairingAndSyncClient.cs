@@ -28,7 +28,7 @@ public sealed class PairingAndSyncClient
     private readonly string _userAgent;
     private readonly string _appVersion;
 
-    public PairingAndSyncClient(HighThroughputHttpClient http, string appVersion = "4.8.474")
+    public PairingAndSyncClient(HighThroughputHttpClient http, string appVersion = "4.8.475")
     {
         _http = http;
         _appVersion = appVersion;

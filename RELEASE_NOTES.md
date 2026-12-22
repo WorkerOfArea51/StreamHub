@@ -4,6 +4,20 @@ Welcome to the official release notes for **StreamHub** — the high-performance
 
 ---
 
+### What's New in StreamHub v4.8.475 (Android + Windows PC) 🚀
+
+- 🖐️ **Cleaner Notification Shade Swipes & Smoother Playback (Android)**:
+  - Pulling down the status bar or notification shade in portrait or fullscreen landscape no longer lowers volume, brightness, or subtitle height — accidental drags interrupted by the OS are cancelled and reverted automatically.
+  - Notification shade animations now feel noticeably smoother during video playback by pausing non-essential ambient glow, wavy seekbar, and high-frequency UI updates while the shade is open.
+- 💬 **Centered Subtitles & Live Customization Across Aspect Ratios (Android + PC)**:
+  - Android subtitles now stay centered across the full device screen across every aspect ratio (`FIT`, `FILL`, `4:3`, `21:9`, etc.), respect window-relative scaling, match the selected yellow color swatch, and preview Left/Center/Right alignment live.
+  - Windows PC now adds an **Override Styled Subs (ASS)** toggle and a **↺ Reset Defaults** button with consistent full-window margins so anime subtitles follow your custom style when enabled.
+- 🛡️ **Landscape Cutout Polish & Security Hardening (Android + PC + Edge)**:
+  - Added horizontal camera-cutout padding across Android player bars/OSDs, RTL-safe Back-gesture edge exclusion, cancel-safe seekbar scrubbing, and larger timer width for big font settings.
+  - Hardened Windows updates with official GitHub HTTPS host checks and `SHA256SUMS.txt` checksum verification, re-enabled strict `libmpv` TLS verification behind the local proxy, and added `HSTS` + `Referrer-Policy` headers on Cloudflare Worker.
+
+---
+
 ### What's New in StreamHub v4.8.474 (Android + Windows PC) 🚀
 
 - 🖥️ **Accurate Windows PC Version Tracking & Smooth Session Refresh**:
@@ -15,28 +29,3 @@ Welcome to the official release notes for **StreamHub** — the high-performance
 - 📢 **Broadcast & Notification Cleanup Polish (Android + PC)**:
   - Clicking **Watch Now** on announcements now matches show titles as well as media IDs on both platforms.
   - Windows announcements now display clean tone badges (*New Release*, *Urgent Notice*, *Announcement*), open linked shows directly from Notifications, and auto-clear retired or superseded alerts just like Android.
-
----
-
-### What's New in StreamHub v4.8.473 (Android + Windows PC) 🚀
-
-- 🔔 **Reliable Notification Taps & Auto-Expiring Alerts (Android + PC)**:
-  - Tapping a New Episode, Franchise, or Broadcast notification on Android now jumps directly to that show or link instead of only opening the Home screen.
-  - Expired announcements now automatically disappear from both the **Bell icon badge** and the **Notifications** screen on Android and Windows right when they expire or get retired.
-- 🎨 **Broadcast Studio & Storage UI Polish (Android)**:
-  - Fixed clipped text on the **Broadcast Studio** tone selector buttons (*Content*, *Notice*, *Urgent*) and gave Quick Templates clean breathing room.
-  - Polished the **Storage & Cache** screen so **`Inspect Cached Streams ›`** sits cleanly on its own pill below Video Stream Buffer instead of crowding the row.
-  - Added 1-tap filtering on **`SH-...`** voucher pills in **Device & VIP Audit**, plus real phone model & app version tracking for 30-day voucher users.
-- 🖥️ **Windows PC Phone-Matched Update UI & Smooth Upgrades**:
-  - Upgraded the PC update popup to match the Android Material 3 dark card with formatted release notes and live inline download progress.
-  - Fixed the Windows installer prompt (*"The following applications are using files..."*) so updates close the app cleanly, install smoothly, and relaunch automatically.
-- 🔄 **Smarter Sync & Stability**:
-  - Android now catches new episodes and fixed stream links within 5 minutes even when the total show count stays the same, and Phone ↔ PC cloud sync merges timestamps safely so older sessions never overwrite newer watch progress.
-
----
-
-### What's New in StreamHub v4.8.472 (Android + Windows PC) 🚀
-
-- 🛡️ **Live VIP Audit Tracking & Stale Device Cleanup**:
-  - Active VIP, Voucher, and Owner devices now update in **Device & VIP Audit** automatically whenever users open the app, including device model and app version.
-  - Added a **Remove** button on old/stale `OWNER` device entries (such as after flashing a custom ROM or resetting a phone) while keeping your active device protected.

@@ -196,7 +196,7 @@ fun PlayerBottomBarControls(
                     listOf(Color.Transparent, Color(0x88000000), Color(0xCC000000))
                 )
             )
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
             .padding(horizontal = if (isPortrait) 12.dp else 16.dp, vertical = 6.dp)
     ) {
         // Row A: Bottom Action Row
@@ -248,7 +248,7 @@ fun PlayerBottomBarControls(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                                 ) {
-                                    Icon(Icons.Default.Speed, contentDescription = null, tint = Color(0xFFD0BCFF), modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.Speed, contentDescription = "Playback Speed", tint = Color(0xFFD0BCFF), modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = "${uiState.playbackSpeed}x",
@@ -360,7 +360,7 @@ fun PlayerBottomBarControls(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                                 ) {
-                                    Icon(Icons.Default.ZoomIn, contentDescription = null, tint = Color(0xFFD0BCFF), modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.ZoomIn, contentDescription = "Zoom & Pan", tint = Color(0xFFD0BCFF), modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = "${(videoZoomScale * 100).toInt()}%",
@@ -467,7 +467,7 @@ fun PlayerBottomBarControls(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                                 ) {
-                                    Icon(Icons.Default.Speed, contentDescription = null, tint = Color(0xFFD0BCFF), modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.Speed, contentDescription = "Playback Speed", tint = Color(0xFFD0BCFF), modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = "${uiState.playbackSpeed}x",
@@ -520,7 +520,7 @@ fun PlayerBottomBarControls(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                                 ) {
-                                    Icon(Icons.Default.ZoomIn, contentDescription = null, tint = Color(0xFFD0BCFF), modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.ZoomIn, contentDescription = "Zoom & Pan", tint = Color(0xFFD0BCFF), modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = "${(videoZoomScale * 100).toInt()}%",

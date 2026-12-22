@@ -187,13 +187,30 @@ fun transformCue(
         // Only override font size and alignment for regular dialogue subtitles to avoid blowing up positioned signs/karaoke,
         // unless forceCleanTypography is active, in which case consistent uniform sizing and alignment are applied.
         if (!isPositionedSignOrSong || config.forceCleanTypography) {
-            cueBuilder.setTextSize(config.fontSizeSp, Cue.TEXT_SIZE_TYPE_ABSOLUTE)
-            val textAlignment = when (config.alignment) {
-                "LEFT" -> Layout.Alignment.ALIGN_NORMAL
-                "RIGHT" -> Layout.Alignment.ALIGN_OPPOSITE
-                else -> Layout.Alignment.ALIGN_CENTER
+            if (config.scaleByWindow) {
+                val fractionalSize = SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * (config.fontSizeSp / 18f)
+                cueBuilder.setTextSize(fractionalSize, Cue.TEXT_SIZE_TYPE_FRACTIONAL)
+            } else {
+                cueBuilder.setTextSize(config.fontSizeSp, Cue.TEXT_SIZE_TYPE_ABSOLUTE)
             }
-            cueBuilder.setTextAlignment(textAlignment)
+            when (config.alignment) {
+                "LEFT" -> {
+                    cueBuilder.setTextAlignment(Layout.Alignment.ALIGN_NORMAL)
+                    if (config.forceCleanTypography) {
+                        cueBuilder.setPosition(0.05f).setPositionAnchor(Cue.ANCHOR_TYPE_START)
+                    }
+                }
+                "RIGHT" -> {
+                    cueBuilder.setTextAlignment(Layout.Alignment.ALIGN_OPPOSITE)
+                    if (config.forceCleanTypography) {
+                        cueBuilder.setPosition(0.95f).setPositionAnchor(Cue.ANCHOR_TYPE_END)
+                    }
+                }
+                else -> {
+                    cueBuilder.setTextAlignment(Layout.Alignment.ALIGN_CENTER)
+                    cueBuilder.setPosition(0.5f).setPositionAnchor(Cue.ANCHOR_TYPE_MIDDLE)
+                }
+            }
         }
         return cueBuilder.build()
     }

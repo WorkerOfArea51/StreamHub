@@ -153,7 +153,7 @@ public sealed class MpvPlayerEngine : IDisposable
                 LibMpvInterop.mpv_set_option_string(_mpvHandle, "cache-pause-wait", "0.15");
                 LibMpvInterop.mpv_set_option_string(_mpvHandle, "cache-secs", "0.25");
                 LibMpvInterop.mpv_set_option_string(_mpvHandle, "network-timeout", "10");
-                LibMpvInterop.mpv_set_option_string(_mpvHandle, "tls-verify", "no");
+                LibMpvInterop.mpv_set_option_string(_mpvHandle, "tls-verify", "yes");
                 LibMpvInterop.mpv_set_option_string(_mpvHandle, "stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=1,tcp_nodelay=1");
                 LibMpvInterop.mpv_set_option_string(_mpvHandle, "sub-auto", "fuzzy");
                 LibMpvInterop.mpv_set_option_string(_mpvHandle, "volume-max", "200");
@@ -469,11 +469,14 @@ public sealed class MpvPlayerEngine : IDisposable
         SetPropCached("sub-delay", sec);
     }
 
-    public void ApplySubtitleStyle(int fontSize, bool bold, bool italic, string align, string colorHex, int bgOpacityPct, int bottomPos)
+    public void ApplySubtitleStyle(int fontSize, bool bold, bool italic, string align, string colorHex, int bgOpacityPct, int bottomPos, bool forceCleanStyle = false)
     {
         lock (_handleLock)
         {
             if (_disposed || _mpvHandle == IntPtr.Zero) return;
+            SetPropCachedCore("sub-use-margins", "yes");
+            SetPropCachedCore("sub-align-y", "bottom");
+            SetPropCachedCore("sub-ass-override", forceCleanStyle ? "force" : "scale");
             SetPropCachedCore("sub-font-size", Math.Clamp(fontSize, 18, 96).ToString());
             SetPropCachedCore("sub-bold", bold ? "yes" : "no");
             SetPropCachedCore("sub-italic", italic ? "yes" : "no");

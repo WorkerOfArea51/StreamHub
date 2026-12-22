@@ -321,8 +321,16 @@ jobs:
             echo "::error::Missing one or more release assets (ARM64=$ARM64_APK, ARM32=$ARM32_APK, WIN=$WIN_EXE)"
             exit 1
           fi
+          echo "Generating SHA256SUMS.txt..."
+          CHECKSUMS_FILE="release-assets/SHA256SUMS.txt"
+          {
+            (cd "$(dirname "$ARM64_APK")" && sha256sum "$(basename "$ARM64_APK")")
+            (cd "$(dirname "$ARM32_APK")" && sha256sum "$(basename "$ARM32_APK")")
+            (cd "$(dirname "$WIN_EXE")" && sha256sum "$(basename "$WIN_EXE")")
+          } > "$CHECKSUMS_FILE"
+          cat "$CHECKSUMS_FILE"
           echo "Uploading Android & Windows release assets..."
-          gh release upload "$TAG" "$ARM64_APK" "$ARM32_APK" "$WIN_EXE" --clobber
+          gh release upload "$TAG" "$ARM64_APK" "$ARM32_APK" "$WIN_EXE" "$CHECKSUMS_FILE" --clobber
 
           # 4. Remove any stale/unwanted assets from this release
           for asset in $(gh release view "$TAG" --json assets -q '.assets[].name'); do

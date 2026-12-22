@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,7 +43,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -144,9 +147,12 @@ fun MpvSeekbar(
         }
     }
 
-    // Undulate wave continuously when actively playing
-    LaunchedEffect(isPaused, effectiveStyle) {
-        if (isPaused || effectiveStyle != SeekbarStyle.Wavy) return@LaunchedEffect
+    val isWindowFocused = LocalWindowInfo.current.isWindowFocused
+    val latestIsWindowFocused by rememberUpdatedState(isWindowFocused)
+
+    // Undulate wave continuously when actively playing and window is focused
+    LaunchedEffect(isPaused, effectiveStyle, isWindowFocused) {
+        if (isPaused || effectiveStyle != SeekbarStyle.Wavy || !isWindowFocused) return@LaunchedEffect
         var lastFrameTime = withFrameMillis { it }
         while (isActive) {
             withFrameMillis { frameTimeMillis ->
@@ -173,7 +179,7 @@ fun MpvSeekbar(
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             fontFamily = FontFamily.Monospace,
-            modifier = Modifier.width(62.dp)
+            modifier = Modifier.widthIn(min = 62.dp)
         )
 
         // Center: High-Precision Dual-Layer Scrubber Bar
@@ -220,9 +226,15 @@ fun MpvSeekbar(
                             try {
                                 while (true) {
                                     val event = awaitPointerEvent()
+                                    if (!latestIsWindowFocused || event.type == PointerEventType.Exit) {
+                                        break
+                                    }
                                     val change = event.changes.firstOrNull { it.id == pointerId } ?: event.changes.firstOrNull()
-                                    if (change == null || !change.pressed) {
-                                        releasedNormally = true
+                                    if (change == null) {
+                                        break
+                                    }
+                                    if (!change.pressed) {
+                                        releasedNormally = change.changedToUpIgnoreConsumed() && latestIsWindowFocused
                                         break
                                     }
                                     change.consume()
@@ -439,7 +451,7 @@ fun MpvSeekbar(
             fontFamily = FontFamily.Monospace,
             textAlign = TextAlign.End,
             modifier = Modifier
-                .width(62.dp)
+                .widthIn(min = 62.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null

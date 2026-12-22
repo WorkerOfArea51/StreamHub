@@ -99,6 +99,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.PictureInPictureModeChangedInfo
@@ -136,6 +137,8 @@ import com.streamhub.app.ui.screens.player.sheets.MpvAspectRatioItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -175,12 +178,16 @@ fun PlayerScreen(
     val scope = rememberCoroutineScope()
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val playbackProgress by viewModel.playbackProgress.collectAsStateWithLifecycle()
     val playerSettings by PlayerSettingsManager.settingsFlow.collectAsStateWithLifecycle()
     val subConfig by SubtitleSettingsManager.subtitleConfig.collectAsStateWithLifecycle()
     val activePlayer by PlayerHolder.currentPlayerFlow.collectAsStateWithLifecycle()
     val bingePrecacheStatus by StreamPreloadManager.bingePrecacheStatus.collectAsStateWithLifecycle()
     val isOnline by NetworkMonitor.isOnline.collectAsStateWithLifecycle()
+    val isWindowFocused = LocalWindowInfo.current.isWindowFocused
+
+    LaunchedEffect(isWindowFocused) {
+        viewModel.setWindowFocused(isWindowFocused)
+    }
 
     val configuration = LocalConfiguration.current
     val isPortrait = configuration.orientation == Configuration.ORIENTATION_PORTRAIT
@@ -409,8 +416,13 @@ fun PlayerScreen(
         showCastSheet = false
     }
 
-    val bufferBelow10s = playbackProgress.bufferHealthSeconds < 10L
-    val bufferZero = playbackProgress.bufferHealthSeconds == 0L
+    val bufferState by remember(viewModel) {
+        viewModel.playbackProgress
+            .map { (it.bufferHealthSeconds < 10L) to (it.bufferHealthSeconds == 0L) }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = true to true)
+    val bufferBelow10s = bufferState.first
+    val bufferZero = bufferState.second
     var showBufferingHud by remember { mutableStateOf(false) }
     LaunchedEffect(
         uiState.isBuffering,
@@ -428,13 +440,13 @@ fun PlayerScreen(
         } else if (!uiState.isFirstFrameRendered) {
             val startupGraceMs = if (uiState.isStreamPrecached || uiState.isResumedPlayback) 3500L else 1500L
             delay(startupGraceMs)
-            if (uiState.isBuffering && playbackProgress.bufferHealthSeconds < 10L) {
+            if (uiState.isBuffering && viewModel.playbackProgress.value.bufferHealthSeconds < 10L) {
                 showBufferingHud = true
             }
         } else {
             val midStreamGraceMs = if (uiState.isSeeking || !bufferZero) 1200L else 500L
             delay(midStreamGraceMs)
-            if (uiState.isBuffering && playbackProgress.bufferHealthSeconds < 10L) {
+            if (uiState.isBuffering && viewModel.playbackProgress.value.bufferHealthSeconds < 10L) {
                 showBufferingHud = true
             }
         }
@@ -715,11 +727,28 @@ fun PlayerScreen(
         }
     }
 
+    LaunchedEffect(isWindowFocused) {
+        if (!isWindowFocused) {
+            volumeHideJob?.cancel(); volumeHideJob = null
+            brightnessHideJob?.cancel(); brightnessHideJob = null
+            hudPillJob?.cancel(); hudPillJob = null
+            resetCumulativeJob?.cancel(); resetCumulativeJob = null
+            centerPlayPauseJob?.cancel(); centerPlayPauseJob = null
+            showVolumeIndicator = false
+            showBrightnessIndicator = false
+            showHudPill = false
+            showDoubleTapRipple = false
+            showCenterPlayPauseRipple = false
+            isScrubbing = false
+        }
+    }
+
     fun triggerDoubleTapSeek(isForward: Boolean) {
         val stepSec = playerSettings.doubleTapSeekSeconds.coerceIn(5, 60)
         val direction = if (isForward) "forward" else "backward"
-        val effectiveDuration = if (playbackProgress.durationMs > 0L) playbackProgress.durationMs else Long.MAX_VALUE
-        val currentAnchor = seekBasePositionMs ?: viewModel.pendingSeekTargetMs ?: playbackProgress.currentPositionMs
+        val currentProgress = viewModel.playbackProgress.value
+        val effectiveDuration = if (currentProgress.durationMs > 0L) currentProgress.durationMs else Long.MAX_VALUE
+        val currentAnchor = seekBasePositionMs ?: viewModel.pendingSeekTargetMs ?: currentProgress.currentPositionMs
 
         val basePos = if (lastSeekDirection == direction && seekBasePositionMs != null) {
             cumulativeSeekSeconds += stepSec
@@ -769,30 +798,39 @@ fun PlayerScreen(
             .background(Color.Black),
         contentAlignment = Alignment.Center
     ) {
-        // Ambient Mode Cinema Backlight Glow
+        // Ambient Mode Cinema Backlight Glow (animates only while window is focused and actively playing)
         if (playerSettings.isAmbientEnabled) {
             val currentMood = AmbientMoodPresets.find { it.id == playerSettings.ambientMoodId } ?: AmbientMoodPresets.first()
             val baseIntensity = playerSettings.ambientIntensity.coerceIn(0.05f, 0.50f)
 
-            val ambientTransition = rememberInfiniteTransition(label = "ambient_cinema_aura")
-            val ambientAlpha by ambientTransition.animateFloat(
-                initialValue = baseIntensity * 0.70f,
-                targetValue = baseIntensity * 1.15f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(8000, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "ambient_alpha"
-            )
-            val ambientScale by ambientTransition.animateFloat(
-                initialValue = 0.96f,
-                targetValue = 1.04f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(9000, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse
-                ),
-                label = "ambient_scale"
-            )
+            val ambientAlpha: Float
+            val ambientScale: Float
+            if (isWindowFocused && uiState.isPlaying) {
+                val ambientTransition = rememberInfiniteTransition(label = "ambient_cinema_aura")
+                val animAlpha by ambientTransition.animateFloat(
+                    initialValue = baseIntensity * 0.70f,
+                    targetValue = baseIntensity * 1.15f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(8000, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "ambient_alpha"
+                )
+                val animScale by ambientTransition.animateFloat(
+                    initialValue = 0.96f,
+                    targetValue = 1.04f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(9000, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "ambient_scale"
+                )
+                ambientAlpha = animAlpha
+                ambientScale = animScale
+            } else {
+                ambientAlpha = baseIntensity * 0.92f
+                ambientScale = 1.0f
+            }
 
             val primaryGlow = currentMood.gradientColors.firstOrNull() ?: Color(0xFF7C4DFF)
             val secondaryGlow = currentMood.gradientColors.getOrNull(1) ?: Color(0xFF00E5FF)
@@ -881,9 +919,10 @@ fun PlayerScreen(
                         if (playerView.player !== exoPlayerInstance) {
                             playerView.player = exoPlayerInstance
                         }
-                        playerView.setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        playerView.subtitleView?.visibility = android.view.View.GONE
-                        playerView.resizeMode = if (targetRatio != null) {
+                        if (playerView.subtitleView?.visibility != android.view.View.GONE) {
+                            playerView.subtitleView?.visibility = android.view.View.GONE
+                        }
+                        val desiredResizeMode = if (targetRatio != null) {
                             AspectRatioFrameLayout.RESIZE_MODE_FILL
                         } else {
                             when (selectedRatioOption.id) {
@@ -894,18 +933,13 @@ fun PlayerScreen(
                                 else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                             }
                         }
+                        if (playerView.resizeMode != desiredResizeMode) {
+                            playerView.resizeMode = desiredResizeMode
+                        }
                     }
                 )
 
-                // 2. Dedicated Subtitle Layer
-                DedicatedSubtitleView(
-                    player = exoPlayerInstance,
-                    subConfig = subConfig,
-                    subtitleOffsetMs = uiState.subtitleOffsetMs,
-                    isSubOff = isSubOff
-                )
-
-                // 3. Backdrop Cinema Mask during startup (replaces plain black screen until first frame renders)
+                // 2. Backdrop Cinema Mask during startup (replaces plain black screen until first frame renders)
                 val startupBackdropUrl = remember(mediaItem.bannerUrl, mediaItem.posterUrl, uiState.posterUrl) {
                     mediaItem.bannerUrl.ifBlank { mediaItem.posterUrl }.ifBlank { uiState.posterUrl }
                 }
@@ -936,6 +970,15 @@ fun PlayerScreen(
                     }
                 }
             }
+
+            // 3. Dedicated Subtitle Layer anchored to the FULL device screen (stays centered across all aspect ratios & zooms)
+            DedicatedSubtitleView(
+                player = exoPlayerInstance,
+                subConfig = subConfig,
+                subtitleOffsetMs = uiState.subtitleOffsetMs,
+                isSubOff = isSubOff,
+                modifier = Modifier.fillMaxSize()
+            )
         }
 
         // Night Shield Amber Filter
@@ -965,6 +1008,8 @@ fun PlayerScreen(
                 isControlsVisible = uiState.isControlsVisible,
                 isLocked = uiState.isLocked,
                 isPlaying = uiState.isPlaying,
+                isPortrait = isPortrait,
+                isWindowFocused = isWindowFocused,
                 currentSpeed = uiState.playbackSpeed,
                 playerSettings = playerSettings,
                 subConfig = subConfig,
@@ -1026,7 +1071,39 @@ fun PlayerScreen(
                     }
                     displayBrightnessSlider()
                 },
-                onVolumeDragEnd = { displayVolumeSlider() }
+                onVolumeDragEnd = { displayVolumeSlider() },
+                onBrightnessDragCancel = { restorePercent ->
+                    brightnessHideJob?.cancel()
+                    brightnessHideJob = null
+                    showBrightnessIndicator = false
+                    currentBrightnessPercent = restorePercent
+                    activity?.window?.attributes = activity?.window?.attributes?.apply {
+                        screenBrightness = (restorePercent / 100f).coerceIn(0.01f, 1.0f)
+                    }
+                },
+                onVolumeDragCancel = { restorePercent ->
+                    volumeHideJob?.cancel()
+                    volumeHideJob = null
+                    showVolumeIndicator = false
+                    currentVolumePercent = restorePercent
+                    if (restorePercent <= 100f) {
+                        val targetVol = ((restorePercent / 100f) * maxVolume).roundToInt().coerceIn(0, maxVolume.toInt())
+                        audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                        viewModel.setVolumeBoost(0)
+                    } else {
+                        audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, maxVolume.toInt(), 0)
+                        val boostVal = (restorePercent - 100f).toInt()
+                        viewModel.setVolumeBoost(boostVal)
+                    }
+                },
+                onCancelOverlayIndicators = {
+                    volumeHideJob?.cancel(); volumeHideJob = null
+                    brightnessHideJob?.cancel(); brightnessHideJob = null
+                    hudPillJob?.cancel(); hudPillJob = null
+                    showVolumeIndicator = false
+                    showBrightnessIndicator = false
+                    showHudPill = false
+                }
             )
 
             // Double Tap Seek Ripple
@@ -1048,6 +1125,7 @@ fun PlayerScreen(
                 isVisible = showVolumeIndicator,
                 modifier = Modifier
                     .align(if (playerSettings.volumeOnRight) Alignment.CenterEnd else Alignment.CenterStart)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                     .padding(horizontal = 24.dp)
             )
 
@@ -1056,23 +1134,26 @@ fun PlayerScreen(
                 isVisible = showBrightnessIndicator,
                 modifier = Modifier
                     .align(if (playerSettings.volumeOnRight) Alignment.CenterStart else Alignment.CenterEnd)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                     .padding(horizontal = 24.dp)
             )
 
             // 1. Buffering Indicator (Option 1: Cyber Capsule, Center-Top anchored)
-            BufferingHud(
-                visible = showBufferingHud && !uiState.isReconnecting && !isScrubbing && !uiState.streamRestoredToast,
-                networkSpeedKbps = playbackProgress.networkSpeedKbps,
-                bufferHealthSeconds = playbackProgress.bufferHealthSeconds,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-                    .padding(top = if (uiState.isControlsVisible) 68.dp else 18.dp)
-            )
+            val bufferingHudVisible = showBufferingHud && !uiState.isReconnecting && !isScrubbing && !uiState.streamRestoredToast
+            if (bufferingHudVisible) {
+                BufferingHudHost(
+                    viewModel = viewModel,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                        .padding(top = if (uiState.isControlsVisible) 68.dp else 18.dp)
+                )
+            }
 
             // mpvEx Horizontal Swipe / Seekbar Scrubbing Preview HUD Card (Center Frame & Delta)
             if (isScrubbing) {
-                val deltaMs = scrubbingPositionMs - playbackProgress.currentPositionMs
+                val scrubRefProgress = viewModel.playbackProgress.value
+                val deltaMs = scrubbingPositionMs - scrubRefProgress.currentPositionMs
                 val deltaText = if (deltaMs >= 0) "+${formatMpvTime(deltaMs)}" else "-${formatMpvTime(-deltaMs)}"
                 val hasLocalFrame = scrubberThumbnailBitmap != null && !scrubberThumbnailBitmap!!.isRecycled
                 Surface(
@@ -1184,11 +1265,13 @@ fun PlayerScreen(
             )
 
             // Player Corner Status HUD (XPlayer style: countdown, battery, clock)
+            // Dedicated composable host isolates 200ms progress ticks away from PlayerScreen root / PlayerView.
             if (playerSettings.playerStatusOverlayEnabled) {
-                PlayerCornerStatusHud(
-                    visible = !uiState.isControlsVisible && !uiState.isLocked && !isPipMode,
-                    currentPositionMs = playbackProgress.currentPositionMs,
-                    durationMs = playbackProgress.durationMs,
+                val cornerVisible = !uiState.isControlsVisible && !uiState.isLocked && !isPipMode
+                CornerStatusHudHost(
+                    viewModel = viewModel,
+                    visible = cornerVisible,
+                    isWindowFocused = isWindowFocused,
                     suppressLeftHud = showContentWarning && playerSettings.contentWarningEnabled,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -1338,7 +1421,7 @@ fun PlayerScreen(
                         onOpenMoreSheet = { showMoreSheet = true },
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                             .padding(horizontal = 16.dp, vertical = 10.dp)
                     )
 
@@ -1381,10 +1464,10 @@ fun PlayerScreen(
                             activity?.requestedOrientation = nextOrientation
                         }
 
-                        PlayerBottomBarControls(
+                        PlayerBottomBarControlsHost(
+                            viewModel = viewModel,
                             isPortrait = isPortrait,
                             uiState = uiState,
-                            playbackProgress = playbackProgress,
                             mediaItem = mediaItem,
                             selectedRatioOption = selectedRatioOption,
                             videoZoomScale = videoZoomScale,
@@ -1498,15 +1581,16 @@ fun PlayerScreen(
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
                     .padding(bottom = 28.dp)
             )
 
             // Sheets & Dialogs Coordinator
-            PlayerSheetsCoordinator(
+            PlayerSheetsCoordinatorHost(
+                viewModel = viewModel,
+                isAnySheetOpen = isAnySheetOpen,
                 mediaItem = mediaItem,
                 uiState = uiState,
-                playbackProgress = playbackProgress,
                 subConfig = subConfig,
                 selectedRatioOption = selectedRatioOption,
                 videoZoomScale = videoZoomScale,
@@ -1607,10 +1691,10 @@ fun PlayerScreen(
 
             // Stats for Nerds HUD Diagnostics Overlay
             if (showStatsForNerds) {
-                StatsForNerdsOverlay(
+                StatsForNerdsHost(
+                    viewModel = viewModel,
                     player = exoPlayerInstance,
                     uiState = uiState,
-                    playbackProgress = playbackProgress,
                     aspectRatioLabel = selectedRatioOption.label,
                     bingePrecacheStatus = bingePrecacheStatus,
                     onDismiss = { showStatsForNerds = false }
@@ -1634,6 +1718,279 @@ fun PlayerScreen(
             }
         }
     }
+}
+
+@Composable
+private fun BufferingHudHost(
+    viewModel: StreamPlayerViewModel,
+    modifier: Modifier = Modifier
+) {
+    val progress by viewModel.playbackProgress.collectAsStateWithLifecycle()
+    BufferingHud(
+        visible = true,
+        networkSpeedKbps = progress.networkSpeedKbps,
+        bufferHealthSeconds = progress.bufferHealthSeconds,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun CornerStatusHudHost(
+    viewModel: StreamPlayerViewModel,
+    visible: Boolean,
+    isWindowFocused: Boolean,
+    suppressLeftHud: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val progress = if (visible && isWindowFocused) {
+        viewModel.playbackProgress.collectAsStateWithLifecycle().value
+    } else {
+        viewModel.playbackProgress.value
+    }
+    PlayerCornerStatusHud(
+        visible = visible,
+        currentPositionMs = progress.currentPositionMs,
+        durationMs = progress.durationMs,
+        suppressLeftHud = suppressLeftHud,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun PlayerBottomBarControlsHost(
+    viewModel: StreamPlayerViewModel,
+    isPortrait: Boolean,
+    uiState: com.streamhub.app.player.PlayerUiState,
+    mediaItem: MediaItem,
+    selectedRatioOption: MpvAspectRatioItem,
+    videoZoomScale: Float,
+    isNightShield: Boolean,
+    isSnapshotLoading: Boolean,
+    scrubberThumbnailBitmap: Bitmap?,
+    playerSettings: com.streamhub.app.data.PlayerSettings,
+    onToggleLock: () -> Unit,
+    onToggleOrientation: () -> Unit,
+    onSkipIntro: () -> Unit,
+    onOpenSpeedSheet: () -> Unit,
+    onResetSpeed: () -> Unit,
+    onCycleAspectRatio: () -> Unit,
+    onOpenAspectRatioSheet: () -> Unit,
+    onOpenAudioSheet: () -> Unit,
+    onOpenAudioDelaySheet: () -> Unit,
+    onOpenSubtitleSheet: () -> Unit,
+    onOpenSubtitleSettingsDrawer: () -> Unit,
+    onToggleAmbient: () -> Unit,
+    onOpenAmbientSheet: () -> Unit,
+    onOpenPlaylistSheet: () -> Unit,
+    onOpenZoomSheet: () -> Unit,
+    onResetZoom: () -> Unit,
+    onEnterPip: () -> Unit,
+    onTakeSnapshot: () -> Unit,
+    onToggleNightShield: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onScrubbingChanged: (Boolean) -> Unit,
+    onScrubPositionChanged: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val progress by viewModel.playbackProgress.collectAsStateWithLifecycle()
+    PlayerBottomBarControls(
+        isPortrait = isPortrait,
+        uiState = uiState,
+        playbackProgress = progress,
+        mediaItem = mediaItem,
+        selectedRatioOption = selectedRatioOption,
+        videoZoomScale = videoZoomScale,
+        isNightShield = isNightShield,
+        isSnapshotLoading = isSnapshotLoading,
+        scrubberThumbnailBitmap = scrubberThumbnailBitmap,
+        playerSettings = playerSettings,
+        onToggleLock = onToggleLock,
+        onToggleOrientation = onToggleOrientation,
+        onSkipIntro = onSkipIntro,
+        onOpenSpeedSheet = onOpenSpeedSheet,
+        onResetSpeed = onResetSpeed,
+        onCycleAspectRatio = onCycleAspectRatio,
+        onOpenAspectRatioSheet = onOpenAspectRatioSheet,
+        onOpenAudioSheet = onOpenAudioSheet,
+        onOpenAudioDelaySheet = onOpenAudioDelaySheet,
+        onOpenSubtitleSheet = onOpenSubtitleSheet,
+        onOpenSubtitleSettingsDrawer = onOpenSubtitleSettingsDrawer,
+        onToggleAmbient = onToggleAmbient,
+        onOpenAmbientSheet = onOpenAmbientSheet,
+        onOpenPlaylistSheet = onOpenPlaylistSheet,
+        onOpenZoomSheet = onOpenZoomSheet,
+        onResetZoom = onResetZoom,
+        onEnterPip = onEnterPip,
+        onTakeSnapshot = onTakeSnapshot,
+        onToggleNightShield = onToggleNightShield,
+        onSeekTo = onSeekTo,
+        onScrubbingChanged = onScrubbingChanged,
+        onScrubPositionChanged = onScrubPositionChanged,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun PlayerSheetsCoordinatorHost(
+    viewModel: StreamPlayerViewModel,
+    isAnySheetOpen: Boolean,
+    mediaItem: MediaItem,
+    uiState: com.streamhub.app.player.PlayerUiState,
+    subConfig: com.streamhub.app.data.SubtitleConfig,
+    selectedRatioOption: MpvAspectRatioItem,
+    videoZoomScale: Float,
+    isPanEnabled: Boolean,
+    audioDelayMs: Long,
+    showStatsForNerds: Boolean,
+    isSnapshotLoading: Boolean,
+    showAspectRatioSheet: Boolean,
+    showSpeedSheet: Boolean,
+    showZoomSheet: Boolean,
+    showPlaylistSheet: Boolean,
+    showAudioSheet: Boolean,
+    showSubtitleSheet: Boolean,
+    showSubtitleSettingsDrawer: Boolean,
+    showMoreSheet: Boolean,
+    showFrameNavSheet: Boolean,
+    showAudioDelaySheet: Boolean,
+    showSubtitleDelaySheet: Boolean,
+    showOnlineSubSearchSheet: Boolean,
+    showAmbientSheet: Boolean,
+    showCastSheet: Boolean,
+    onDismissAspectRatio: () -> Unit,
+    onSelectRatio: (MpvAspectRatioItem) -> Unit,
+    onDismissSpeed: () -> Unit,
+    onSpeedChange: (Float, Boolean) -> Unit,
+    onDismissZoom: () -> Unit,
+    onZoomChange: (Float) -> Unit,
+    onPanToggle: (Boolean) -> Unit,
+    onResetZoom: () -> Unit,
+    onDismissPlaylist: () -> Unit,
+    onSelectEpisode: (Int) -> Unit,
+    onDismissAudio: () -> Unit,
+    onSelectAudioTrack: (String) -> Unit,
+    onAddExternalAudio: (android.net.Uri) -> Unit,
+    onAudioDelayChange: (Long) -> Unit,
+    onOpenAudioDelaySheet: () -> Unit,
+    onSelectAudioProfile: (com.streamhub.app.data.AudioProfile) -> Unit,
+    onDismissSubtitle: () -> Unit,
+    onSelectSubtitleTrack: (String) -> Unit,
+    onAddExternalSubtitle: (android.net.Uri, String?) -> Unit,
+    onOpenSubtitleSettings: () -> Unit,
+    onOpenOnlineSubSearch: () -> Unit,
+    onDismissSubtitleSettingsDrawer: () -> Unit,
+    onUpdateSubtitleConfig: (com.streamhub.app.data.SubtitleConfig) -> Unit,
+    onSubtitleDelayChange: (Long) -> Unit,
+    onOpenSubtitleDelay: () -> Unit,
+    onDismissMore: () -> Unit,
+    onToggleStatsForNerds: (Boolean) -> Unit,
+    onSetSleepTimer: (Int) -> Unit,
+    onDismissFrameNav: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onStepBackward: (Long) -> Unit,
+    onStepForward: (Long) -> Unit,
+    onTakeSnapshot: () -> Unit,
+    onDismissAudioDelay: () -> Unit,
+    onDismissSubtitleDelay: () -> Unit,
+    onDismissOnlineSubSearch: () -> Unit,
+    onDismissAmbient: () -> Unit,
+    onDismissCast: () -> Unit,
+    onPausePhonePlayer: () -> Unit,
+    onRestartFromBeginning: () -> Unit,
+    onDismissResume: () -> Unit
+) {
+    val progress = if (isAnySheetOpen) {
+        viewModel.playbackProgress.collectAsStateWithLifecycle().value
+    } else {
+        viewModel.playbackProgress.value
+    }
+    PlayerSheetsCoordinator(
+        mediaItem = mediaItem,
+        uiState = uiState,
+        playbackProgress = progress,
+        subConfig = subConfig,
+        selectedRatioOption = selectedRatioOption,
+        videoZoomScale = videoZoomScale,
+        isPanEnabled = isPanEnabled,
+        audioDelayMs = audioDelayMs,
+        showStatsForNerds = showStatsForNerds,
+        isSnapshotLoading = isSnapshotLoading,
+        showAspectRatioSheet = showAspectRatioSheet,
+        showSpeedSheet = showSpeedSheet,
+        showZoomSheet = showZoomSheet,
+        showPlaylistSheet = showPlaylistSheet,
+        showAudioSheet = showAudioSheet,
+        showSubtitleSheet = showSubtitleSheet,
+        showSubtitleSettingsDrawer = showSubtitleSettingsDrawer,
+        showMoreSheet = showMoreSheet,
+        showFrameNavSheet = showFrameNavSheet,
+        showAudioDelaySheet = showAudioDelaySheet,
+        showSubtitleDelaySheet = showSubtitleDelaySheet,
+        showOnlineSubSearchSheet = showOnlineSubSearchSheet,
+        showAmbientSheet = showAmbientSheet,
+        showCastSheet = showCastSheet,
+        onDismissAspectRatio = onDismissAspectRatio,
+        onSelectRatio = onSelectRatio,
+        onDismissSpeed = onDismissSpeed,
+        onSpeedChange = onSpeedChange,
+        onDismissZoom = onDismissZoom,
+        onZoomChange = onZoomChange,
+        onPanToggle = onPanToggle,
+        onResetZoom = onResetZoom,
+        onDismissPlaylist = onDismissPlaylist,
+        onSelectEpisode = onSelectEpisode,
+        onDismissAudio = onDismissAudio,
+        onSelectAudioTrack = onSelectAudioTrack,
+        onAddExternalAudio = onAddExternalAudio,
+        onAudioDelayChange = onAudioDelayChange,
+        onOpenAudioDelaySheet = onOpenAudioDelaySheet,
+        onSelectAudioProfile = onSelectAudioProfile,
+        onDismissSubtitle = onDismissSubtitle,
+        onSelectSubtitleTrack = onSelectSubtitleTrack,
+        onAddExternalSubtitle = onAddExternalSubtitle,
+        onOpenSubtitleSettings = onOpenSubtitleSettings,
+        onOpenOnlineSubSearch = onOpenOnlineSubSearch,
+        onDismissSubtitleSettingsDrawer = onDismissSubtitleSettingsDrawer,
+        onUpdateSubtitleConfig = onUpdateSubtitleConfig,
+        onSubtitleDelayChange = onSubtitleDelayChange,
+        onOpenSubtitleDelay = onOpenSubtitleDelay,
+        onDismissMore = onDismissMore,
+        onToggleStatsForNerds = onToggleStatsForNerds,
+        onSetSleepTimer = onSetSleepTimer,
+        onDismissFrameNav = onDismissFrameNav,
+        onSeekTo = onSeekTo,
+        onStepBackward = onStepBackward,
+        onStepForward = onStepForward,
+        onTakeSnapshot = onTakeSnapshot,
+        onDismissAudioDelay = onDismissAudioDelay,
+        onDismissSubtitleDelay = onDismissSubtitleDelay,
+        onDismissOnlineSubSearch = onDismissOnlineSubSearch,
+        onDismissAmbient = onDismissAmbient,
+        onDismissCast = onDismissCast,
+        onPausePhonePlayer = onPausePhonePlayer,
+        onRestartFromBeginning = onRestartFromBeginning,
+        onDismissResume = onDismissResume
+    )
+}
+
+@Composable
+private fun StatsForNerdsHost(
+    viewModel: StreamPlayerViewModel,
+    player: androidx.media3.common.Player?,
+    uiState: com.streamhub.app.player.PlayerUiState,
+    aspectRatioLabel: String,
+    bingePrecacheStatus: com.streamhub.app.player.BingePrecacheStatus,
+    onDismiss: () -> Unit
+) {
+    val progress by viewModel.playbackProgress.collectAsStateWithLifecycle()
+    StatsForNerdsOverlay(
+        player = player,
+        uiState = uiState,
+        playbackProgress = progress,
+        aspectRatioLabel = aspectRatioLabel,
+        bingePrecacheStatus = bingePrecacheStatus,
+        onDismiss = onDismiss
+    )
 }
 
 /**

@@ -38,7 +38,7 @@ public sealed class CloudflareCatalogClient
     private readonly string _appVersion;
     public Func<string>? AdminTokenProvider { get; set; }
 
-    public CloudflareCatalogClient(HighThroughputHttpClient http, string appVersion = "4.8.474")
+    public CloudflareCatalogClient(HighThroughputHttpClient http, string appVersion = "4.8.475")
     {
         _http = http;
         _appVersion = appVersion;

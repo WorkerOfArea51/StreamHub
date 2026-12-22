@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,7 +23,8 @@ public sealed record WindowsReleaseUpdateInfo(
     string NotesPreview,
     string ReleasePageUrl,
     string? InstallerDownloadUrl,
-    long InstallerSizeBytes);
+    long InstallerSizeBytes,
+    string? Sha256SumsUrl = null);
 
 /// <summary>
 /// Checks GitHub Releases for newer StreamHub Windows releases (StreamHub-Setup-x64.exe),
@@ -61,6 +63,7 @@ public static class AppUpdateService
 
                 string? exeUrl = null;
                 long exeBytes = 0;
+                string? sumsUrl = null;
                 if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var asset in assets.EnumerateArray())
@@ -71,12 +74,15 @@ public static class AppUpdateService
                         {
                             exeUrl = asset.TryGetProperty("browser_download_url", out var dl) ? dl.GetString() : null;
                             exeBytes = asset.TryGetProperty("size", out var sz) && sz.TryGetInt64(out var sVal) ? sVal : 0;
-                            break;
+                        }
+                        else if (name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
+                        {
+                            sumsUrl = asset.TryGetProperty("browser_download_url", out var dl) ? dl.GetString() : null;
                         }
                     }
                 }
 
-                return new WindowsReleaseUpdateInfo(tag, remoteVer, body, htmlUrl, exeUrl, exeBytes);
+                return new WindowsReleaseUpdateInfo(tag, remoteVer, body, htmlUrl, exeUrl, exeBytes, sumsUrl);
             }
         }
         catch (Exception ex)
@@ -102,6 +108,7 @@ public static class AppUpdateService
                 if (remoteVer is not null && remoteVer > localVer)
                 {
                     var directExeUrl = $"https://github.com/WorkerOfArea51/StreamHub/releases/download/{Uri.EscapeDataString(tag)}/StreamHub-Setup-x64.exe";
+                    var directSumsUrl = $"https://github.com/WorkerOfArea51/StreamHub/releases/download/{Uri.EscapeDataString(tag)}/SHA256SUMS.txt";
                     var notes = await FetchReleaseNotesFallbackAsync(tag, ct).ConfigureAwait(false);
                     return new WindowsReleaseUpdateInfo(
                         tag,
@@ -109,7 +116,8 @@ public static class AppUpdateService
                         notes,
                         finalUrl,
                         directExeUrl,
-                        0);
+                        0,
+                        directSumsUrl);
                 }
             }
         }
@@ -146,12 +154,16 @@ public static class AppUpdateService
     {
         if (string.IsNullOrWhiteSpace(update.InstallerDownloadUrl))
             throw new InvalidOperationException("No Windows installer URL found in release.");
+        if (!IsAllowedGitHubHttpsUrl(update.InstallerDownloadUrl))
+            throw new InvalidOperationException("Blocked installer URL outside official GitHub HTTPS release hosts.");
 
         var destPath = Path.Combine(Path.GetTempPath(), $"StreamHub-Setup-x64-{update.TagName}.exe");
         using var req = new HttpRequestMessage(HttpMethod.Get, update.InstallerDownloadUrl);
         req.Headers.TryAddWithoutValidation("User-Agent", "StreamHub-Windows-Updater");
         using var res = await AppServices.Current.Http.DownloadClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
         res.EnsureSuccessStatusCode();
+        if (res.RequestMessage?.RequestUri is { } finalUri && !IsAllowedGitHubHttpsUrl(finalUri.ToString()))
+            throw new InvalidOperationException("Blocked redirected installer URL outside official GitHub HTTPS hosts.");
 
         long totalBytes = res.Content.Headers.ContentLength ?? update.InstallerSizeBytes;
         long received = 0;
@@ -182,8 +194,68 @@ public static class AppUpdateService
             throw new IOException($"Installer download incomplete ({received}/{totalBytes} bytes)");
         }
 
+        await VerifyInstallerSha256IfPublishedAsync(destPath, update.Sha256SumsUrl, ct).ConfigureAwait(false);
+
         onProgress(100, received, Math.Max(totalBytes, received));
         return destPath;
+    }
+
+    private static bool IsAllowedGitHubHttpsUrl(string rawUrl)
+    {
+        if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri)) return false;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
+        var host = uri.Host;
+        return host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("api.github.com", StringComparison.OrdinalIgnoreCase) ||
+               host.Equals("objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||
+               host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static async Task VerifyInstallerSha256IfPublishedAsync(string exePath, string? sumsUrl, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(sumsUrl) || !IsAllowedGitHubHttpsUrl(sumsUrl)) return;
+        string? sumsText = null;
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, sumsUrl);
+            req.Headers.TryAddWithoutValidation("User-Agent", "StreamHub-Windows-Updater");
+            using var res = await AppServices.Current.Http.ApiClient.SendAsync(req, ct).ConfigureAwait(false);
+            if (res.StatusCode == System.Net.HttpStatusCode.NotFound) return; // Older release without SHA256SUMS.txt
+            if (!res.IsSuccessStatusCode) return;
+            sumsText = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            SecureLogger.Warn("AppUpdate", $"SHA256SUMS fetch skipped: {ex.Message}");
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(sumsText)) return;
+        string? expectedHash = null;
+        foreach (var rawLine in sumsText.Split('\n'))
+        {
+            var line = rawLine.Trim();
+            if (string.IsNullOrEmpty(line)) continue;
+            var parts = line.Split(new[] { ' ', '\t', '*' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 2 && parts[^1].Equals("StreamHub-Setup-x64.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                expectedHash = parts[0].Trim().ToLowerInvariant();
+                break;
+            }
+        }
+        if (string.IsNullOrWhiteSpace(expectedHash) || expectedHash.Length != 64) return;
+
+        await using var fs = new FileStream(exePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var actualBytes = await SHA256.HashDataAsync(fs, ct).ConfigureAwait(false);
+        var actualHash = Convert.ToHexString(actualBytes).ToLowerInvariant();
+        if (!CryptographicOperations.FixedTimeEquals(
+                System.Text.Encoding.ASCII.GetBytes(actualHash),
+                System.Text.Encoding.ASCII.GetBytes(expectedHash)))
+        {
+            fs.Close();
+            try { if (File.Exists(exePath)) File.Delete(exePath); } catch { }
+            throw new InvalidDataException("Installer SHA-256 checksum mismatch — download rejected for safety.");
+        }
     }
 
     public static void LaunchSilentUpdateAndExit(string installerPath)
@@ -226,7 +298,7 @@ public static class AppUpdateService
     public static Version GetCurrentVersion()
     {
         var v = Assembly.GetExecutingAssembly().GetName().Version;
-        return v is null ? new Version(4, 8, 474) : new Version(v.Major, v.Minor, Math.Max(0, v.Build));
+        return v is null ? new Version(4, 8, 475) : new Version(v.Major, v.Minor, Math.Max(0, v.Build));
     }
 
     private static Version? ParseSemVer(string raw)

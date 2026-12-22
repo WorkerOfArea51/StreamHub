@@ -112,7 +112,7 @@ internal static class SubtitlesSheetBuilder
         {
             AppServices.Current.PlayerEngine.ApplySubtitleStyle(
                 p.SubtitleFontSize, p.SubtitleBold, p.SubtitleItalic,
-                p.SubtitleAlign, p.SubtitleColor, p.SubtitleBgOpacity, p.SubtitleBottomPos);
+                p.SubtitleAlign, p.SubtitleColor, p.SubtitleBgOpacity, p.SubtitleBottomPos, p.SubtitleForceCleanStyle);
             AppServices.Current.PlayerEngine.SetSubtitleDelayMs(p.SubtitleDelayMs);
         }
 
@@ -220,6 +220,15 @@ internal static class SubtitlesSheetBuilder
         }
         host.Children.Add(typo);
 
+        host.Children.Add(DrawerUiFactory.MakePillButton(
+            p.SubtitleForceCleanStyle ? "Override Styled Subs (ASS): ON" : "Override Styled Subs (ASS): OFF",
+            p.SubtitleForceCleanStyle,
+            () =>
+            {
+                p.SetSubtitleStylePrefs(p.SubtitleFontSize, p.SubtitleBold, p.SubtitleItalic, p.SubtitleAlign, p.SubtitleColor, p.SubtitleBgOpacity, p.SubtitleBottomPos, p.SubtitleDelayMs, !p.SubtitleForceCleanStyle);
+                ApplyAll(); redraw();
+            }));
+
         host.Children.Add(DrawerUiFactory.MakeSliderBlock("Font Size (libass)", p.SubtitleFontSize, 22, 84, 2, v => $"{(int)v}px", v =>
         {
             p.SetSubtitleStylePrefs((int)v, p.SubtitleBold, p.SubtitleItalic, p.SubtitleAlign, p.SubtitleColor, p.SubtitleBgOpacity, p.SubtitleBottomPos, p.SubtitleDelayMs);
@@ -260,6 +269,12 @@ internal static class SubtitlesSheetBuilder
             colorsRow.Children.Add(btn);
         }
         host.Children.Add(colorsRow);
+
+        host.Children.Add(DrawerUiFactory.MakePillButton("↺ Reset Defaults", false, () =>
+        {
+            p.SetSubtitleStylePrefs(46, true, false, "center", "#FFFFFF", 35, 92, 0, false);
+            ApplyAll(); redraw();
+        }));
     }
 
     private static void BuildOnlineSubSearch(

@@ -258,7 +258,7 @@ public sealed class PlayerSessionController
         engine.SetSubtitleDelayMs(p.SubtitleDelayMs);
         engine.ApplySubtitleStyle(
             p.SubtitleFontSize, p.SubtitleBold, p.SubtitleItalic,
-            p.SubtitleAlign, p.SubtitleColor, p.SubtitleBgOpacity, p.SubtitleBottomPos);
+            p.SubtitleAlign, p.SubtitleColor, p.SubtitleBgOpacity, p.SubtitleBottomPos, p.SubtitleForceCleanStyle);
         engine.SetAspectRatio(AspectPresetId, CustomAspectRatio);
         engine.SetVideoZoom(ZoomScale);
         engine.SetAmbientBackgroundColor(GetAmbientBgHex());

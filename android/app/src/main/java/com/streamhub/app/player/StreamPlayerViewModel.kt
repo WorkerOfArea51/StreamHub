@@ -1557,6 +1557,36 @@ class StreamPlayerViewModel : ViewModel() {
         }
     }
 
+    @Volatile
+    private var isUiFocused: Boolean = true
+
+    fun setWindowFocused(focused: Boolean) {
+        isUiFocused = focused
+        if (focused) {
+            exoPlayer?.let { player ->
+                val playerPos = player.currentPosition.coerceAtLeast(0L)
+                val totalDuration = player.duration.coerceAtLeast(0L)
+                val buffered = player.bufferedPosition.coerceAtLeast(0L)
+                val currentPos = pendingSeekTargetMs ?: playerPos
+                val bufferHealthSec = ((buffered - currentPos).coerceAtLeast(0L) / 1000L)
+                val speedKbps = bandwidthTracker?.sampleSpeedKBps() ?: 0L
+                val effectiveDur = when {
+                    totalDuration > 0L -> totalDuration
+                    _uiState.value.durationMs > 0L -> _uiState.value.durationMs
+                    _playbackProgress.value.durationMs > 0L -> _playbackProgress.value.durationMs
+                    else -> 0L
+                }
+                _playbackProgress.value = PlaybackProgress(
+                    currentPositionMs = currentPos,
+                    durationMs = effectiveDur,
+                    bufferedPositionMs = buffered,
+                    bufferHealthSeconds = bufferHealthSec,
+                    networkSpeedKbps = speedKbps
+                )
+            }
+        }
+    }
+
     fun onAppBackgrounded(isInPip: Boolean = false) {
         lastBackgroundTimestampMs = System.currentTimeMillis()
         Log.i("StreamPlayerViewModel", "App backgrounded at $lastBackgroundTimestampMs (isInPip=$isInPip)")
@@ -1797,6 +1827,7 @@ class StreamPlayerViewModel : ViewModel() {
         positionTrackerJob?.cancel()
         positionTrackerJob = viewModelScope.launch {
             while (isActive) {
+                val stepMs = if (isUiFocused) 200L else 1000L
                 exoPlayer?.let { player ->
                     val playerPos = player.currentPosition.coerceAtLeast(0L)
                     val totalDuration = player.duration.coerceAtLeast(0L)
@@ -1818,13 +1849,16 @@ class StreamPlayerViewModel : ViewModel() {
                         else -> 0L
                     }
 
-                    _playbackProgress.value = PlaybackProgress(
-                        currentPositionMs = currentPos,
-                        durationMs = effectiveDur,
-                        bufferedPositionMs = effectiveBuffered,
-                        bufferHealthSeconds = bufferHealthSec,
-                        networkSpeedKbps = speedKbps
-                    )
+                    // Avoid emitting high-frequency UI progress ticks while the window is unfocused (e.g. notification shade open).
+                    if (isUiFocused) {
+                        _playbackProgress.value = PlaybackProgress(
+                            currentPositionMs = currentPos,
+                            durationMs = effectiveDur,
+                            bufferedPositionMs = effectiveBuffered,
+                            bufferHealthSeconds = bufferHealthSec,
+                            networkSpeedKbps = speedKbps
+                        )
+                    }
 
                     // Only update _uiState if buffering state actually changed to avoid 200ms recomposition storms
                     if (_uiState.value.isBuffering != isBuffering) {
@@ -1861,7 +1895,7 @@ class StreamPlayerViewModel : ViewModel() {
                             pendingSeekTargetMs == null && !_uiState.value.isReconnecting && isPastStartupGrace
 
                         if (isStalledAtZeroBuffer) {
-                            stallAccumulatorMs += 200L
+                            stallAccumulatorMs += stepMs
                             // 4.0s threshold: fast recovery from frozen 0s buffer without interrupting active playback
                             if (stallAccumulatorMs >= 4_000L) {
                                 stallAccumulatorMs = 0L
@@ -1939,7 +1973,7 @@ class StreamPlayerViewModel : ViewModel() {
                             }
                         }
 
-                        watchTimeAccumulatorMs += 200L
+                        watchTimeAccumulatorMs += stepMs
                         if (watchTimeAccumulatorMs >= 1000L) {
                             com.streamhub.app.data.UserStatsManager.addWatchTimeMillis(
                                 watchTimeAccumulatorMs,
@@ -1996,7 +2030,7 @@ class StreamPlayerViewModel : ViewModel() {
                         }
                     }
                 }
-                delay(200L)
+                delay(stepMs)
             }
         }
     }

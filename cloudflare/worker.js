@@ -381,6 +381,8 @@ export default {
           ...corsHeaders,
           "Content-Type": "application/json",
           "X-Content-Type-Options": "nosniff",
+          "Referrer-Policy": "no-referrer",
+          "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
           ...extraHeaders,
         },
       });
@@ -2899,7 +2901,7 @@ export default {
       JSON.stringify({
         status: "healthy",
         service: "StreamHub Edge Proxy & Hybrid D1/KV Sharded Catalog Server",
-        version: "4.8.474",
+        version: "4.8.475",
         database: env.DB ? "D1 Connected" : "KV Fallback",
       }),
       {

@@ -50,6 +50,7 @@ public sealed class StorageAndPrefsService : IDisposable
     public int SubtitleBgOpacity { get { lock (_lock) return _prefs.SubtitleBgOpacity; } }
     public int SubtitleBottomPos { get { lock (_lock) return _prefs.SubtitleBottomPos; } }
     public int SubtitleDelayMs { get { lock (_lock) return _prefs.SubtitleDelayMs; } }
+    public bool SubtitleForceCleanStyle { get { lock (_lock) return _prefs.SubtitleForceCleanStyle; } }
     public bool ShowHeroCarousel { get { lock (_lock) return _prefs.ShowHeroCarousel; } }
     public bool ShowContinueWatching { get { lock (_lock) return _prefs.ShowContinueWatching; } }
     public bool ShowTrendingShelf { get { lock (_lock) return _prefs.ShowTrendingShelf; } }
@@ -640,7 +641,8 @@ public sealed class StorageAndPrefsService : IDisposable
         string colorHex,
         int bgOpacity,
         int bottomPos,
-        int delayMs)
+        int delayMs,
+        bool? forceCleanStyle = null)
     {
         lock (_lock)
         {
@@ -652,6 +654,7 @@ public sealed class StorageAndPrefsService : IDisposable
             _prefs.SubtitleBgOpacity = Math.Clamp(bgOpacity, 0, 85);
             _prefs.SubtitleBottomPos = Math.Clamp(bottomPos, 40, 100);
             _prefs.SubtitleDelayMs = Math.Clamp(delayMs, -5000, 5000);
+            if (forceCleanStyle.HasValue) _prefs.SubtitleForceCleanStyle = forceCleanStyle.Value;
             SaveDebounced();
         }
     }
@@ -813,6 +816,7 @@ public sealed class StorageAndPrefsService : IDisposable
         public int SubtitleBgOpacity { get; set; }
         public int SubtitleBottomPos { get; set; } = 95;
         public int SubtitleDelayMs { get; set; }
+        public bool SubtitleForceCleanStyle { get; set; }
         public bool ShowHeroCarousel { get; set; } = true;
         public bool ShowContinueWatching { get; set; } = true;
         public bool ShowTrendingShelf { get; set; } = true;
