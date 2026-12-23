@@ -55,7 +55,7 @@ function sanitizeError(err) {
 }
 
 function getClientIp(request) {
-  return (request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown").split(",")[0].trim();
+  return (request.headers.get("CF-Connecting-IP") || "unknown").split(",")[0].trim();
 }
 
 const DEVICE_AUDIT_WRITE_MAP = new Map();
@@ -582,6 +582,59 @@ export default {
       return { ok: true, claims };
     }
 
+    // Strict by default: catalog & streaming routes require a valid signed session token.
+    // Set env.REQUIRE_AUTH_FOR_MEDIA="false" in Cloudflare only as an emergency rollback toggle.
+    const requireAuthForMedia = String(env.REQUIRE_AUTH_FOR_MEDIA || "true").toLowerCase() !== "false";
+
+    async function verifyAnySessionAuth() {
+      if (!env.AUTH_SIGNING_SECRET) {
+        return { ok: false, status: 503, error: "SERVER_AUTH_NOT_CONFIGURED", isOwner: false };
+      }
+      const bearer = getBearerToken(request);
+      const syncHdr = (request.headers.get("X-Sync-Token") || "").trim();
+      const devHdr = (request.headers.get("X-Device-Id") || "").trim();
+      const adminClaims = bearer ? await verifySignedToken(bearer, env.AUTH_SIGNING_SECRET, "admin") : null;
+      const syncClaims = !adminClaims && syncHdr ? await verifySignedToken(syncHdr, env.AUTH_SIGNING_SECRET, "sync") : null;
+      const claims = adminClaims || syncClaims;
+      if (!claims) {
+        return { ok: false, status: 401, error: "UNAUTHORIZED", isOwner: false };
+      }
+      const checkDev = (typeof claims.did === "string" && claims.did !== "*") ? claims.did : devHdr;
+      if (checkDev && (await isDeviceRevoked(checkDev, true) || await isSessionTokenRevoked(checkDev, claims.iat))) {
+        return { ok: false, status: 403, error: "SESSION_REVOKED", isOwner: false };
+      }
+      if (adminClaims && typeof adminClaims.jti === "string" && adminClaims.jti && env.CATALOG_KV) {
+        try {
+          if (await env.CATALOG_KV.get("revoked_jti:" + adminClaims.jti, { cacheTtl: 15 })) {
+            return { ok: false, status: 403, error: "SESSION_REVOKED", isOwner: false };
+          }
+        } catch (_) {}
+      }
+      const isOwner = Boolean(adminClaims || (syncClaims && typeof syncClaims.sid === "string" && syncClaims.sid.startsWith("owner_")));
+      return { ok: true, isOwner, deviceId: checkDev, claims };
+    }
+
+    if (pathname === "/api/admin/auth/revoke-token" && request.method === "POST") {
+      const auth = await requireAdminAuth();
+      if (!auth.ok) return auth.response;
+      if (!env.CATALOG_KV) {
+        return jsonRes({ ok: false, error: "KV_NOT_CONFIGURED" }, 503);
+      }
+      try {
+        const body = await request.json().catch(() => ({}));
+        const jti = String(body.jti || auth.claims?.jti || "").trim();
+        if (!jti || jti.length > 128 || !/^[A-Za-z0-9._-]+$/.test(jti)) {
+          return jsonRes({ ok: false, error: "INVALID_JTI" }, 400);
+        }
+        await env.CATALOG_KV.put("revoked_jti:" + jti, String(Date.now()), {
+          expirationTtl: Math.ceil(ADMIN_TOKEN_TTL_MS / 1000),
+        });
+        return jsonRes({ ok: true, revokedJti: jti });
+      } catch (err) {
+        return jsonRes({ ok: false, error: sanitizeError(err) }, 500);
+      }
+    }
+
     if (request.method === "OPTIONS") {
       return new Response(null, { headers: corsHeaders });
     }
@@ -692,6 +745,12 @@ export default {
       pathname.startsWith("/api/file/") ||
       pathname.startsWith("/api/movies")
     ) {
+      if (requireAuthForMedia) {
+        const mediaAuth = await verifyAnySessionAuth();
+        if (!mediaAuth.ok) {
+          return jsonRes({ error: mediaAuth.error }, mediaAuth.status);
+        }
+      }
       if (await isIpBanned(getClientIp(request))) {
         return jsonRes({ error: "IP_BANNED" }, 403);
       }
@@ -790,24 +849,13 @@ export default {
 
     // GET /api/catalog (Served from KV category shards in parallel; 0 D1 reads for regular users)
     if (pathname === "/api/catalog" && request.method === "GET") {
-      const catSyncHdr = (request.headers.get("X-Sync-Token") || "").trim();
-      const catBearer = getBearerToken(request);
       const catDevId = (request.headers.get("X-Device-Id") || "").trim();
-      let isOwnerReq = false;
-      if (env.AUTH_SIGNING_SECRET && (catBearer || catSyncHdr)) {
-        const aClaims = catBearer ? await verifySignedToken(catBearer, env.AUTH_SIGNING_SECRET, "admin") : null;
-        const aCheckDev = aClaims && typeof aClaims.did === "string" && aClaims.did !== "*" ? aClaims.did : catDevId;
-        const aValid = Boolean(aClaims && (!aCheckDev || !(await isSessionTokenRevoked(aCheckDev, aClaims.iat))));
-        const sClaims = !aValid && catSyncHdr ? await verifySignedToken(catSyncHdr, env.AUTH_SIGNING_SECRET, "sync") : null;
-        const sCheckDev = sClaims && typeof sClaims.did === "string" && sClaims.did !== "*" ? sClaims.did : catDevId;
-        const sValid = Boolean(
-          sClaims &&
-          typeof sClaims.sid === "string" &&
-          sClaims.sid.startsWith("owner_") &&
-          (!sCheckDev || !(await isSessionTokenRevoked(sCheckDev, sClaims.iat)))
-        );
-        isOwnerReq = aValid || sValid;
+      const catAuth = await verifyAnySessionAuth();
+      if (requireAuthForMedia && !catAuth.ok) {
+        return jsonRes({ error: catAuth.error }, catAuth.status);
       }
+      const isOwnerReq = Boolean(catAuth.ok && catAuth.isOwner);
+      const catalogCacheControl = requireAuthForMedia ? "private, no-store" : "public, max-age=60, s-maxage=3600";
       if (!isOwnerReq && await isIpBanned(getClientIp(request))) {
         return jsonRes({ error: "IP_BANNED" }, 403);
       }
@@ -839,7 +887,7 @@ export default {
               headers: {
                 ...corsHeaders,
                 ETag: etag,
-                "Cache-Control": "public, max-age=60, s-maxage=3600",
+                "Cache-Control": catalogCacheControl,
               },
             });
           }
@@ -870,7 +918,7 @@ export default {
               ...corsHeaders,
               "Content-Type": "application/json",
               ETag: etag,
-              "Cache-Control": "public, max-age=60, s-maxage=3600",
+              "Cache-Control": catalogCacheControl,
             },
           });
         }
@@ -884,7 +932,7 @@ export default {
               ...corsHeaders,
               "Content-Type": "application/json",
               ETag: etag,
-              "Cache-Control": "public, max-age=60, s-maxage=3600",
+              "Cache-Control": catalogCacheControl,
             },
           });
         }
@@ -912,7 +960,7 @@ export default {
                 ...corsHeaders,
                 "Content-Type": "application/json",
                 ETag: `W/"${ver}_${upd}_${etagSuffix}"`,
-                "Cache-Control": "public, max-age=60, s-maxage=3600",
+                "Cache-Control": catalogCacheControl,
               },
             });
           }
@@ -927,7 +975,7 @@ export default {
           ...corsHeaders,
           "Content-Type": "application/json",
           ETag: etag,
-          "Cache-Control": "public, max-age=60, s-maxage=3600",
+          "Cache-Control": catalogCacheControl,
         },
       });
     }
@@ -1723,7 +1771,7 @@ export default {
 
     // GET /api/vouchers/check/:deviceId (Device: Check active voucher status on startup)
     if (pathname.startsWith("/api/vouchers/check/") && request.method === "GET") {
-      if (isRateLimited("voucher_check", getClientIp(request), 30, 60_000)) {
+      if (await isRateLimitedGlobal("voucher_check", getClientIp(request), 30, 60_000)) {
         return jsonRes({ status: "VERIFICATION_FAILED", reason: "Rate limited" }, 429);
       }
       try {
@@ -1876,7 +1924,7 @@ export default {
 
     // POST /api/pair/create (PC: Generates ephemeral 5-minute pairing QR + short code)
     if (pathname === "/api/pair/create" && request.method === "POST") {
-      if (isRateLimited("pair_create", getClientIp(request), 10, 60_000)) {
+      if (await isRateLimitedGlobal("pair_create", getClientIp(request), 10, 60_000)) {
         return jsonRes({ error: "RATE_LIMITED" }, 429);
       }
       try {
@@ -1925,7 +1973,7 @@ export default {
 
     // GET /api/pair/resolve?code=A7K9M2 (Phone: Resolves short 6-char code to token)
     if (pathname === "/api/pair/resolve" && request.method === "GET") {
-      if (isRateLimited("pair_resolve", getClientIp(request), 12, 60_000)) {
+      if (await isRateLimitedGlobal("pair_resolve", getClientIp(request), 12, 60_000)) {
         return jsonRes({ ok: false, error: "RATE_LIMITED" }, 429);
       }
       try {
@@ -1945,7 +1993,7 @@ export default {
 
     // POST /api/pair/approve (Phone: Scans QR or enters 6-char code to link & sync PC)
     if (pathname === "/api/pair/approve" && request.method === "POST") {
-      if (isRateLimited("pair_approve", getClientIp(request), 12, 60_000)) {
+      if (await isRateLimitedGlobal("pair_approve", getClientIp(request), 12, 60_000)) {
         return jsonRes({ ok: false, error: "RATE_LIMITED" }, 429);
       }
       try {
@@ -2202,7 +2250,7 @@ export default {
 
     // GET /api/pair/poll?t=<token>&s=<pollSecret> (PC: Polls for Mobile QR Approval)
     if (pathname === "/api/pair/poll" && request.method === "GET") {
-      if (isRateLimited("pair_poll", getClientIp(request), 60, 60_000)) {
+      if (await isRateLimitedGlobal("pair_poll", getClientIp(request), 60, 60_000)) {
         return jsonRes({ status: "RATE_LIMITED" }, 429);
       }
       try {
@@ -2516,7 +2564,7 @@ export default {
 
     // POST /api/search/track (Records search terms in D1 SQLite — 100k free writes/day, 0 KV burn)
     if (pathname === "/api/search/track" && request.method === "POST") {
-      if (isRateLimited("search_track", getClientIp(request), 30, 60_000)) {
+      if (await isRateLimitedGlobal("search_track", getClientIp(request), 30, 60_000)) {
         return jsonRes({ ok: true, skipped: true });
       }
       try {
@@ -3021,7 +3069,7 @@ export default {
       JSON.stringify({
         status: "healthy",
         service: "StreamHub Edge Proxy & Hybrid D1/KV Sharded Catalog Server",
-        version: "4.8.476",
+        version: "4.8.477",
         database: env.DB ? "D1 Connected" : "KV Fallback",
       }),
       {

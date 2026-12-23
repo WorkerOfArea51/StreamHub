@@ -44,15 +44,14 @@ android {
         minSdk = 24
         targetSdk = 35
         val envVersionName = System.getenv("VERSION_NAME")?.removePrefix("v")?.removePrefix("V")
-        versionCode = System.getenv("BUILD_NUMBER")?.toIntOrNull() ?: 476
-        versionName = if (!envVersionName.isNullOrBlank()) envVersionName else "4.8.476"
+        versionCode = System.getenv("BUILD_NUMBER")?.toIntOrNull() ?: 477
+        versionName = if (!envVersionName.isNullOrBlank()) envVersionName else "4.8.477"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
         }
 
-        buildConfigField("String", "TMDB_API_KEY", "\"${secret("streamhub.tmdb_api_key")}\"")
         buildConfigField("boolean", "DEBUG_LOGGING", "false")
 
         manifestPlaceholders["appName"] = "StreamHub"

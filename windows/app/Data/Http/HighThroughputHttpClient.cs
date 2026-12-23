@@ -1,8 +1,11 @@
 using System;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Threading;
+using System.Threading.Tasks;
+using StreamHub.Windows.Core.Config;
 
 namespace StreamHub.Windows.Data.Http;
 
@@ -23,6 +26,10 @@ public sealed class HighThroughputHttpClient : IDisposable
     public HttpClient ApiClient { get; }
     public HttpClient DownloadClient { get; }
     public HttpClient PrewarmClient { get; }
+
+    public Func<string>? AdminTokenProvider { get; set; }
+    public Func<string>? SyncTokenProvider { get; set; }
+    public Func<string>? DeviceIdProvider { get; set; }
 
     public HttpClient StreamingClient
     {
@@ -72,9 +79,9 @@ public sealed class HighThroughputHttpClient : IDisposable
         });
     }
 
-    private static HttpClient CreateTunedClient(int timeoutSeconds, int maxConnectionsPerServer, bool allowAutoRedirect = true, bool decompress = true)
+    private HttpClient CreateTunedClient(int timeoutSeconds, int maxConnectionsPerServer, bool allowAutoRedirect = true, bool decompress = true)
     {
-        var handler = new SocketsHttpHandler
+        var socketsHandler = new SocketsHttpHandler
         {
             AllowAutoRedirect = allowAutoRedirect,
             AutomaticDecompression = decompress ? DecompressionMethods.All : DecompressionMethods.None,
@@ -105,13 +112,56 @@ public sealed class HighThroughputHttpClient : IDisposable
             }
         };
 
-        var client = new HttpClient(handler, disposeHandler: true)
+        var authHandler = new BackendAuthHandler(socketsHandler, this);
+
+        var client = new HttpClient(authHandler, disposeHandler: true)
         {
             Timeout = timeoutSeconds <= 0 ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(timeoutSeconds),
             DefaultRequestVersion = HttpVersion.Version20,
             DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower
         };
         return client;
+    }
+
+    /// <summary>
+    /// Attaches signed session/admin tokens and device identity strictly to StreamHub
+    /// backend hosts without overwriting headers explicitly set by callers.
+    /// </summary>
+    private sealed class BackendAuthHandler : DelegatingHandler
+    {
+        private readonly HighThroughputHttpClient _owner;
+
+        public BackendAuthHandler(HttpMessageHandler innerHandler, HighThroughputHttpClient owner)
+            : base(innerHandler)
+        {
+            _owner = owner;
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri is { } uri && BackendConfig.IsBackendHost(uri.Host))
+            {
+                if (request.Headers.Authorization is null)
+                {
+                    var adminToken = _owner.AdminTokenProvider?.Invoke();
+                    if (!string.IsNullOrWhiteSpace(adminToken))
+                        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+                }
+                if (!request.Headers.Contains("X-Sync-Token"))
+                {
+                    var syncToken = _owner.SyncTokenProvider?.Invoke();
+                    if (!string.IsNullOrWhiteSpace(syncToken))
+                        request.Headers.TryAddWithoutValidation("X-Sync-Token", syncToken);
+                }
+                if (!request.Headers.Contains("X-Device-Id"))
+                {
+                    var deviceId = _owner.DeviceIdProvider?.Invoke();
+                    if (!string.IsNullOrWhiteSpace(deviceId))
+                        request.Headers.TryAddWithoutValidation("X-Device-Id", deviceId);
+                }
+            }
+            return base.SendAsync(request, cancellationToken);
+        }
     }
 
     public void Dispose()

@@ -1,5 +1,9 @@
 package com.streamhub.app.data.api
 
+import com.streamhub.app.data.AccessGateManager
+import com.streamhub.app.data.AdminManager
+import com.streamhub.app.data.StreamBackendConfig
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import java.net.InetAddress
 import java.net.Socket
@@ -48,8 +52,40 @@ class HighThroughputSocketFactory(
  * and thread dispatchers efficiently.
  */
 object SharedHttpClient {
+    /**
+     * Attaches signed session/admin tokens and device identity strictly to StreamHub
+     * backend hosts (never to third-party domains like YouTube, TMDB, or AniList).
+     * Never overwrites headers that a caller already set explicitly.
+     */
+    private val backendAuthInterceptor = Interceptor { chain ->
+        val original = chain.request()
+        if (!StreamBackendConfig.isBackendHost(original.url.host)) {
+            return@Interceptor chain.proceed(original)
+        }
+        val builder = original.newBuilder()
+        if (original.header("Authorization").isNullOrBlank()) {
+            AdminManager.getValidAdminToken()?.takeIf { it.isNotBlank() }?.let { token ->
+                builder.header("Authorization", "Bearer $token")
+            }
+        }
+        if (original.header("X-Sync-Token").isNullOrBlank()) {
+            val (_, syncToken) = AccessGateManager.getStoredSyncCredentials()
+            if (syncToken.isNotBlank()) {
+                builder.header("X-Sync-Token", syncToken)
+            }
+        }
+        if (original.header("X-Device-Id").isNullOrBlank()) {
+            val devId = AccessGateManager.getCachedDeviceId()
+            if (devId.isNotBlank()) {
+                builder.header("X-Device-Id", devId)
+            }
+        }
+        chain.proceed(builder.build())
+    }
+
     val baseClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .addInterceptor(backendAuthInterceptor)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
@@ -70,6 +106,7 @@ object SharedHttpClient {
     val streamingClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .socketFactory(HighThroughputSocketFactory())
+            .addInterceptor(backendAuthInterceptor)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS) // 0 = Infinite / No Timeout: Prevents premature socket suicide during smooth playback
             .writeTimeout(30, TimeUnit.SECONDS)
@@ -89,6 +126,7 @@ object SharedHttpClient {
         OkHttpClient.Builder()
             .dispatcher(okhttp3.Dispatcher())
             .socketFactory(HighThroughputSocketFactory())
+            .addInterceptor(backendAuthInterceptor)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
@@ -109,6 +147,7 @@ object SharedHttpClient {
     val edgeClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .socketFactory(HighThroughputSocketFactory())
+            .addInterceptor(backendAuthInterceptor)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)

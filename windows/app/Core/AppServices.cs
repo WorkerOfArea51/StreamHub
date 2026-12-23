@@ -62,6 +62,9 @@ public sealed class AppServices : IDisposable
         OnlineSubtitles = new OnlineSubtitleService(Http);
         AccessGate = new AccessGateService(Vault, AdminGate, CloudflareClient);
         DetailsMetadata.SyncTokenProvider = () => AccessGate.SyncToken;
+        Http.AdminTokenProvider = () => AdminGate.GetValidAdminToken();
+        Http.SyncTokenProvider = () => AccessGate.SyncToken;
+        Http.DeviceIdProvider = () => WindowsDeviceIdentity.GetHashedDeviceId();
         Catalog = new CatalogRepository(CloudflareClient);
         MyList = new MyListService();
         WatchHistory = new WatchHistoryService();

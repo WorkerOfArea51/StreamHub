@@ -334,11 +334,14 @@ class MainActivity : ComponentActivity() {
                     deepLinkMediaId.value = actionTarget
                 }
                 "LINK" -> {
-                    val lower = actionTarget.lowercase()
-                    if (lower.startsWith("https://") || lower.startsWith("http://")) {
+                    val isUnlocked = com.streamhub.app.data.AccessGateManager.isUnlocked.value
+                    val isTrusted = com.streamhub.app.data.NotificationAlertManager.isTrustedBroadcastLink(this, actionTarget)
+                    if (isUnlocked && isTrusted && actionTarget.lowercase().startsWith("https://")) {
                         runCatching {
                             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(actionTarget)))
                         }.onFailure { e -> Log.w(TAG, "Failed to open broadcast link: ${e.message}") }
+                    } else {
+                        Log.w(TAG, "Blocked untrusted or gated broadcast LINK intent")
                     }
                 }
             }

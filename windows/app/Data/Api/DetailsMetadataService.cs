@@ -11,7 +11,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using StreamHub.Windows.Core.Config;
 using StreamHub.Windows.Core.Models;
-using StreamHub.Windows.Core.Secrets;
 using StreamHub.Windows.Data.Http;
 
 namespace StreamHub.Windows.Data.Api;
@@ -31,7 +30,6 @@ public sealed class DetailsMetadataService
     private readonly HighThroughputHttpClient _http;
     private readonly ConcurrentDictionary<string, ExtendedMediaDetails> _extCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, IReadOnlyList<MediaItem>> _recCache = new(StringComparer.OrdinalIgnoreCase);
-    private long _tmdbProxyUnavailableUntilTicks;
 
     public Func<string>? AdminTokenProvider { get; set; }
     public Func<string>? SyncTokenProvider { get; set; }
@@ -364,40 +362,9 @@ public sealed class DetailsMetadataService
 
     private async Task<JsonNode?> GetTmdbJsonAsync(string relativePathAndQuery, CancellationToken ct)
     {
-        var apiKey = GeneratedSecrets.TmdbApiKey?.Trim() ?? string.Empty;
-        bool proxyCoolingDown = !string.IsNullOrEmpty(apiKey) &&
-            Environment.TickCount64 < Interlocked.Read(ref _tmdbProxyUnavailableUntilTicks);
-
-        if (!proxyCoolingDown)
-        {
-            var proxyUrl = $"{BackendConfig.TmdbProxyBaseUrl}{relativePathAndQuery}";
-            var (proxyDoc, proxyStatus, proxyBody) = await GetJsonWithStatusAsync(proxyUrl, ct, includeProxyAuth: true).ConfigureAwait(false);
-            if (proxyDoc is not null) return proxyDoc;
-
-            bool isTmdbNotFound = proxyStatus == System.Net.HttpStatusCode.NotFound &&
-                proxyBody is not null &&
-                proxyBody.Contains("\"status_code\"", StringComparison.Ordinal);
-
-            bool shouldFallback = proxyStatus is null ||
-                proxyStatus == System.Net.HttpStatusCode.ServiceUnavailable ||
-                proxyStatus == System.Net.HttpStatusCode.BadGateway ||
-                proxyStatus == System.Net.HttpStatusCode.GatewayTimeout ||
-                (proxyStatus == System.Net.HttpStatusCode.NotFound && !isTmdbNotFound);
-
-            if (!shouldFallback || string.IsNullOrEmpty(apiKey)) return null;
-
-            if (proxyStatus == System.Net.HttpStatusCode.ServiceUnavailable ||
-                (proxyStatus == System.Net.HttpStatusCode.NotFound && !isTmdbNotFound))
-            {
-                Interlocked.Exchange(ref _tmdbProxyUnavailableUntilTicks, Environment.TickCount64 + 5 * 60_000L);
-            }
-        }
-
-        if (string.IsNullOrEmpty(apiKey)) return null;
-        var sep = relativePathAndQuery.Contains('?') ? '&' : '?';
-        var directUrl = $"{BackendConfig.TmdbBaseUrl}{relativePathAndQuery}{sep}api_key={Uri.EscapeDataString(apiKey)}";
-        var (directDoc, _, _) = await GetJsonWithStatusAsync(directUrl, ct).ConfigureAwait(false);
-        return directDoc;
+        var proxyUrl = $"{BackendConfig.TmdbProxyBaseUrl}{relativePathAndQuery}";
+        var (proxyDoc, _, _) = await GetJsonWithStatusAsync(proxyUrl, ct, includeProxyAuth: true).ConfigureAwait(false);
+        return proxyDoc;
     }
 
     private async Task<(JsonNode? Doc, System.Net.HttpStatusCode? Status, string? RawBody)> GetJsonWithStatusAsync(string url, CancellationToken ct, bool includeProxyAuth = false)

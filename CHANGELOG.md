@@ -4,6 +4,19 @@ All notable architectural milestones, performance optimizations, and visual upda
 
 ---
 
+### What's New in StreamHub v4.8.477 (Android + Windows PC) 🚀
+
+- 🔐 **Authenticated Catalog & Stream Enforcement (`cloudflare/worker.js`, `SharedHttpClient.kt`, `HighThroughputHttpClient.cs`, `AppServices.cs`)**:
+  - Added `verifyAnySessionAuth()` and strict-by-default `REQUIRE_AUTH_FOR_MEDIA` gate (env override `"false"` for emergency rollback) protecting `GET /api/catalog` (`private, no-store` when locked) and `/dl/*`, `/stream/*`, `/api/batch/*`, `/api/file/*`, `/api/movies`.
+  - Wired `backendAuthInterceptor` across Android `SharedHttpClient` (`baseClient`, `streamingClient`, `downloadClient`, `edgeClient` — covering ExoPlayer, `SmartMatroskaExtractor` tail-Cues probes, `StreamPreloadManager`, downloads, and catalog reads) and `BackendAuthHandler` across Windows `HighThroughputHttpClient` (strictly scoped to StreamHub backend hosts).
+- 🛡️ **Fail-Closed Windows Updater, Dead TMDB Removal & Edge Hardening**:
+  - Hardened `AppUpdateService.cs` (`VerifyInstallerSha256Async`) to fail closed on missing/failed/invalid `SHA256SUMS.txt` and download into a fresh randomized `%TEMP%` subdirectory with sanitized tag names.
+  - Removed all leftover `TMDB_API_KEY` / `GeneratedSecrets` / `STREAMHUB_TMDB_API_KEY` wiring from `.github/workflows/release.yml`, `build.gradle.kts`, `Secrets.kt`, `TmdbClient.kt`, `MetadataFetchManager.kt`, `StreamHub.Windows.csproj`, and `DetailsMetadataService.cs`.
+  - Upgraded `voucher_check`, `pair_create`, `pair_resolve`, `pair_approve`, `pair_poll`, and `search_track` to D1 `isRateLimitedGlobal(...)`; dropped spoofable `X-Forwarded-For` fallback in `getClientIp()`; added `POST /api/admin/auth/revoke-token` writer for `revoked_jti:`; expanded `worker.test.mjs`.
+  - Gated Android `broadcast_action_type = "LINK"` in `MainActivity.kt` + `NotificationAlertManager.kt` on unlocked session, `https://` scheme, and trusted URL match.
+
+---
+
 ### What's New in StreamHub v4.8.476 (Android + Windows PC) 🚀
 
 - 🔒 **Authenticated Edge TMDB Metadata Proxy (`cloudflare/worker.js`, `TmdbClient.kt`, `MetadataFetchManager.kt`, `BackendConfig.cs`, `DetailsMetadataService.cs`, `AppServices.cs`)**:

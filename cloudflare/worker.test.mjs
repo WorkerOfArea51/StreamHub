@@ -74,4 +74,23 @@ describe("StreamHub Worker smoke & security tests", () => {
     );
     assert.equal(resGenreUnauth.status, 401);
   });
+
+  it("enforces REQUIRE_AUTH_FOR_MEDIA on catalog and stream routes when enabled", async () => {
+    const strictEnv = {
+      AUTH_SIGNING_SECRET: "test-signing-secret-1234567890",
+      REQUIRE_AUTH_FOR_MEDIA: "true",
+    };
+    const resCat = await worker.fetch(makeReq("/api/catalog"), strictEnv, mockCtx);
+    assert.equal(resCat.status, 401);
+
+    const resStream = await worker.fetch(makeReq("/dl/sample.mkv"), strictEnv, mockCtx);
+    assert.equal(resStream.status, 401);
+
+    const resRevoke = await worker.fetch(
+      makeReq("/api/admin/auth/revoke-token", { method: "POST" }),
+      strictEnv,
+      mockCtx
+    );
+    assert.equal(resRevoke.status, 401);
+  });
 });

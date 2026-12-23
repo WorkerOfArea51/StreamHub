@@ -4,6 +4,18 @@ Welcome to the official release notes for **StreamHub** — the high-performance
 
 ---
 
+### What's New in StreamHub v4.8.477 (Android + Windows PC) 🚀
+
+- 🔐 **Full Backend Auth Lock (Catalog + Streams + Preloading + Downloads)**:
+  - Android and Windows now automatically send your signed session token and device identity on **every** StreamHub backend request (catalog, streaming, MKV seek-index probes, preloading, and downloads — never sent to external hosts like YouTube, TMDB, or AniList).
+  - *Required update:* Once the updated Cloudflare Worker deploys, older app versions (`v4.8.476` and earlier) will be blocked from loading the catalog or streaming until updated to `v4.8.477`.
+- 🛡️ **Stronger Security Across Android, Windows & Edge**:
+  - Windows auto-updater now **fails closed** — if `SHA256SUMS.txt` is missing, unreachable, or mismatched, the installer is deleted and blocked from running, and downloads use a fresh random temp folder.
+  - Completely removed leftover `TMDB_API_KEY` build wiring across Android, Windows, and GitHub Actions (TMDB runs 100% through the authenticated Edge proxy).
+  - Upgraded voucher-check, device pairing, and search tracking to global D1 rate limits, removed spoofable `X-Forwarded-For` IP fallback, added an admin-only token revocation endpoint (`revoked_jti:`), and locked down Android broadcast `LINK` intents to unlocked sessions with verified `https://` notification URLs.
+
+---
+
 ### What's New in StreamHub v4.8.476 (Android + Windows PC) 🚀
 
 - 🔒 **Zero-Key TMDB Metadata Proxy (Android + Windows PC + Edge)**:

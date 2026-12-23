@@ -157,7 +157,10 @@ public static class AppUpdateService
         if (!IsAllowedGitHubHttpsUrl(update.InstallerDownloadUrl))
             throw new InvalidOperationException("Blocked installer URL outside official GitHub HTTPS release hosts.");
 
-        var destPath = Path.Combine(Path.GetTempPath(), $"StreamHub-Setup-x64-{update.TagName}.exe");
+        var safeTag = System.Text.RegularExpressions.Regex.Replace(update.TagName ?? "latest", @"[^A-Za-z0-9._-]", "_");
+        var tempDir = Path.Combine(Path.GetTempPath(), $"StreamHub-Update-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var destPath = Path.Combine(tempDir, $"StreamHub-Setup-x64-{safeTag}.exe");
         using var req = new HttpRequestMessage(HttpMethod.Get, update.InstallerDownloadUrl);
         req.Headers.TryAddWithoutValidation("User-Agent", "StreamHub-Windows-Updater");
         using var res = await AppServices.Current.Http.DownloadClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
@@ -194,7 +197,7 @@ public static class AppUpdateService
             throw new IOException($"Installer download incomplete ({received}/{totalBytes} bytes)");
         }
 
-        await VerifyInstallerSha256IfPublishedAsync(destPath, update.Sha256SumsUrl, ct).ConfigureAwait(false);
+        await VerifyInstallerSha256Async(destPath, update.Sha256SumsUrl, ct).ConfigureAwait(false);
 
         onProgress(100, received, Math.Max(totalBytes, received));
         return destPath;
@@ -211,26 +214,55 @@ public static class AppUpdateService
                host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static async Task VerifyInstallerSha256IfPublishedAsync(string exePath, string? sumsUrl, CancellationToken ct)
+    private static async Task VerifyInstallerSha256Async(string exePath, string? sumsUrl, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(sumsUrl) || !IsAllowedGitHubHttpsUrl(sumsUrl)) return;
-        string? sumsText = null;
+        static void CleanupExe(string path)
+        {
+            try { if (File.Exists(path)) File.Delete(path); } catch { }
+            try
+            {
+                var dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir) && dir.Contains("StreamHub-Update-", StringComparison.OrdinalIgnoreCase))
+                    Directory.Delete(dir, recursive: true);
+            }
+            catch { }
+        }
+
+        if (string.IsNullOrWhiteSpace(sumsUrl) || !IsAllowedGitHubHttpsUrl(sumsUrl))
+        {
+            CleanupExe(exePath);
+            throw new InvalidDataException("Update rejected: release does not include a valid SHA256SUMS.txt checksum URL.");
+        }
+
+        string? sumsText;
         try
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, sumsUrl);
             req.Headers.TryAddWithoutValidation("User-Agent", "StreamHub-Windows-Updater");
             using var res = await AppServices.Current.Http.ApiClient.SendAsync(req, ct).ConfigureAwait(false);
-            if (res.StatusCode == System.Net.HttpStatusCode.NotFound) return; // Older release without SHA256SUMS.txt
-            if (!res.IsSuccessStatusCode) return;
+            if (!res.IsSuccessStatusCode)
+            {
+                CleanupExe(exePath);
+                throw new InvalidDataException($"Update rejected: failed to fetch SHA256SUMS.txt (HTTP {(int)res.StatusCode}).");
+            }
             sumsText = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        }
+        catch (InvalidDataException)
+        {
+            throw;
         }
         catch (Exception ex)
         {
-            SecureLogger.Warn("AppUpdate", $"SHA256SUMS fetch skipped: {ex.Message}");
-            return;
+            CleanupExe(exePath);
+            throw new InvalidDataException($"Update rejected: unable to verify SHA256SUMS.txt ({ex.Message}).", ex);
         }
 
-        if (string.IsNullOrWhiteSpace(sumsText)) return;
+        if (string.IsNullOrWhiteSpace(sumsText))
+        {
+            CleanupExe(exePath);
+            throw new InvalidDataException("Update rejected: SHA256SUMS.txt is empty.");
+        }
+
         string? expectedHash = null;
         foreach (var rawLine in sumsText.Split('\n'))
         {
@@ -243,7 +275,11 @@ public static class AppUpdateService
                 break;
             }
         }
-        if (string.IsNullOrWhiteSpace(expectedHash) || expectedHash.Length != 64) return;
+        if (string.IsNullOrWhiteSpace(expectedHash) || expectedHash.Length != 64)
+        {
+            CleanupExe(exePath);
+            throw new InvalidDataException("Update rejected: missing or invalid SHA-256 entry for StreamHub-Setup-x64.exe.");
+        }
 
         await using var fs = new FileStream(exePath, FileMode.Open, FileAccess.Read, FileShare.Read);
         var actualBytes = await SHA256.HashDataAsync(fs, ct).ConfigureAwait(false);
@@ -253,7 +289,7 @@ public static class AppUpdateService
                 System.Text.Encoding.ASCII.GetBytes(expectedHash)))
         {
             fs.Close();
-            try { if (File.Exists(exePath)) File.Delete(exePath); } catch { }
+            CleanupExe(exePath);
             throw new InvalidDataException("Installer SHA-256 checksum mismatch — download rejected for safety.");
         }
     }

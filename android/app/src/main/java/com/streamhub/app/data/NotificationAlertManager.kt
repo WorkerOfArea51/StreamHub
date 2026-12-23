@@ -400,6 +400,9 @@ object NotificationAlertManager {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 if (!actionType.isNullOrBlank()) putExtra("broadcast_action_type", actionType)
                 if (!actionTarget.isNullOrBlank()) putExtra("broadcast_action_target", actionTarget)
+                if (actionType == com.streamhub.app.data.api.BroadcastPayload.ACTION_LINK && !actionTarget.isNullOrBlank()) {
+                    recordTrustedBroadcastLink(context, actionTarget)
+                }
             }
 
             val pendingIntent = PendingIntent.getActivity(
@@ -487,5 +490,28 @@ object NotificationAlertManager {
             Log.e(TAG, "Failed to send test notification: ${e.message}", e)
             return false
         }
+    }
+
+    private const val KEY_TRUSTED_BROADCAST_LINK = "trusted_broadcast_link"
+
+    private fun recordTrustedBroadcastLink(context: Context, url: String) {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("https://", ignoreCase = true)) return
+        runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_TRUSTED_BROADCAST_LINK, trimmed)
+                .apply()
+        }
+    }
+
+    fun isTrustedBroadcastLink(context: Context, url: String): Boolean {
+        val trimmed = url.trim()
+        if (!trimmed.startsWith("https://", ignoreCase = true)) return false
+        val trusted = runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_TRUSTED_BROADCAST_LINK, null)
+        }.getOrNull()
+        return !trusted.isNullOrBlank() && trusted == trimmed
     }
 }

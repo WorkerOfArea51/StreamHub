@@ -229,8 +229,6 @@ object MetadataFetchManager {
         directTmdbId: Int? = null,
         explicitIsMovie: Boolean? = null
     ): Result<FetchedMetadata> {
-        val apiKey = Secrets.TMDB_API_KEY // Optional fallback handled by TmdbClient proxy-first interceptor
-
         val isMovie = explicitIsMovie ?: (category.equals("MOVIE", ignoreCase = true) || 
                       category.startsWith("Movie", ignoreCase = true))
         val endpoint = if (isMovie) "search/movie" else "search/tv"
@@ -330,7 +328,7 @@ object MetadataFetchManager {
             }
         }
 
-        ensureGenreCache(apiKey, isMovie)
+        ensureGenreCache("", isMovie)
         val genreMap = if (isMovie) movieGenreMap else tvGenreMap
         val genresList = mutableListOf<String>()
         for (id in genreIdsList) {

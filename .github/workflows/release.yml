@@ -103,12 +103,6 @@ jobs:
           keyPassword=$KEY_PASSWORD
           EOF
 
-      - name: Configure local.properties from GitHub Secrets
-        run: |
-          cat > ${{ github.workspace }}/local.properties <<'EOF'
-          streamhub.tmdb_api_key=${{ secrets.STREAMHUB_TMDB_API_KEY || secrets.TMDB_API_KEY }}
-          EOF
-
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
@@ -122,7 +116,6 @@ jobs:
         env:
           VERSION_NAME: ${{ needs.resolve-version.outputs.version_name }}
           BUILD_NUMBER: ${{ needs.resolve-version.outputs.build_number }}
-          STREAMHUB_TMDB_API_KEY: ${{ secrets.STREAMHUB_TMDB_API_KEY || secrets.TMDB_API_KEY }}
         run: ./gradlew assembleRelease --stacktrace
 
       - name: Verify APKs are signed
@@ -222,7 +215,6 @@ jobs:
 
       - name: Restore & Build Windows x64 Release
         env:
-          STREAMHUB_TMDB_API_KEY: ${{ secrets.STREAMHUB_TMDB_API_KEY || secrets.TMDB_API_KEY }}
           WIN_VERSION: ${{ needs.resolve-version.outputs.version_name }}
         shell: pwsh
         run: |

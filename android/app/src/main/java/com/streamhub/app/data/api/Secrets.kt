@@ -3,16 +3,12 @@ package com.streamhub.app.data.api
 import com.streamhub.app.BuildConfig
 
 /**
- * Read-only accessor for build-time injected secrets.
+ * Read-only accessor for build-time configuration flags.
  *
- * All values come from BuildConfig, which is generated from local.properties
- * (gitignored) or environment variables (GitHub Secrets) at build time.
- * Never hardcode secrets in source code.
+ * TMDB requests now route exclusively through the authenticated Cloudflare Edge proxy
+ * (/api/tmdb/...), so no TMDB API key is compiled into the APK.
  */
 object Secrets {
-
-    /** TMDB v3 API key. Used by TmdbClient for poster/backdrop/synopsis autofetch. */
-    val TMDB_API_KEY: String get() = BuildConfig.TMDB_API_KEY
 
     /** AniList v2 public GraphQL API base endpoint (zero authentication required). */
     const val ANILIST_GRAPHQL_URL: String = "https://graphql.anilist.co"
