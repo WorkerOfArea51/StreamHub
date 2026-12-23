@@ -599,7 +599,7 @@ export default {
       if (!claims) {
         return { ok: false, status: 401, error: "UNAUTHORIZED", isOwner: false };
       }
-      if (typeof claims.did === "string" && claims.did !== "*" && devHdr && devHdr !== claims.did) {
+      if (typeof claims.did === "string" && claims.did !== "*" && devHdr !== claims.did) {
         return { ok: false, status: 403, error: "DEVICE_MISMATCH", isOwner: false };
       }
       const checkDev = (typeof claims.did === "string" && claims.did !== "*") ? claims.did : devHdr;
@@ -2468,6 +2468,7 @@ export default {
               const notRevoked = !await isSessionTokenRevoked(checkDev, p.iat) && !await isDeviceRevoked(checkDev, true);
               if (notRevoked) {
                 let validSid = isPermanentSid;
+                let refreshedVoucherExp = 0;
                 if (!validSid && p.sid.toUpperCase().startsWith("SH-")) {
                   const nowCheck = Date.now();
                   let vObj = null;
@@ -2487,13 +2488,19 @@ export default {
                   }
                   if (vObj && (!vObj.expiresAt || nowCheck < vObj.expiresAt)) {
                     validSid = true;
+                    if (typeof vObj.expiresAt === "number" && vObj.expiresAt > 0) {
+                      refreshedVoucherExp = vObj.expiresAt;
+                    }
                   }
                 }
                 if (validSid) {
                   ctxAuth = { syncId: p.sid, isOwner: p.sid.startsWith("owner_"), callerDid: checkDev };
                   const now = Date.now();
+                  const refreshedExp = refreshedVoucherExp > 0
+                    ? Math.max(now + 60_000, Math.min(now + SYNC_TOKEN_TTL_MS, refreshedVoucherExp))
+                    : now + SYNC_TOKEN_TTL_MS;
                   refreshedSyncToken = await issueSignedToken(
-                    { typ: "sync", sid: p.sid, did: checkDev, iat: now, exp: now + SYNC_TOKEN_TTL_MS },
+                    { typ: "sync", sid: p.sid, did: checkDev, iat: now, exp: refreshedExp },
                     env.AUTH_SIGNING_SECRET
                   );
                 }
@@ -3103,7 +3110,7 @@ export default {
       JSON.stringify({
         status: "healthy",
         service: "StreamHub Edge Proxy & Hybrid D1/KV Sharded Catalog Server",
-        version: "4.8.478",
+        version: "4.8.479",
         database: env.DB ? "D1 Connected" : "KV Fallback",
       }),
       {

@@ -4,6 +4,15 @@ Welcome to the official release notes for **StreamHub** — the high-performance
 
 ---
 
+### What's New in StreamHub v4.8.479 (Android + Windows PC) 🚀
+
+- 🔐 **Final Security-Sprint Polish (Windows + Edge)**:
+  - Windows HTTP client now follows redirects manually per hop so `Authorization`, `X-Sync-Token`, and `X-Device-Id` are strictly stripped before any cross-host redirect.
+  - Media auth now requires `X-Device-Id` to match bound device tokens (closing the omit-header bypass).
+  - Refreshed voucher sync tokens now stay capped at the voucher's real expiry date.
+
+---
+
 ### What's New in StreamHub v4.8.478 (Android + Windows PC) 🚀
 
 - 🔐 **Stricter Token Safety & Device Binding (Android + Windows + Edge)**:

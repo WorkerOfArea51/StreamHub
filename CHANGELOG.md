@@ -4,6 +4,15 @@ All notable architectural milestones, performance optimizations, and visual upda
 
 ---
 
+### What's New in StreamHub v4.8.479 (Android + Windows PC) 🚀
+
+- 🔐 **Per-Hop Windows Redirect Stripping, Mandatory Device Binding & Refresh TTL Cap (`HighThroughputHttpClient.cs`, `cloudflare/worker.js`)**:
+  - Disabled `SocketsHttpHandler.AllowAutoRedirect` in `HighThroughputHttpClient.cs` and handled up to 8 redirects manually inside `BackendAuthHandler`, re-applying exact-host HTTPS policy per hop and stripping `Authorization`, `X-Sync-Token`, and `X-Device-Id` on every non-auth redirect target.
+  - Updated `verifyAnySessionAuth()` in `cloudflare/worker.js` to require `X-Device-Id === claims.did` whenever a token is bound to a device (closing omit-header bypass).
+  - Capped refreshed voucher sync tokens (`refreshedSyncToken`) at `vObj.expiresAt` so refreshed tokens can never outlive voucher expiry.
+
+---
+
 ### What's New in StreamHub v4.8.478 (Android + Windows PC) 🚀
 
 - 🔐 **Exact-Host Auth Matching & Cross-Host Redirect Header Stripping (`StreamBackendConfig.kt`, `SharedHttpClient.kt`, `BackendConfig.cs`, `HighThroughputHttpClient.cs`)**:

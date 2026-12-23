@@ -83,7 +83,7 @@ public sealed class HighThroughputHttpClient : IDisposable
     {
         var socketsHandler = new SocketsHttpHandler
         {
-            AllowAutoRedirect = allowAutoRedirect,
+            AllowAutoRedirect = false,
             AutomaticDecompression = decompress ? DecompressionMethods.All : DecompressionMethods.None,
             PooledConnectionLifetime = TimeSpan.FromMinutes(10),
             PooledConnectionIdleTimeout = TimeSpan.FromMinutes(3),
@@ -112,7 +112,7 @@ public sealed class HighThroughputHttpClient : IDisposable
             }
         };
 
-        var authHandler = new BackendAuthHandler(socketsHandler, this);
+        var authHandler = new BackendAuthHandler(socketsHandler, this, allowAutoRedirect);
 
         var client = new HttpClient(authHandler, disposeHandler: true)
         {
@@ -124,20 +124,24 @@ public sealed class HighThroughputHttpClient : IDisposable
     }
 
     /// <summary>
-    /// Attaches signed session/admin tokens and device identity strictly to StreamHub
-    /// backend hosts without overwriting headers explicitly set by callers.
+    /// Attaches signed session/admin tokens and device identity strictly to the exact
+    /// HTTPS StreamHub Worker host, and handles redirects manually per hop so custom
+    /// auth headers (X-Sync-Token, X-Device-Id, Authorization) never leak across hosts.
     /// </summary>
     private sealed class BackendAuthHandler : DelegatingHandler
     {
+        private const int MaxRedirects = 8;
         private readonly HighThroughputHttpClient _owner;
+        private readonly bool _followRedirects;
 
-        public BackendAuthHandler(HttpMessageHandler innerHandler, HighThroughputHttpClient owner)
+        public BackendAuthHandler(HttpMessageHandler innerHandler, HighThroughputHttpClient owner, bool followRedirects)
             : base(innerHandler)
         {
             _owner = owner;
+            _followRedirects = followRedirects;
         }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        private void ApplyAuthPolicy(HttpRequestMessage request)
         {
             var isTrustedAuthTarget = request.RequestUri is { } uri &&
                 string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
@@ -148,7 +152,7 @@ public sealed class HighThroughputHttpClient : IDisposable
                 request.Headers.Authorization = null;
                 request.Headers.Remove("X-Sync-Token");
                 request.Headers.Remove("X-Device-Id");
-                return base.SendAsync(request, cancellationToken);
+                return;
             }
 
             if (request.Headers.Authorization is null)
@@ -169,7 +173,77 @@ public sealed class HighThroughputHttpClient : IDisposable
                 if (!string.IsNullOrWhiteSpace(deviceId))
                     request.Headers.TryAddWithoutValidation("X-Device-Id", deviceId);
             }
-            return base.SendAsync(request, cancellationToken);
+        }
+
+        private static bool IsRedirectStatus(HttpStatusCode code) =>
+            code is HttpStatusCode.MovedPermanently
+                or HttpStatusCode.Found
+                or HttpStatusCode.SeeOther
+                or HttpStatusCode.TemporaryRedirect
+                or HttpStatusCode.PermanentRedirect;
+
+        private static HttpRequestMessage CreateRedirectRequest(HttpRequestMessage original, Uri nextUri, HttpStatusCode status)
+        {
+            var method = original.Method;
+            var dropBody = false;
+            if (status == HttpStatusCode.SeeOther ||
+                ((status == HttpStatusCode.MovedPermanently || status == HttpStatusCode.Found) && method != HttpMethod.Get && method != HttpMethod.Head))
+            {
+                method = HttpMethod.Get;
+                dropBody = true;
+            }
+
+            var next = new HttpRequestMessage(method, nextUri)
+            {
+                Version = original.Version,
+                VersionPolicy = original.VersionPolicy
+            };
+
+            if (!dropBody && original.Content is not null)
+                next.Content = original.Content;
+
+            foreach (var header in original.Headers)
+            {
+                if (header.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase) ||
+                    header.Key.Equals("X-Sync-Token", StringComparison.OrdinalIgnoreCase) ||
+                    header.Key.Equals("X-Device-Id", StringComparison.OrdinalIgnoreCase) ||
+                    header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                next.Headers.TryAddWithoutValidation(header.Key, header.Value);
+            }
+            return next;
+        }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var current = request;
+            for (int hop = 0; ; hop++)
+            {
+                ApplyAuthPolicy(current);
+                var response = await base.SendAsync(current, cancellationToken).ConfigureAwait(false);
+                if (!_followRedirects || !IsRedirectStatus(response.StatusCode) || hop >= MaxRedirects)
+                    return response;
+
+                var location = response.Headers.Location;
+                if (location is null || current.RequestUri is null)
+                    return response;
+
+                var nextUri = location.IsAbsoluteUri ? location : new Uri(current.RequestUri, location);
+                if (nextUri.Scheme != Uri.UriSchemeHttp && nextUri.Scheme != Uri.UriSchemeHttps)
+                    return response;
+
+                var next = CreateRedirectRequest(current, nextUri, response.StatusCode);
+                response.Dispose();
+                if (!ReferenceEquals(current, request))
+                {
+                    if (ReferenceEquals(current.Content, next.Content))
+                        current.Content = null;
+                    current.Dispose();
+                }
+                current = next;
+            }
         }
     }
 
