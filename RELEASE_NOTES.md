@@ -4,6 +4,19 @@ Welcome to the official release notes for **StreamHub** — the high-performance
 
 ---
 
+### What's New in StreamHub v4.8.476 (Android + Windows PC) 🚀
+
+- 🔒 **Zero-Key TMDB Metadata Proxy (Android + Windows PC + Edge)**:
+  - Cast photos, trailers, genre info, and recommendations now route securely through your authenticated Cloudflare Worker proxy (`/api/tmdb/*`) with edge caching — no TMDB API key is bundled in the APK or Windows installer anymore.
+- 🛡️ **Stronger Security & Privacy Protections (Cloudflare Edge)**:
+  - Added global D1-backed rate limiting on login, voucher redemption, and metadata requests (with automatic expired-row cleanup).
+  - Added per-token revocation (`jti`) support while keeping Owner login sessions at 30 days, plus automatic 90-day IP/user-agent redaction for inactive non-banned devices.
+- 🚦 **Safer Releases & Automated CI Checks**:
+  - Release builds now publish **before** pruning old releases (keeping your last 5 releases intact as rollback backup without deleting tags), verify `libmpv-2.dll` checksums (with optional version pinning), and build against Android SDK 35.
+  - Added automated PR/push CI checks verifying version consistency, Android builds/tests, Windows x64 compilation, and Cloudflare Worker smoke/security tests.
+
+---
+
 ### What's New in StreamHub v4.8.475 (Android + Windows PC) 🚀
 
 - 🖐️ **Cleaner Notification Shade Swipes & Smoother Playback (Android)**:
@@ -15,17 +28,3 @@ Welcome to the official release notes for **StreamHub** — the high-performance
 - 🛡️ **Landscape Cutout Polish & Security Hardening (Android + PC + Edge)**:
   - Added horizontal camera-cutout padding across Android player bars/OSDs, RTL-safe Back-gesture edge exclusion, cancel-safe seekbar scrubbing, and larger timer width for big font settings.
   - Hardened Windows updates with official GitHub HTTPS host checks and `SHA256SUMS.txt` checksum verification, re-enabled strict `libmpv` TLS verification behind the local proxy, and added `HSTS` + `Referrer-Policy` headers on Cloudflare Worker.
-
----
-
-### What's New in StreamHub v4.8.474 (Android + Windows PC) 🚀
-
-- 🖥️ **Accurate Windows PC Version Tracking & Smooth Session Refresh**:
-  - Fixed Windows PC showing `v4.8.458` in **Device & VIP Audit** — desktop builds now automatically send their live release version across all API & pairing requests.
-  - Active 30-day Windows voucher users seamlessly refresh expired sync tokens without false session lockouts, while idle foreground polling is throttled (`90s`) to save Cloudflare quota.
-- 🛡️ **Stronger Security Parity & Ban Protection (Android + Edge)**:
-  - Android now re-checks bans and expirations when returning to the foreground (`120s` cooldown) and guards offline vouchers against clock-rollback tampering.
-  - Removing a stale entry in **Device & VIP Audit** no longer lifts active device bans, and banned cards require **Unban** first before **Remove**.
-- 📢 **Broadcast & Notification Cleanup Polish (Android + PC)**:
-  - Clicking **Watch Now** on announcements now matches show titles as well as media IDs on both platforms.
-  - Windows announcements now display clean tone badges (*New Release*, *Urgent Notice*, *Announcement*), open linked shows directly from Notifications, and auto-clear retired or superseded alerts just like Android.

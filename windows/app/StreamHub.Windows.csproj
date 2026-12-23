@@ -16,9 +16,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>4.8.475</Version>
-    <FileVersion>4.8.475.0</FileVersion>
-    <AssemblyVersion>4.8.475.0</AssemblyVersion>
+    <Version>4.8.476</Version>
+    <FileVersion>4.8.476.0</FileVersion>
+    <AssemblyVersion>4.8.476.0</AssemblyVersion>
   </PropertyGroup>
 
   <!-- Security-hardened Release optimization profile -->

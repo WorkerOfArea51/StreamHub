@@ -4,6 +4,21 @@ All notable architectural milestones, performance optimizations, and visual upda
 
 ---
 
+### What's New in StreamHub v4.8.476 (Android + Windows PC) 🚀
+
+- 🔒 **Authenticated Edge TMDB Metadata Proxy (`cloudflare/worker.js`, `TmdbClient.kt`, `MetadataFetchManager.kt`, `BackendConfig.cs`, `DetailsMetadataService.cs`, `AppServices.cs`)**:
+  - Added read-only `GET /api/tmdb/*` proxy with strict path allowlist (`search/*`, `genre/*/list`, `movie|tv/{id}`, credits/videos/recommendations/similar, `tv/{id}/season/{s}`, `find/tt{id}`), `admin`/`sync` token auth, session + `jti` revocation checks, D1 global rate limiting (`60/min/IP`), `3600s` edge cache, and `503` fail-closed behavior.
+  - Wired Android and Windows clients to send `Authorization`, `X-Sync-Token`, and `X-Device-Id` to the proxy first, removed embedded-key early-return guards so releases build with zero embedded TMDB key, and kept a 5-minute direct fallback if an older Worker is unmounted/unconfigured.
+- 🛡️ **Edge Security, Schema & Privacy Hardening (`cloudflare/worker.js`, `cloudflare/schema.sql`, `cloudflare/wrangler.toml.example`, `cloudflare/worker.test.mjs`)**:
+  - Kept `ADMIN_TOKEN_TTL_MS` at 30 days while adding `jti` UUIDs and `revoked_jti:` KV revocation checks inside `requireAdminAuth()`.
+  - Added global D1-backed `isRateLimitedGlobal(...)` using `auth_rate_limits` (with opportunistic background cleanup via `ctx.waitUntil(...)`) on `/api/auth/owner`, `/api/auth/unlock`, `/api/vouchers/redeem`, and `/api/tmdb/*`.
+  - Added 90-day privacy redaction of `last_ip` and `user_agent` for inactive non-banned `device_audit` rows, synced `schema.sql` with production tables, added sanitized `wrangler.toml.example`, and added 6 zero-dependency `node:test` smoke/security tests.
+- 🚦 **Release Safety, CI & Docs (`.github/workflows/release.yml`, `.github/workflows/ci.yml`, `README.md`, `proguard-rules.pro`, `network_security_config.xml`)**:
+  - Hardened `release.yml` with Android SDK 35, `GH_TOKEN` + SHA-256 digest check + optional `LIBMPV_PIN_TAG`/`LIBMPV_PIN_SHA256` pinning for `libmpv-2.dll`, and post-publish pruning keeping the newest 5 releases without deleting tags.
+  - Added `ci.yml` for version sync, Android compile/unit tests, Windows x64 compile check, and Worker syntax/tests; updated `README.md`, removed stale Firebase comments, and purged historical `app/release-key.jks` from git history while keeping local signing key intact.
+
+---
+
 ### What's New in StreamHub v4.8.475 (Android + Windows PC) 🚀
 
 - 📱 **Android Player Gestures, Focus Performance, Subtitles & Cutout UI (`android/app/`)**:
@@ -16,17 +31,3 @@ All notable architectural milestones, performance optimizations, and visual upda
   - Hardened `AppUpdateService.cs` with official GitHub HTTPS host verification (initial + final redirect) and `SHA256SUMS.txt` verification via `CryptographicOperations.FixedTimeEquals`; updated `.github/workflows/release.yml` to generate and upload `SHA256SUMS.txt`.
 - ☁️ **Cloudflare Worker Security Headers (`cloudflare/worker.js`)**:
   - Added `Referrer-Policy: no-referrer` and `Strict-Transport-Security: max-age=31536000; includeSubDomains` to `jsonRes(...)` headers and bumped `/`-health version to `4.8.475`.
-
----
-
-### What's New in StreamHub v4.8.474 (Android + Windows PC) 🚀
-
-- ☁️ **Cloudflare Worker Voucher Token Refresh & Ban-Safe Audit Cleanup (`cloudflare/worker.js`)**:
-  - Extended `GET /api/pair/session-check` to validate and refresh expired `SH-*` voucher `syncToken`s against active D1/KV voucher records so long-running Windows voucher sessions do not falsely revoke after the 90-day token TTL (`SYNC_TOKEN_TTL_MS`).
-  - Updated `DELETE /api/admin/audit/device/:id` to preserve `revoked_pc:` KV ban markers and evict stale `DEVICE_AUDIT_WRITE_MAP` throttle entries (leaving unbanning exclusively to `/api/admin/audit/unban`).
-- 📱 **Android Foreground Revocation Parity, Clock Guard & Audit Safety (`android/app/`)**:
-  - Added throttled foreground ban/expiry re-verification (`AccessGateManager.checkSessionOnForeground`, 120s cooldown) wired into `ProcessLifecycleOwner.onStart` (`StreamHubApplication.kt`), plus `KEY_LAST_SEEN_UTC_MS` anti-clock-rollback protection and voucher expiry/remaining-day updates.
-  - Updated `DeviceAuditDialog.kt` to hide **Remove** on actively banned cards so bans cannot be orphaned in KV, replaced ad-hoc cache deletion scope in `StreamCacheManager.kt` with a supervised `cacheScope`, added title matching to `ACTION_WATCH` broadcasts in `HomeScreen.kt`, and pruned superseded broadcast notifications in `NotificationInboxManager.kt`.
-- 🖥️ **Windows PC Dynamic Version Telemetry, Quota Relief & Broadcast Parity (`windows/app/`)**:
-  - Passed `AppUpdateService.GetCurrentVersion()` directly into `CloudflareCatalogClient` and `PairingAndSyncClient` inside `AppServices.cs` (fixing the hardcoded `4.8.458` Device Audit bug) and aligned version fallbacks across `AppUpdateService.cs`, `AboutPage.xaml.cs`, `StreamHub.Windows.csproj`, and `StreamHub.iss`.
-  - Wired rotated `syncToken` persistence inside `AccessGateService.VerifyActiveSessionAsync`, relaxed `MainWindow` session health polling (`15s` timer / `90s` idle / `30s` focus regain), replaced `ContinueWith`/`t.Result` in `DownloadsPage.xaml.cs` with `RefreshDriveStatsAsync`, and brought `HomePage.xaml.cs` & `NotificationInboxService.cs` broadcast badges, title lookup, and cleared/superseded cleanup into parity with Android.

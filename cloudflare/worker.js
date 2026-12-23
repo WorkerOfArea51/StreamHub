@@ -3021,7 +3021,7 @@ export default {
       JSON.stringify({
         status: "healthy",
         service: "StreamHub Edge Proxy & Hybrid D1/KV Sharded Catalog Server",
-        version: "4.8.475",
+        version: "4.8.476",
         database: env.DB ? "D1 Connected" : "KV Fallback",
       }),
       {
