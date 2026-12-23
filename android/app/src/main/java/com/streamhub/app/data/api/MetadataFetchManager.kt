@@ -229,10 +229,7 @@ object MetadataFetchManager {
         directTmdbId: Int? = null,
         explicitIsMovie: Boolean? = null
     ): Result<FetchedMetadata> {
-        val apiKey = Secrets.TMDB_API_KEY
-        if (apiKey.isBlank()) {
-            return Result.failure(Exception("TMDB API Key is missing. Add STREAMHUB_TMDB_API_KEY secret."))
-        }
+        val apiKey = Secrets.TMDB_API_KEY // Optional fallback handled by TmdbClient proxy-first interceptor
 
         val isMovie = explicitIsMovie ?: (category.equals("MOVIE", ignoreCase = true) || 
                       category.startsWith("Movie", ignoreCase = true))
@@ -1752,9 +1749,6 @@ object MetadataFetchManager {
         isMovie: Boolean,
         isAnime: Boolean
     ): ExtendedMediaDetails? = withContext(Dispatchers.IO) {
-        val apiKey = Secrets.TMDB_API_KEY
-        if (apiKey.isBlank()) return@withContext null
-
         var resolvedId = tmdbId.trim().toIntOrNull()
         val detailType = if (isMovie) "movie" else "tv"
 
@@ -1987,8 +1981,6 @@ object MetadataFetchManager {
 
     suspend fun fetchTMDBRecommendations(tmdbId: String, isMovie: Boolean): List<MediaItem> = withContext(Dispatchers.IO) {
         if (tmdbId.isBlank()) return@withContext emptyList()
-        val apiKey = Secrets.TMDB_API_KEY
-        if (apiKey.isBlank()) return@withContext emptyList()
 
         val endpoint = if (isMovie) "movie" else "tv"
         val urls = listOf(

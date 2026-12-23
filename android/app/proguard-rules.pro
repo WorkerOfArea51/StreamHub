@@ -27,7 +27,7 @@
 # --- Gson model classes (must preserve field names for JSON deserialization) ---
 # Keep all API DTOs — Gson reads fields by name via reflection.
 -keep class com.streamhub.app.data.api.** { *; }
-# Keep all domain models — Firestore uses reflection too.
+# Keep all domain models — Gson/Cloudflare Edge JSON deserialization uses reflection.
 -keep class com.streamhub.app.data.models.** { *; }
 # Keep backup & bundle importer classes for JSON serialization
 -keep class com.streamhub.app.data.importer.** { *; }

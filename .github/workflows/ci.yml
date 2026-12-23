@@ -1,0 +1,87 @@
+# .github/workflows/ci.yml
+#
+# Fast continuous integration checks on pushes and PRs to main:
+#   1. Version consistency check (Gradle, csproj, Inno Setup, Worker)
+#   2. Android Kotlin compile + unit tests
+#   3. Windows .NET 8 x64 compile check
+#   4. Cloudflare Worker syntax check + zero-dep node:test suite
+name: CI Checks (Android + Windows + Worker)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  version-sync:
+    name: Verify Version Consistency
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare versions across platforms
+        run: |
+          GRADLE_VER=$(grep -oE 'versionName = .*' android/app/build.gradle.kts | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)
+          CSPROJ_VER=$(grep -oE '<Version>[^<]+' windows/app/StreamHub.Windows.csproj | sed 's/<Version>//' | head -n1)
+          ISS_VER=$(grep -oE '#define MyAppVersion "[^"]+"' windows/installer/StreamHub.iss | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)
+          WORKER_VER=$(grep -oE 'version: "[0-9]+\.[0-9]+\.[0-9]+"' cloudflare/worker.js | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)
+          echo "Gradle=$GRADLE_VER | csproj=$CSPROJ_VER | iss=$ISS_VER | worker=$WORKER_VER"
+          if [ -z "$GRADLE_VER" ] || [ "$GRADLE_VER" != "$CSPROJ_VER" ] || [ "$GRADLE_VER" != "$ISS_VER" ] || [ "$GRADLE_VER" != "$WORKER_VER" ]; then
+            echo "::error::Version mismatch detected across platforms!"
+            exit 1
+          fi
+
+  android-check:
+    name: Android Compile & Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+      - name: Run Android debug compile and unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew :android:app:compileDebugKotlin :android:app:testDebugUnitTest --stacktrace
+
+  windows-check:
+    name: Windows x64 Compile Check
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Restore & build Windows Release
+        shell: pwsh
+        run: |
+          dotnet restore windows/app/StreamHub.Windows.csproj -r win-x64 -p:Platform=x64
+          dotnet build windows/app/StreamHub.Windows.csproj -c Release -r win-x64 -p:Platform=x64 --no-restore
+
+  worker-check:
+    name: Cloudflare Worker Syntax & Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check Worker syntax & run tests
+        run: |
+          node --check cloudflare/worker.js
+          node --test cloudflare/worker.test.mjs

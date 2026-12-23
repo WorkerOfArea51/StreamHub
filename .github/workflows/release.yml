@@ -79,7 +79,7 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
       - name: Restore release keystore
         env:
@@ -133,7 +133,7 @@ jobs:
               exit 1
             fi
             echo "Verifying: $APK_PATH"
-            $ANDROID_HOME/build-tools/34.0.0/apksigner verify --print-certs "$APK_PATH" || {
+            $ANDROID_HOME/build-tools/35.0.0/apksigner verify --print-certs "$APK_PATH" || {
               echo "::error::APK signature verification FAILED for $APK_PATH"
               exit 1
             }
@@ -174,24 +174,51 @@ jobs:
 
       - name: Fetch native libmpv-2.dll (x86_64)
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LIBMPV_TAG: ${{ vars.LIBMPV_PIN_TAG || '' }}
+          LIBMPV_EXPECTED_SHA256: ${{ vars.LIBMPV_PIN_SHA256 || '' }}
         run: |
           New-Item -ItemType Directory -Force -Path "windows/app/Native" | Out-Null
-          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers @{ "User-Agent" = "StreamHub-CI" }
+          $headers = @{ "User-Agent" = "StreamHub-CI"; "Accept" = "application/vnd.github+json" }
+          if ($env:GH_TOKEN) { $headers["Authorization"] = "Bearer $env:GH_TOKEN" }
+          $apiUrl = if ($env:LIBMPV_TAG) {
+            "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/tags/$($env:LIBMPV_TAG)"
+          } else {
+            "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest"
+          }
+          $release = Invoke-RestMethod -Uri $apiUrl -Headers $headers
           $asset = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-[0-9]+-git-.*\.7z$' -and $_.name -notmatch 'v3' } | Select-Object -First 1
           if (-not $asset) {
             $asset = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-.*\.7z$' } | Select-Object -First 1
           }
           if (-not $asset) { throw "Could not find mpv-dev-x86_64 .7z asset in shinchiro/mpv-winbuild-cmake" }
-          Write-Host "Downloading $($asset.name)..."
+          Write-Host "Downloading $($asset.name) (tag: $($release.tag_name))..."
           $tmpDir = Join-Path $env:RUNNER_TEMP "mpv_dl"
           New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
           $archivePath = Join-Path $tmpDir $asset.name
           Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archivePath
+          $actualArchiveHash = (Get-FileHash $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($asset.digest -and $asset.digest -match '^sha256:([0-9a-fA-F]{64})$') {
+            $expectedDigest = $Matches[1].ToLowerInvariant()
+            if ($actualArchiveHash -ne $expectedDigest) {
+              throw "libmpv archive SHA-256 mismatch! Expected $expectedDigest, got $actualArchiveHash"
+            }
+            Write-Host "Verified GitHub asset digest SHA-256: $actualArchiveHash"
+          }
           & 7z e $archivePath "libmpv-2.dll" "-o$tmpDir" -r -y | Out-Null
           $dll = Get-ChildItem -Path $tmpDir -Filter "libmpv-2.dll" -Recurse | Select-Object -First 1
           if (-not $dll) { throw "libmpv-2.dll not found inside $($asset.name)" }
+          if ($env:LIBMPV_EXPECTED_SHA256) {
+            $actualDllHash = (Get-FileHash $dll.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $expectedDllHash = $env:LIBMPV_EXPECTED_SHA256.Trim().ToLowerInvariant()
+            if ($actualDllHash -ne $expectedDllHash) {
+              throw "libmpv-2.dll SHA-256 mismatch! Expected $expectedDllHash, got $actualDllHash"
+            }
+            Write-Host "Verified pinned libmpv-2.dll SHA-256: $actualDllHash"
+          }
           Copy-Item $dll.FullName "windows/app/Native/libmpv-2.dll" -Force
-          Write-Host "Placed libmpv-2.dll ($($dll.Length) bytes)"
+          Write-Host "Placed libmpv-2.dll ($($dll.Length) bytes, tag=$($release.tag_name), archiveSha256=$actualArchiveHash)"
 
       - name: Restore & Build Windows x64 Release
         env:
@@ -275,16 +302,7 @@ jobs:
           TAG="${{ needs.resolve-version.outputs.tag_name }}"
           echo "Publishing Dual-Platform GitHub Release for $TAG..."
 
-          # 1. Prune all previous releases so only the latest release remains
-          echo "Cleaning up previous releases..."
-          for old_tag in $(gh release list --limit 100 --json tagName -q '.[].tagName'); do
-            if [ "$old_tag" != "$TAG" ]; then
-              echo "Deleting old release $old_tag..."
-              gh release delete "$old_tag" -y --cleanup-tag || true
-            fi
-          done
-
-          # 2. Resolve release notes
+          # 1. Resolve release notes
           NOTES_ARG="--generate-notes"
           if [ -f "RELEASE_NOTES.md" ]; then
             NOTES_ARG="--notes-file RELEASE_NOTES.md"
@@ -311,7 +329,7 @@ jobs:
               $PRERELEASE_FLAG || true
           fi
 
-          # 3. Upload Android APKs + Windows x64 Installer (.exe) with --clobber
+          # 2. Upload Android APKs + Windows x64 Installer (.exe) + SHA256SUMS.txt with --clobber
           echo "Locating downloaded release assets..."
           find release-assets -type f
           ARM64_APK=$(find release-assets/android -name "StreamHub-arm64-release.apk" | head -n1)
@@ -332,7 +350,7 @@ jobs:
           echo "Uploading Android & Windows release assets..."
           gh release upload "$TAG" "$ARM64_APK" "$ARM32_APK" "$WIN_EXE" "$CHECKSUMS_FILE" --clobber
 
-          # 4. Remove any stale/unwanted assets from this release
+          # 3. Remove any stale/unwanted assets from this release
           for asset in $(gh release view "$TAG" --json assets -q '.assets[].name'); do
             if [[ "$asset" == *.sha256 ]] || [[ "$asset" == *universal* ]] || [[ "$asset" == *Windows-x64.zip ]]; then
               echo "Deleting unwanted asset $asset..."
@@ -340,8 +358,20 @@ jobs:
             fi
           done
 
-          # 5. Publish release out of draft and mark as latest
+          # 4. Publish release out of draft and mark as latest
           echo "Publishing release and marking as latest..."
           gh release edit "$TAG" --draft=false --latest
+
+          # 5. Only AFTER the new release is published & uploaded, prune older releases (keep newest 5 for rollback)
+          echo "Pruning releases older than the newest 5..."
+          KEEP_COUNT=5
+          IDX=0
+          for rel_tag in $(gh release list --limit 100 --json tagName,createdAt -q 'sort_by(.createdAt) | reverse | .[].tagName'); do
+            IDX=$((IDX + 1))
+            if [ "$IDX" -gt "$KEEP_COUNT" ] && [ "$rel_tag" != "$TAG" ]; then
+              echo "Pruning old release $rel_tag (keeping tags intact for history)..."
+              gh release delete "$rel_tag" -y || true
+            fi
+          done
 
           echo "GitHub Release $TAG published successfully for Android + Windows!"

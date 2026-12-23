@@ -22,7 +22,7 @@ All notable architectural milestones, performance optimizations, and visual upda
 ### What's New in StreamHub v4.8.474 (Android + Windows PC) 🚀
 
 - ☁️ **Cloudflare Worker Voucher Token Refresh & Ban-Safe Audit Cleanup (`cloudflare/worker.js`)**:
-  - Extended `GET /api/pair/session-check` to validate and refresh expired `SH-*` voucher `syncToken`s against active D1/KV voucher records so long-running Windows voucher sessions do not falsely revoke after the 7-day token TTL.
+  - Extended `GET /api/pair/session-check` to validate and refresh expired `SH-*` voucher `syncToken`s against active D1/KV voucher records so long-running Windows voucher sessions do not falsely revoke after the 90-day token TTL (`SYNC_TOKEN_TTL_MS`).
   - Updated `DELETE /api/admin/audit/device/:id` to preserve `revoked_pc:` KV ban markers and evict stale `DEVICE_AUDIT_WRITE_MAP` throttle entries (leaving unbanning exclusively to `/api/admin/audit/unban`).
 - 📱 **Android Foreground Revocation Parity, Clock Guard & Audit Safety (`android/app/`)**:
   - Added throttled foreground ban/expiry re-verification (`AccessGateManager.checkSessionOnForeground`, 120s cooldown) wired into `ProcessLifecycleOwner.onStart` (`StreamHubApplication.kt`), plus `KEY_LAST_SEEN_UTC_MS` anti-clock-rollback protection and voucher expiry/remaining-day updates.

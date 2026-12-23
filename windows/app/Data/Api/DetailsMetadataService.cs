@@ -31,6 +31,11 @@ public sealed class DetailsMetadataService
     private readonly HighThroughputHttpClient _http;
     private readonly ConcurrentDictionary<string, ExtendedMediaDetails> _extCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, IReadOnlyList<MediaItem>> _recCache = new(StringComparer.OrdinalIgnoreCase);
+    private long _tmdbProxyUnavailableUntilTicks;
+
+    public Func<string>? AdminTokenProvider { get; set; }
+    public Func<string>? SyncTokenProvider { get; set; }
+    public Func<string>? DeviceIdProvider { get; set; }
 
     private static void TrimCacheIfOversized<T>(ConcurrentDictionary<string, T> cache)
     {
@@ -105,9 +110,6 @@ public sealed class DetailsMetadataService
 
     private async Task<ExtendedMediaDetails?> FetchTmdbExtendedAsync(MediaItem item, CancellationToken ct)
     {
-        var apiKey = GeneratedSecrets.TmdbApiKey?.Trim() ?? string.Empty;
-        if (string.IsNullOrEmpty(apiKey)) return null;
-
         bool isMovie = IsMovie(item);
         var mediaKind = isMovie ? "movie" : "tv";
         int? tmdbId = int.TryParse(item.TmdbId?.Trim(), out var parsedId) && parsedId > 0 ? parsedId : null;
@@ -115,16 +117,14 @@ public sealed class DetailsMetadataService
         if (tmdbId is null)
         {
             var clean = NormalizeSearchTitle(item.Title);
-            var searchUrl = $"{BackendConfig.TmdbBaseUrl}search/{mediaKind}?api_key={Uri.EscapeDataString(apiKey)}&query={Uri.EscapeDataString(clean)}";
-            var doc = await GetJsonAsync(searchUrl, ct).ConfigureAwait(false);
+            var doc = await GetTmdbJsonAsync($"search/{mediaKind}?query={Uri.EscapeDataString(clean)}", ct).ConfigureAwait(false);
             var best = PickBestTmdbCandidate(doc?["results"]?.AsArray(), clean, item.ReleaseYear, isMovie);
             if (best?["id"] is JsonValue idVal && idVal.TryGetValue<int>(out var resolved)) tmdbId = resolved;
         }
         if (tmdbId is null or <= 0) return null;
 
         var langs = "en,hi,ja,ko,es,fr,de,it,zh,null";
-        var url = $"{BackendConfig.TmdbBaseUrl}{mediaKind}/{tmdbId}?api_key={Uri.EscapeDataString(apiKey)}&append_to_response=credits,aggregate_credits,videos&include_video_language={langs}";
-        var root = await GetJsonAsync(url, ct).ConfigureAwait(false);
+        var root = await GetTmdbJsonAsync($"{mediaKind}/{tmdbId}?append_to_response=credits,aggregate_credits,videos&include_video_language={langs}", ct).ConfigureAwait(false);
         if (root is null) return null;
 
         var dirs = new List<string>();
@@ -288,15 +288,12 @@ public sealed class DetailsMetadataService
 
     private async Task<IReadOnlyList<MediaItem>> FetchTmdbRecsAsync(MediaItem item, bool isMovie, CancellationToken ct)
     {
-        var apiKey = GeneratedSecrets.TmdbApiKey?.Trim() ?? string.Empty;
-        if (string.IsNullOrEmpty(apiKey)) return Array.Empty<MediaItem>();
         var kind = isMovie ? "movie" : "tv";
         var tmdbId = item.TmdbId?.Trim() ?? string.Empty;
         if (string.IsNullOrWhiteSpace(tmdbId))
         {
             var clean = NormalizeSearchTitle(item.Title);
-            var sUrl = $"{BackendConfig.TmdbBaseUrl}search/{kind}?api_key={Uri.EscapeDataString(apiKey)}&query={Uri.EscapeDataString(clean)}";
-            var sRoot = await GetJsonAsync(sUrl, ct).ConfigureAwait(false);
+            var sRoot = await GetTmdbJsonAsync($"search/{kind}?query={Uri.EscapeDataString(clean)}", ct).ConfigureAwait(false);
             var best = PickBestTmdbCandidate(sRoot?["results"]?.AsArray(), clean, item.ReleaseYear, isMovie);
             var firstId = best?["id"]?.GetValue<int>() ?? 0;
             if (firstId > 0) tmdbId = firstId.ToString(CultureInfo.InvariantCulture);
@@ -304,8 +301,7 @@ public sealed class DetailsMetadataService
         if (string.IsNullOrWhiteSpace(tmdbId)) return Array.Empty<MediaItem>();
         foreach (var path in new[] { "recommendations", "similar" })
         {
-            var url = $"{BackendConfig.TmdbBaseUrl}{kind}/{Uri.EscapeDataString(tmdbId.Trim())}/{path}?api_key={Uri.EscapeDataString(apiKey)}";
-            var root = await GetJsonAsync(url, ct).ConfigureAwait(false);
+            var root = await GetTmdbJsonAsync($"{kind}/{Uri.EscapeDataString(tmdbId.Trim())}/{path}", ct).ConfigureAwait(false);
             var arr = root?["results"]?.AsArray();
             if (arr is null || arr.Count == 0) continue;
             var list = new List<MediaItem>();
@@ -366,7 +362,45 @@ public sealed class DetailsMetadataService
         return bestNode;
     }
 
-    private async Task<JsonNode?> GetJsonAsync(string url, CancellationToken ct)
+    private async Task<JsonNode?> GetTmdbJsonAsync(string relativePathAndQuery, CancellationToken ct)
+    {
+        var apiKey = GeneratedSecrets.TmdbApiKey?.Trim() ?? string.Empty;
+        bool proxyCoolingDown = !string.IsNullOrEmpty(apiKey) &&
+            Environment.TickCount64 < Interlocked.Read(ref _tmdbProxyUnavailableUntilTicks);
+
+        if (!proxyCoolingDown)
+        {
+            var proxyUrl = $"{BackendConfig.TmdbProxyBaseUrl}{relativePathAndQuery}";
+            var (proxyDoc, proxyStatus, proxyBody) = await GetJsonWithStatusAsync(proxyUrl, ct, includeProxyAuth: true).ConfigureAwait(false);
+            if (proxyDoc is not null) return proxyDoc;
+
+            bool isTmdbNotFound = proxyStatus == System.Net.HttpStatusCode.NotFound &&
+                proxyBody is not null &&
+                proxyBody.Contains("\"status_code\"", StringComparison.Ordinal);
+
+            bool shouldFallback = proxyStatus is null ||
+                proxyStatus == System.Net.HttpStatusCode.ServiceUnavailable ||
+                proxyStatus == System.Net.HttpStatusCode.BadGateway ||
+                proxyStatus == System.Net.HttpStatusCode.GatewayTimeout ||
+                (proxyStatus == System.Net.HttpStatusCode.NotFound && !isTmdbNotFound);
+
+            if (!shouldFallback || string.IsNullOrEmpty(apiKey)) return null;
+
+            if (proxyStatus == System.Net.HttpStatusCode.ServiceUnavailable ||
+                (proxyStatus == System.Net.HttpStatusCode.NotFound && !isTmdbNotFound))
+            {
+                Interlocked.Exchange(ref _tmdbProxyUnavailableUntilTicks, Environment.TickCount64 + 5 * 60_000L);
+            }
+        }
+
+        if (string.IsNullOrEmpty(apiKey)) return null;
+        var sep = relativePathAndQuery.Contains('?') ? '&' : '?';
+        var directUrl = $"{BackendConfig.TmdbBaseUrl}{relativePathAndQuery}{sep}api_key={Uri.EscapeDataString(apiKey)}";
+        var (directDoc, _, _) = await GetJsonWithStatusAsync(directUrl, ct).ConfigureAwait(false);
+        return directDoc;
+    }
+
+    private async Task<(JsonNode? Doc, System.Net.HttpStatusCode? Status, string? RawBody)> GetJsonWithStatusAsync(string url, CancellationToken ct, bool includeProxyAuth = false)
     {
         for (int attempt = 0; attempt < 2; attempt++)
         {
@@ -374,6 +408,18 @@ public sealed class DetailsMetadataService
             {
                 using var req = new HttpRequestMessage(HttpMethod.Get, url);
                 req.Headers.TryAddWithoutValidation("Accept", "application/json");
+                if (includeProxyAuth)
+                {
+                    var adminToken = AdminTokenProvider?.Invoke();
+                    if (!string.IsNullOrWhiteSpace(adminToken))
+                        req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", adminToken);
+                    var syncToken = SyncTokenProvider?.Invoke();
+                    if (!string.IsNullOrWhiteSpace(syncToken))
+                        req.Headers.TryAddWithoutValidation("X-Sync-Token", syncToken);
+                    var deviceId = DeviceIdProvider?.Invoke();
+                    if (!string.IsNullOrWhiteSpace(deviceId))
+                        req.Headers.TryAddWithoutValidation("X-Device-Id", deviceId);
+                }
                 using var res = await _http.ApiClient.SendAsync(req, ct).ConfigureAwait(false);
                 if (res.StatusCode == System.Net.HttpStatusCode.TooManyRequests && attempt == 0)
                 {
@@ -381,13 +427,21 @@ public sealed class DetailsMetadataService
                     await Task.Delay(delayMs, ct).ConfigureAwait(false);
                     continue;
                 }
-                if (!res.IsSuccessStatusCode) return null;
+                if (!res.IsSuccessStatusCode)
+                {
+                    string? errText = null;
+                    if (res.StatusCode == System.Net.HttpStatusCode.NotFound)
+                    {
+                        try { errText = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false); } catch { }
+                    }
+                    return (null, res.StatusCode, errText);
+                }
                 var text = await res.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-                return string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text);
+                return (string.IsNullOrWhiteSpace(text) ? null : JsonNode.Parse(text), res.StatusCode, null);
             }
-            catch { return null; }
+            catch { return (null, null, null); }
         }
-        return null;
+        return (null, null, null);
     }
 
     private async Task<JsonNode?> PostAniListAsync(string query, object variables, CancellationToken ct)

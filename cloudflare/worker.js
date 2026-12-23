@@ -403,6 +403,9 @@ export default {
         await env.DB.prepare(
           "CREATE TABLE IF NOT EXISTS system_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
         ).run();
+        await env.DB.prepare(
+          "CREATE TABLE IF NOT EXISTS auth_rate_limits (bucket_key TEXT PRIMARY KEY, count INTEGER NOT NULL, reset_at INTEGER NOT NULL)"
+        ).run();
         AUDIT_SCHEMA_READY = true;
       } catch (e) {
         console.warn("[StreamHub Worker] ensureAuditSchema warning:", e);
@@ -528,6 +531,33 @@ export default {
       }
     }
 
+    async function isRateLimitedGlobal(scope, ip, maxRequests, windowMs) {
+      if (isRateLimited(scope, ip, maxRequests, windowMs)) return true;
+      if (!env.DB || !ip || ip === "unknown") return false;
+      try {
+        await ensureAuditSchema();
+        const now = Date.now();
+        const key = `${scope}:${ip}`;
+        const resetAt = now + windowMs;
+        const row = await env.DB.prepare(`
+          INSERT INTO auth_rate_limits (bucket_key, count, reset_at)
+          VALUES (?, 1, ?)
+          ON CONFLICT(bucket_key) DO UPDATE SET
+            count = CASE WHEN auth_rate_limits.reset_at <= ? THEN 1 ELSE auth_rate_limits.count + 1 END,
+            reset_at = CASE WHEN auth_rate_limits.reset_at <= ? THEN ? ELSE auth_rate_limits.reset_at END
+          RETURNING count
+        `).bind(key, resetAt, now, now, resetAt).first();
+        if (Math.random() < 0.05 && ctx && typeof ctx.waitUntil === "function") {
+          ctx.waitUntil(
+            env.DB.prepare("DELETE FROM auth_rate_limits WHERE reset_at < ?").bind(now).run().catch(() => {})
+          );
+        }
+        return Number(row?.count || 0) > maxRequests;
+      } catch (_) {
+        return false; // Fail open if D1 is briefly unavailable; isolate limiter still protects bursts.
+      }
+    }
+
     async function requireAdminAuth() {
       if (!env.AUTH_SIGNING_SECRET) {
         return { ok: false, response: jsonRes({ error: "Server authentication not configured" }, 503) };
@@ -536,6 +566,13 @@ export default {
       const claims = await verifySignedToken(bearer, env.AUTH_SIGNING_SECRET, "admin");
       if (!claims) {
         return { ok: false, response: jsonRes({ error: "Unauthorized: Valid admin token required" }, 401) };
+      }
+      if (typeof claims.jti === "string" && claims.jti && env.CATALOG_KV) {
+        try {
+          if (await env.CATALOG_KV.get("revoked_jti:" + claims.jti, { cacheTtl: 15 })) {
+            return { ok: false, response: jsonRes({ error: "SESSION_REVOKED" }, 403) };
+          }
+        } catch (_) {}
       }
       const reqDevId = (request.headers.get("X-Device-Id") || "").trim();
       const targetDev = (typeof claims.did === "string" && claims.did !== "*") ? claims.did : reqDevId;
@@ -554,7 +591,7 @@ export default {
     // ─────────────────────────────────────────────────────────────
     if ((pathname === "/api/auth/owner" || pathname === "/api/auth/unlock") && request.method === "POST") {
       const ip = getClientIp(request);
-      if (isRateLimited("auth", ip, 10, 60_000)) {
+      if (await isRateLimitedGlobal("auth", ip, 10, 60_000)) {
         return jsonRes({ ok: false, error: "RATE_LIMITED" }, 429);
       }
       if (!env.AUTH_SIGNING_SECRET) {
@@ -585,7 +622,8 @@ export default {
           const adminExp = now + ADMIN_TOKEN_TTL_MS;
           const syncExp = now + SYNC_TOKEN_TTL_MS;
           const syncId = "owner_" + (await sha256HexGlobal(`${env.AUTH_SIGNING_SECRET}:owner_sync`)).slice(0, 20);
-          const adminToken = await issueSignedToken({ typ: "admin", role: "OWNER", did: deviceId, iat: now, exp: adminExp }, env.AUTH_SIGNING_SECRET);
+          const adminJti = crypto.randomUUID();
+          const adminToken = await issueSignedToken({ typ: "admin", role: "OWNER", did: deviceId, jti: adminJti, iat: now, exp: adminExp }, env.AUTH_SIGNING_SECRET);
           const syncToken = await issueSignedToken({ typ: "sync", sid: syncId, did: deviceId, iat: now, exp: syncExp }, env.AUTH_SIGNING_SECRET);
           await recordDeviceAudit({ deviceId, platform, accountType: "OWNER", accountRef: "owner", force: true });
           return jsonRes({
@@ -1426,7 +1464,7 @@ export default {
     // POST /api/vouchers/redeem (Device: Redeem code & bind hardware — supports Dual-Slot Phone + PC)
     if (pathname === "/api/vouchers/redeem" && request.method === "POST") {
       const redeemIp = getClientIp(request);
-      if (isRateLimited("voucher_redeem", redeemIp, 12, 60_000)) {
+      if (await isRateLimitedGlobal("voucher_redeem", redeemIp, 12, 60_000)) {
         return jsonRes({ result: "ERROR", error: "Too many attempts. Please wait a minute." }, 429);
       }
       if (await isIpBanned(redeemIp, true)) {
@@ -2079,7 +2117,7 @@ export default {
             env.AUTH_SIGNING_SECRET
           );
           const pcAdminToken = isOwnerByAdmin
-            ? await issueSignedToken({ typ: "admin", role: "OWNER", did: session.pcDeviceId, iat: now, exp: now + ADMIN_TOKEN_TTL_MS }, env.AUTH_SIGNING_SECRET)
+            ? await issueSignedToken({ typ: "admin", role: "OWNER", did: session.pcDeviceId, jti: crypto.randomUUID(), iat: now, exp: now + ADMIN_TOKEN_TTL_MS }, env.AUTH_SIGNING_SECRET)
             : "";
 
           grant = {
@@ -2716,6 +2754,13 @@ export default {
       if (!env.DB) return jsonRes({ error: "D1 database not configured" }, 503);
       try {
         await ensureAuditSchema();
+        // Privacy retention: redact IPs/User-Agents on non-banned devices inactive for >90 days.
+        const retentionCutoff = Date.now() - 90 * 24 * 60 * 60 * 1000;
+        try {
+          await env.DB.prepare(
+            "UPDATE device_audit SET last_ip = '', user_agent = '' WHERE is_banned = 0 AND last_seen < ? AND (last_ip != '' OR user_agent != '')"
+          ).bind(retentionCutoff).run();
+        } catch (_) {}
         const vipMaxDevices = await getVipMaxDevices();
         const devRes = await env.DB.prepare(
           "SELECT device_id, platform, account_type, account_ref, last_ip, user_agent, device_name, app_version, first_seen, last_seen, is_banned FROM device_audit ORDER BY last_seen DESC LIMIT 250"
@@ -2893,6 +2938,81 @@ export default {
         return jsonRes({ ok: true });
       } catch (err) {
         return jsonRes({ error: sanitizeError(err) }, 500);
+      }
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // TMDB METADATA PROXY (keeps TMDB_API_KEY strictly on Cloudflare Edge)
+    // ─────────────────────────────────────────────────────────────
+    if (pathname.startsWith("/api/tmdb/") && request.method === "GET") {
+      const tmdbIp = getClientIp(request);
+      if (await isRateLimitedGlobal("tmdb", tmdbIp, 60, 60_000)) {
+        return jsonRes({ error: "RATE_LIMITED" }, 429);
+      }
+      if (!env.AUTH_SIGNING_SECRET) {
+        return jsonRes({ error: "SERVER_AUTH_NOT_CONFIGURED" }, 503);
+      }
+      const tmdbBearer = getBearerToken(request);
+      const tmdbSyncHdr = (request.headers.get("X-Sync-Token") || "").trim();
+      const tmdbDevHdr = (request.headers.get("X-Device-Id") || "").trim();
+      const tmdbAdminClaims = tmdbBearer ? await verifySignedToken(tmdbBearer, env.AUTH_SIGNING_SECRET, "admin") : null;
+      const tmdbSyncClaims = !tmdbAdminClaims && tmdbSyncHdr ? await verifySignedToken(tmdbSyncHdr, env.AUTH_SIGNING_SECRET, "sync") : null;
+      const tmdbClaims = tmdbAdminClaims || tmdbSyncClaims;
+      if (!tmdbClaims) {
+        return jsonRes({ error: "UNAUTHORIZED" }, 401);
+      }
+      const tmdbCheckDev = (typeof tmdbClaims.did === "string" && tmdbClaims.did !== "*") ? tmdbClaims.did : tmdbDevHdr;
+      if (tmdbCheckDev && (await isSessionTokenRevoked(tmdbCheckDev, tmdbClaims.iat))) {
+        return jsonRes({ error: "SESSION_REVOKED" }, 403);
+      }
+      if (tmdbAdminClaims && typeof tmdbAdminClaims.jti === "string" && tmdbAdminClaims.jti && env.CATALOG_KV) {
+        try {
+          if (await env.CATALOG_KV.get("revoked_jti:" + tmdbAdminClaims.jti, { cacheTtl: 15 })) {
+            return jsonRes({ error: "SESSION_REVOKED" }, 403);
+          }
+        } catch (_) {}
+      }
+      const apiKey = (env.TMDB_API_KEY || "").trim();
+      if (!apiKey) {
+        return jsonRes({ error: "TMDB_PROXY_NOT_CONFIGURED" }, 503);
+      }
+      const subPath = pathname.slice("/api/tmdb/".length).replace(/^\/+/, "");
+      const allowedTmdbPath =
+        /^search\/(movie|tv|multi)$/.test(subPath) ||
+        /^genre\/(movie|tv)\/list$/.test(subPath) ||
+        /^(movie|tv)\/\d+$/.test(subPath) ||
+        /^(movie|tv)\/\d+\/(credits|aggregate_credits|videos|recommendations|similar)$/.test(subPath) ||
+        /^tv\/\d+\/season\/\d+$/.test(subPath) ||
+        /^find\/tt\d+$/.test(subPath);
+      if (!allowedTmdbPath) {
+        return jsonRes({ error: "FORBIDDEN_TMDB_PATH" }, 403);
+      }
+      try {
+        const upstreamUrl = new URL(`https://api.themoviedb.org/3/${subPath}`);
+        for (const [k, v] of url.searchParams.entries()) {
+          if (k.toLowerCase() === "api_key") continue;
+          upstreamUrl.searchParams.set(k, v.slice(0, 200));
+        }
+        upstreamUrl.searchParams.set("api_key", apiKey);
+        const tmdbRes = await fetch(upstreamUrl.toString(), {
+          method: "GET",
+          headers: { Accept: "application/json" },
+          cf: { cacheTtl: 3600, cacheEverything: true },
+        });
+        const bodyText = await tmdbRes.text();
+        return new Response(bodyText, {
+          status: tmdbRes.status,
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/json",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+            "Cache-Control": tmdbRes.ok ? "public, max-age=3600" : "no-store",
+          },
+        });
+      } catch (err) {
+        return jsonRes({ error: sanitizeError(err) }, 502);
       }
     }
 

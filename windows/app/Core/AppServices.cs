@@ -54,9 +54,14 @@ public sealed class AppServices : IDisposable
         };
         PairingClient = new PairingAndSyncClient(Http, appVerString);
         SpeedTest = new SpeedTestService(Http);
-        DetailsMetadata = new DetailsMetadataService(Http);
+        DetailsMetadata = new DetailsMetadataService(Http)
+        {
+            AdminTokenProvider = () => AdminGate.GetValidAdminToken(),
+            DeviceIdProvider = () => WindowsDeviceIdentity.GetHashedDeviceId()
+        };
         OnlineSubtitles = new OnlineSubtitleService(Http);
         AccessGate = new AccessGateService(Vault, AdminGate, CloudflareClient);
+        DetailsMetadata.SyncTokenProvider = () => AccessGate.SyncToken;
         Catalog = new CatalogRepository(CloudflareClient);
         MyList = new MyListService();
         WatchHistory = new WatchHistoryService();

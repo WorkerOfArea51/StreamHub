@@ -80,3 +80,44 @@ CREATE TABLE IF NOT EXISTS search_trends (
 );
 
 CREATE INDEX IF NOT EXISTS idx_search_trends_hits ON search_trends(hits DESC, updated_at DESC);
+
+-- 6. Cross-Device User Sync (Profile, My List, Watch History, Tombstones)
+CREATE TABLE IF NOT EXISTS user_sync (
+    sync_id TEXT PRIMARY KEY,
+    data_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_sync_updated_at ON user_sync(updated_at);
+
+-- 7. Device & VIP Audit Log (Real Device Models, Versions & Dynamic Bans)
+CREATE TABLE IF NOT EXISTS device_audit (
+    device_id TEXT PRIMARY KEY,
+    platform TEXT NOT NULL,
+    account_type TEXT NOT NULL,
+    account_ref TEXT NOT NULL,
+    last_ip TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT '',
+    device_name TEXT NOT NULL DEFAULT '',
+    app_version TEXT NOT NULL DEFAULT '',
+    first_seen INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    is_banned INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_device_audit_last_seen ON device_audit(last_seen DESC);
+CREATE INDEX IF NOT EXISTS idx_device_audit_account ON device_audit(account_type, is_banned);
+
+-- 8. Dynamic IP Ban List
+CREATE TABLE IF NOT EXISTS banned_ips (
+    ip TEXT PRIMARY KEY,
+    reason TEXT NOT NULL DEFAULT '',
+    banned_at INTEGER NOT NULL
+);
+
+-- 9. Global Auth Rate Limiting (Shared Across All Edge Isolates)
+CREATE TABLE IF NOT EXISTS auth_rate_limits (
+    bucket_key TEXT PRIMARY KEY,
+    count INTEGER NOT NULL,
+    reset_at INTEGER NOT NULL
+);

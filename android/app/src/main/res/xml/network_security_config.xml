@@ -2,7 +2,7 @@
 <!--
     StreamHub Network Security Configuration
     Enforces strict HTTPS and system CA certificate verification across all endpoints.
-    Eliminates brittle SPKI pin-sets that break during third-party CDN/CA rotations (GitHub, TMDB, Firebase, etc.).
+    Eliminates brittle SPKI pin-sets that break during third-party CDN/CA rotations (GitHub, TMDB, Cloudflare, etc.).
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">

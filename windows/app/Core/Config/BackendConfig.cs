@@ -36,6 +36,7 @@ public static class BackendConfig
     public static string SearchTrackUrl => $"{BaseUrl}/api/search/track";
     public const string AniListGraphQlUrl = "https://graphql.anilist.co";
     public const string TmdbBaseUrl = "https://api.themoviedb.org/3/";
+    public static string TmdbProxyBaseUrl => $"{BaseUrl}/api/tmdb/";
     public const string GitHubLatestReleaseApi = "https://api.github.com/repos/WorkerOfArea51/StreamHub/releases/latest";
 
     public static bool IsBackendHost(string? urlOrHost)

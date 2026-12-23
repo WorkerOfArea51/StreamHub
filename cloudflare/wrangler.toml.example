@@ -1,0 +1,17 @@
+# Example Cloudflare Wrangler configuration for self-hosting / forks.
+# Copy to wrangler.toml and fill in your own KV/D1 IDs and upstream host.
+name = "stream-proxy"
+main = "worker.js"
+compatibility_date = "2024-10-01"
+
+[vars]
+UPSTREAM_HOST = "<YOUR_UPSTREAM_HOST>"
+
+[[kv_namespaces]]
+binding = "CATALOG_KV"
+id = "<YOUR_KV_NAMESPACE_ID>"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "streamhub-db"
+database_id = "<YOUR_D1_DATABASE_ID>"
