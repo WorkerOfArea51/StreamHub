@@ -139,26 +139,35 @@ public sealed class HighThroughputHttpClient : IDisposable
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            if (request.RequestUri is { } uri && BackendConfig.IsBackendHost(uri.Host))
+            var isTrustedAuthTarget = request.RequestUri is { } uri &&
+                string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+                BackendConfig.IsAuthHost(uri.Host);
+
+            if (!isTrustedAuthTarget)
             {
-                if (request.Headers.Authorization is null)
-                {
-                    var adminToken = _owner.AdminTokenProvider?.Invoke();
-                    if (!string.IsNullOrWhiteSpace(adminToken))
-                        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
-                }
-                if (!request.Headers.Contains("X-Sync-Token"))
-                {
-                    var syncToken = _owner.SyncTokenProvider?.Invoke();
-                    if (!string.IsNullOrWhiteSpace(syncToken))
-                        request.Headers.TryAddWithoutValidation("X-Sync-Token", syncToken);
-                }
-                if (!request.Headers.Contains("X-Device-Id"))
-                {
-                    var deviceId = _owner.DeviceIdProvider?.Invoke();
-                    if (!string.IsNullOrWhiteSpace(deviceId))
-                        request.Headers.TryAddWithoutValidation("X-Device-Id", deviceId);
-                }
+                request.Headers.Authorization = null;
+                request.Headers.Remove("X-Sync-Token");
+                request.Headers.Remove("X-Device-Id");
+                return base.SendAsync(request, cancellationToken);
+            }
+
+            if (request.Headers.Authorization is null)
+            {
+                var adminToken = _owner.AdminTokenProvider?.Invoke();
+                if (!string.IsNullOrWhiteSpace(adminToken))
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminToken);
+            }
+            if (!request.Headers.Contains("X-Sync-Token"))
+            {
+                var syncToken = _owner.SyncTokenProvider?.Invoke();
+                if (!string.IsNullOrWhiteSpace(syncToken))
+                    request.Headers.TryAddWithoutValidation("X-Sync-Token", syncToken);
+            }
+            if (!request.Headers.Contains("X-Device-Id"))
+            {
+                var deviceId = _owner.DeviceIdProvider?.Invoke();
+                if (!string.IsNullOrWhiteSpace(deviceId))
+                    request.Headers.TryAddWithoutValidation("X-Device-Id", deviceId);
             }
             return base.SendAsync(request, cancellationToken);
         }

@@ -4,6 +4,15 @@ Welcome to the official release notes for **StreamHub** — the high-performance
 
 ---
 
+### What's New in StreamHub v4.8.478 (Android + Windows PC) 🚀
+
+- 🔐 **Stricter Token Safety & Device Binding (Android + Windows + Edge)**:
+  - Auth headers are now sent **only** over `https://` to your exact Cloudflare Worker hostname (no substring matching like `*.workers.dev`), and Android network interceptors explicitly strip `Authorization`, `X-Sync-Token`, and `X-Device-Id` on any redirect to another host.
+  - Voucher login tokens now expire when the voucher itself expires (no longer outliving 30-day vouchers for 90 days), media auth checks enforce strict `X-Device-Id` matching, and `/api/catalog/manifest` + `/api/catalog/version` now require auth as well.
+  - Trusted broadcast notification links now auto-expire after 7 days, and dead Gradle secret-loading code was removed.
+
+---
+
 ### What's New in StreamHub v4.8.477 (Android + Windows PC) 🚀
 
 - 🔐 **Full Backend Auth Lock (Catalog + Streams + Preloading + Downloads)**:

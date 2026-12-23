@@ -53,16 +53,23 @@ class HighThroughputSocketFactory(
  */
 object SharedHttpClient {
     /**
-     * Attaches signed session/admin tokens and device identity strictly to StreamHub
-     * backend hosts (never to third-party domains like YouTube, TMDB, or AniList).
-     * Never overwrites headers that a caller already set explicitly.
+     * Network interceptor that runs on every HTTP hop (including redirects).
+     * Attaches signed session/admin tokens and device identity strictly to the
+     * exact HTTPS Cloudflare Edge Worker host, and explicitly strips them on any
+     * other host so cross-host redirects can never leak tokens.
      */
     private val backendAuthInterceptor = Interceptor { chain ->
         val original = chain.request()
-        if (!StreamBackendConfig.isBackendHost(original.url.host)) {
-            return@Interceptor chain.proceed(original)
-        }
+        val isTrustedAuthTarget =
+            original.url.scheme.equals("https", ignoreCase = true) &&
+                StreamBackendConfig.isAuthHost(original.url.host)
         val builder = original.newBuilder()
+        if (!isTrustedAuthTarget) {
+            builder.removeHeader("Authorization")
+            builder.removeHeader("X-Sync-Token")
+            builder.removeHeader("X-Device-Id")
+            return@Interceptor chain.proceed(builder.build())
+        }
         if (original.header("Authorization").isNullOrBlank()) {
             AdminManager.getValidAdminToken()?.takeIf { it.isNotBlank() }?.let { token ->
                 builder.header("Authorization", "Bearer $token")
@@ -85,7 +92,7 @@ object SharedHttpClient {
 
     val baseClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .addInterceptor(backendAuthInterceptor)
+            .addNetworkInterceptor(backendAuthInterceptor)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
@@ -106,7 +113,7 @@ object SharedHttpClient {
     val streamingClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .socketFactory(HighThroughputSocketFactory())
-            .addInterceptor(backendAuthInterceptor)
+            .addNetworkInterceptor(backendAuthInterceptor)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS) // 0 = Infinite / No Timeout: Prevents premature socket suicide during smooth playback
             .writeTimeout(30, TimeUnit.SECONDS)
@@ -126,7 +133,7 @@ object SharedHttpClient {
         OkHttpClient.Builder()
             .dispatcher(okhttp3.Dispatcher())
             .socketFactory(HighThroughputSocketFactory())
-            .addInterceptor(backendAuthInterceptor)
+            .addNetworkInterceptor(backendAuthInterceptor)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
@@ -147,7 +154,7 @@ object SharedHttpClient {
     val edgeClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .socketFactory(HighThroughputSocketFactory())
-            .addInterceptor(backendAuthInterceptor)
+            .addNetworkInterceptor(backendAuthInterceptor)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)

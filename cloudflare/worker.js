@@ -599,6 +599,9 @@ export default {
       if (!claims) {
         return { ok: false, status: 401, error: "UNAUTHORIZED", isOwner: false };
       }
+      if (typeof claims.did === "string" && claims.did !== "*" && devHdr && devHdr !== claims.did) {
+        return { ok: false, status: 403, error: "DEVICE_MISMATCH", isOwner: false };
+      }
       const checkDev = (typeof claims.did === "string" && claims.did !== "*") ? claims.did : devHdr;
       if (checkDev && (await isDeviceRevoked(checkDev, true) || await isSessionTokenRevoked(checkDev, claims.iat))) {
         return { ok: false, status: 403, error: "SESSION_REVOKED", isOwner: false };
@@ -982,18 +985,30 @@ export default {
 
     // GET /api/catalog/manifest (Metadata inspect: view active shards & fill percentages)
     if (pathname === "/api/catalog/manifest" && request.method === "GET") {
+      if (requireAuthForMedia) {
+        const manAuth = await verifyAnySessionAuth();
+        if (!manAuth.ok) return jsonRes({ error: manAuth.error }, manAuth.status);
+      }
       let manifest = null;
       if (env.CATALOG_KV) {
         manifest = await env.CATALOG_KV.get("catalog_manifest", "json");
       }
       return new Response(JSON.stringify(manifest || {}), {
         status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+        headers: {
+          ...corsHeaders,
+          "Content-Type": "application/json",
+          "Cache-Control": requireAuthForMedia ? "private, no-store" : "no-store",
+        },
       });
     }
 
     // GET /api/catalog/version
     if (pathname === "/api/catalog/version" && request.method === "GET") {
+      if (requireAuthForMedia) {
+        const verAuth = await verifyAnySessionAuth();
+        if (!verAuth.ok) return jsonRes({ error: verAuth.error }, verAuth.status);
+      }
       let versionInfo = null;
       if (env.CATALOG_KV) {
         versionInfo = await env.CATALOG_KV.get("catalog_version", "json");
@@ -1010,7 +1025,11 @@ export default {
         JSON.stringify(versionInfo || { version: "1", count: 0, updatedAt: 0 }),
         {
           status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
+          headers: {
+            ...corsHeaders,
+            "Content-Type": "application/json",
+            "Cache-Control": requireAuthForMedia ? "private, no-store" : "no-store",
+          },
         }
       );
     }
@@ -1550,10 +1569,13 @@ export default {
         }
 
         const now = Date.now();
-        const issueVoucherSyncToken = async () =>
-          env.AUTH_SIGNING_SECRET
-            ? await issueSignedToken({ typ: "sync", sid: code, did: deviceId, iat: now, exp: now + SYNC_TOKEN_TTL_MS }, env.AUTH_SIGNING_SECRET)
-            : "";
+        const issueVoucherSyncToken = async (overrideExpiresAt) => {
+          if (!env.AUTH_SIGNING_SECRET) return "";
+          const fallbackExp = now + (voucher.durationDays || 30) * 24 * 60 * 60 * 1000;
+          const capExp = overrideExpiresAt || voucher.expiresAt || fallbackExp;
+          const tokenExp = Math.max(now + 60_000, Math.min(now + SYNC_TOKEN_TTL_MS, capExp));
+          return await issueSignedToken({ typ: "sync", sid: code, did: deviceId, iat: now, exp: tokenExp }, env.AUTH_SIGNING_SECRET);
+        };
 
         if (voucher.status === "AVAILABLE") {
           const durationMs = (voucher.durationDays || 30) * 24 * 60 * 60 * 1000;
@@ -1828,7 +1850,13 @@ export default {
         }
 
         const syncToken = (hasPossessionProof && env.AUTH_SIGNING_SECRET)
-          ? await issueSignedToken({ typ: "sync", sid: voucher.code, did: deviceId, iat: now, exp: now + SYNC_TOKEN_TTL_MS }, env.AUTH_SIGNING_SECRET)
+          ? await issueSignedToken({
+              typ: "sync",
+              sid: voucher.code,
+              did: deviceId,
+              iat: now,
+              exp: Math.max(now + 60_000, Math.min(now + SYNC_TOKEN_TTL_MS, voucher.expiresAt || (now + SYNC_TOKEN_TTL_MS))),
+            }, env.AUTH_SIGNING_SECRET)
           : "";
         const rawCode = String(voucher.code || "");
         const maskedCode = rawCode.length > 6 ? `${rawCode.slice(0, 4)}****${rawCode.slice(-2)}` : "SH-****";
@@ -2114,7 +2142,13 @@ export default {
           syncId = voucherCode;
           linkedRole = "VIP_VOUCHER";
           const pcSyncToken = env.AUTH_SIGNING_SECRET
-            ? await issueSignedToken({ typ: "sync", sid: syncId, did: session.pcDeviceId, iat: now, exp: now + SYNC_TOKEN_TTL_MS }, env.AUTH_SIGNING_SECRET)
+            ? await issueSignedToken({
+                typ: "sync",
+                sid: syncId,
+                did: session.pcDeviceId,
+                iat: now,
+                exp: Math.max(now + 60_000, Math.min(now + SYNC_TOKEN_TTL_MS, voucher.expiresAt || (now + SYNC_TOKEN_TTL_MS))),
+              }, env.AUTH_SIGNING_SECRET)
             : "";
           grant = {
             unlockType: "VOUCHER",
@@ -3069,7 +3103,7 @@ export default {
       JSON.stringify({
         status: "healthy",
         service: "StreamHub Edge Proxy & Hybrid D1/KV Sharded Catalog Server",
-        version: "4.8.477",
+        version: "4.8.478",
         database: env.DB ? "D1 Connected" : "KV Fallback",
       }),
       {

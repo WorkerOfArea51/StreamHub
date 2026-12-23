@@ -4,6 +4,17 @@ All notable architectural milestones, performance optimizations, and visual upda
 
 ---
 
+### What's New in StreamHub v4.8.478 (Android + Windows PC) 🚀
+
+- 🔐 **Exact-Host Auth Matching & Cross-Host Redirect Header Stripping (`StreamBackendConfig.kt`, `SharedHttpClient.kt`, `BackendConfig.cs`, `HighThroughputHttpClient.cs`)**:
+  - Added `isAuthHost` / `IsAuthHost` performing strict exact-host matching against `DEFAULT_STREAMING_HOST` over `https://` (eliminating substring `contains("workers.dev")` token-leak risk).
+  - Switched Android `SharedHttpClient` (`baseClient`, `streamingClient`, `downloadClient`, `edgeClient`) to `.addNetworkInterceptor(...)` and explicitly stripped `Authorization`, `X-Sync-Token`, and `X-Device-Id` on any non-exact host hop; mirrored the same strict host check + header strip in Windows `BackendAuthHandler`.
+- 🛡️ **Voucher Expiry Capping, Device Binding & Cleanup (`cloudflare/worker.js`, `worker.test.mjs`, `NotificationAlertManager.kt`, `build.gradle.kts`)**:
+  - Enforced strict `X-Device-Id` match against bound `claims.did` inside `verifyAnySessionAuth()` (`403 DEVICE_MISMATCH`), capped voucher sync token `exp` at `voucher.expiresAt` across redeem/check/pair-approve flows, and gated `GET /api/catalog/manifest` and `GET /api/catalog/version` (`private, no-store` when locked) with smoke tests.
+  - Added 7-day TTL auto-expiry to `trusted_broadcast_link` and removed the unused `localProps` / `secret()` helper from `android/app/build.gradle.kts`.
+
+---
+
 ### What's New in StreamHub v4.8.477 (Android + Windows PC) 🚀
 
 - 🔐 **Authenticated Catalog & Stream Enforcement (`cloudflare/worker.js`, `SharedHttpClient.kt`, `HighThroughputHttpClient.cs`, `AppServices.cs`)**:

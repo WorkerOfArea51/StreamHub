@@ -493,6 +493,8 @@ object NotificationAlertManager {
     }
 
     private const val KEY_TRUSTED_BROADCAST_LINK = "trusted_broadcast_link"
+    private const val KEY_TRUSTED_BROADCAST_LINK_TS = "trusted_broadcast_link_ts"
+    private const val TRUSTED_BROADCAST_LINK_TTL_MS = 7L * 24L * 60L * 60L * 1000L
 
     private fun recordTrustedBroadcastLink(context: Context, url: String) {
         val trimmed = url.trim()
@@ -501,6 +503,7 @@ object NotificationAlertManager {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putString(KEY_TRUSTED_BROADCAST_LINK, trimmed)
+                .putLong(KEY_TRUSTED_BROADCAST_LINK_TS, System.currentTimeMillis())
                 .apply()
         }
     }
@@ -508,10 +511,17 @@ object NotificationAlertManager {
     fun isTrustedBroadcastLink(context: Context, url: String): Boolean {
         val trimmed = url.trim()
         if (!trimmed.startsWith("https://", ignoreCase = true)) return false
-        val trusted = runCatching {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getString(KEY_TRUSTED_BROADCAST_LINK, null)
-        }.getOrNull()
-        return !trusted.isNullOrBlank() && trusted == trimmed
+        return runCatching {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val trusted = prefs.getString(KEY_TRUSTED_BROADCAST_LINK, null)
+            val savedAt = prefs.getLong(KEY_TRUSTED_BROADCAST_LINK_TS, 0L)
+            val isFresh = savedAt > 0L && (System.currentTimeMillis() - savedAt) in 0L..TRUSTED_BROADCAST_LINK_TTL_MS
+            if (!isFresh) {
+                prefs.edit().remove(KEY_TRUSTED_BROADCAST_LINK).remove(KEY_TRUSTED_BROADCAST_LINK_TS).apply()
+                false
+            } else {
+                !trusted.isNullOrBlank() && trusted == trimmed
+            }
+        }.getOrDefault(false)
     }
 }

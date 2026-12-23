@@ -37,6 +37,16 @@ object StreamBackendConfig {
     private val SERV00_HOST_REGEX = Regex("""(?i)\b[a-z0-9_.-]*serv00\.net\b""")
 
     /**
+     * Checks if a host matches the exact production Cloudflare Edge Worker host
+     * authorized to receive StreamHub session/admin tokens.
+     * Never uses substring matching (prevents attacker.workers.dev leaks).
+     */
+    fun isAuthHost(host: String?): Boolean {
+        if (host.isNullOrBlank()) return false
+        return host.trim().equals(DEFAULT_STREAMING_HOST, ignoreCase = true)
+    }
+
+    /**
      * Checks if a URL or host belongs to our Telegram streaming backend
      * (Cloudflare Edge Worker, Serv00 VPS, or legacy Alwaysdata).
      */

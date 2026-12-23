@@ -92,5 +92,11 @@ describe("StreamHub Worker smoke & security tests", () => {
       mockCtx
     );
     assert.equal(resRevoke.status, 401);
+
+    const resManifest = await worker.fetch(makeReq("/api/catalog/manifest"), strictEnv, mockCtx);
+    assert.equal(resManifest.status, 401);
+
+    const resVersion = await worker.fetch(makeReq("/api/catalog/version"), strictEnv, mockCtx);
+    assert.equal(resVersion.status, 401);
   });
 });

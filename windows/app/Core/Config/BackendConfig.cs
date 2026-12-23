@@ -39,6 +39,14 @@ public static class BackendConfig
     public static string TmdbProxyBaseUrl => $"{BaseUrl}/api/tmdb/";
     public const string GitHubLatestReleaseApi = "https://api.github.com/repos/WorkerOfArea51/StreamHub/releases/latest";
 
+    /// <summary>
+    /// Strict exact-host check for endpoints authorized to receive StreamHub session/admin tokens.
+    /// Prevents substring spoofing such as attacker.workers.dev.
+    /// </summary>
+    public static bool IsAuthHost(string? host) =>
+        !string.IsNullOrWhiteSpace(host) &&
+        string.Equals(host.Trim(), DefaultStreamingHost, StringComparison.OrdinalIgnoreCase);
+
     public static bool IsBackendHost(string? urlOrHost)
     {
         if (string.IsNullOrWhiteSpace(urlOrHost)) return false;
