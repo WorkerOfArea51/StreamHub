@@ -114,9 +114,15 @@ internal fun classifyPlayerError(error: Throwable): PlayerErrorInfo {
                     canRetry = true,
                     httpStatusCode = httpStatus
                 )
-                httpStatus == 403 || httpStatus == 429 -> PlayerErrorInfo(
+                httpStatus == 401 || httpStatus == 403 -> PlayerErrorInfo(
                     PlayerErrorType.STREAM_RESOLVE,
-                    "Server refused the stream (HTTP $httpStatus). Too many requests or link protection.",
+                    "Session expired or access denied (HTTP $httpStatus). Please re-enter your access code from Profile.",
+                    canRetry = false,
+                    httpStatusCode = httpStatus
+                )
+                httpStatus == 429 -> PlayerErrorInfo(
+                    PlayerErrorType.STREAM_RESOLVE,
+                    "Too many requests right now (HTTP 429). Wait a moment and try again.",
                     canRetry = true,
                     httpStatusCode = httpStatus
                 )

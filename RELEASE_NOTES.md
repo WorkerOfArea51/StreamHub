@@ -4,6 +4,22 @@ Welcome to the official release notes for **StreamHub** — the high-performance
 
 ---
 
+### What's New in StreamHub v4.8.480 (Android + Windows PC) 🚀
+
+- 💾 **Data-Safe Cloud Sync & Rollback Protection (Android + Edge)**:
+  - Fresh installs and cleared-data logins now **wait for the first cloud pull to finish** before pushing anything — eliminating the race where a single early action could overwrite your old cloud history.
+  - Cloudflare Worker now **union-merges** `My List` and `Watch History` item-by-item (keeping completed episodes and max watch hours) and automatically saves the **last 5 backup snapshots** per account in D1.
+  - Added a clean **Cloud Sync Paused / Restoring…** banner on Profile with a 1-tap **Refresh** button (keeps all local watch history, hours, My List, downloads & settings intact!).
+- 🚫 **No More Silent `BUFFERING 0s` on Expired Logins (Android)**:
+  - Playback now immediately stops retrying HTTP `401`/`403` and shows a clear message asking you to refresh your access code.
+- 🛡️ **Windows Redirect, Download Resume, WakeLock & Edge Hardening**:
+  - Windows redirects now copy only safe headers (never leaking `X-Voucher-Code` / `X-Device-Name`), block `https → http` downgrades, and never convert non-GET writes to `GET`.
+  - Windows download resume now verifies `Content-Range` start offset and total size before appending bytes.
+  - Android playback WakeLock extended to 3 hours for long movies; Worker unified TMDB auth, added cached voucher re-validation, gated trending/broadcast routes, added rate limits & JSON body cap on search tracking, and returns `404` on unknown paths.
+  - Synced `MyNumericVersion` in the Windows installer and hardened `release.yml` with top-level permissions, safe `tag_name` validation, and tag ↔ Gradle version enforcement.
+
+---
+
 ### What's New in StreamHub v4.8.479 (Android + Windows PC) 🚀
 
 - 🔐 **Final Security-Sprint Polish (Windows + Edge)**:

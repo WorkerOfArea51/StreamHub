@@ -26,7 +26,7 @@ class StreamMediaService : MediaSessionService() {
         private const val TAG = "StreamMediaService"
         private const val NOTIFICATION_ID = 1001
         private const val CHANNEL_ID = "streamhub_media_playback"
-        private const val WAKELOCK_TIMEOUT_MS = 30 * 60 * 1000L // 30 minutes
+        private const val WAKELOCK_TIMEOUT_MS = 3 * 60 * 60 * 1000L // 3 hours covers full feature films
         const val ACTION_PLAY_PAUSE = "com.streamhub.app.ACTION_PLAY_PAUSE"
         const val ACTION_REWIND = "com.streamhub.app.ACTION_REWIND"
         const val ACTION_FORWARD = "com.streamhub.app.ACTION_FORWARD"

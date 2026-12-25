@@ -25,6 +25,7 @@ import com.streamhub.app.R
 import com.streamhub.app.data.AccessGateManager
 import com.streamhub.app.data.AdminManager
 import com.streamhub.app.data.BroadcastManager
+import com.streamhub.app.data.CloudSyncManager
 import com.streamhub.app.data.StorageCacheManager
 import com.streamhub.app.data.UserProfileManager
 import com.streamhub.app.data.WatchHistoryManager
@@ -78,6 +79,7 @@ fun ProfileScreen(
     val historyMap by WatchHistoryManager.historyFlow.collectAsState()
     val isAdminMode by AdminManager.isAdminMode.collectAsState()
     val isAccessKeyUnlocked by AccessGateManager.isUnlocked.collectAsState()
+    val syncState by CloudSyncManager.syncState.collectAsState()
     val metrics by StorageCacheManager.metricsFlow.collectAsState()
     val activeBroadcast by BroadcastManager.activeBroadcast.collectAsState()
 
@@ -148,6 +150,56 @@ fun ProfileScreen(
                 },
                 onClick = onNavigateToMyProfile
             )
+        }
+
+        // ── 2b. Cloud Sync Alert Banner (Only shown when restoring or needing code refresh) ──
+        if (syncState == CloudSyncManager.SyncState.NEEDS_REAUTH ||
+            syncState == CloudSyncManager.SyncState.RESTORING
+        ) {
+            item(key = "cloud_sync_status_banner") {
+                val needsReauth = syncState == CloudSyncManager.SyncState.NEEDS_REAUTH
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (needsReauth) Color(0x33FF9800) else Color(0x262196F3),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (needsReauth) "Cloud Sync Paused" else "Restoring Cloud Backup…",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (needsReauth) {
+                                    "Re-enter your access code once to resume sync (keeps your local history)."
+                                } else {
+                                    "Pulling your saved watch history, My List & profile safely."
+                                },
+                                color = Color.White.copy(alpha = 0.78f),
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                        }
+                        if (needsReauth) {
+                            Spacer(modifier = Modifier.width(10.dp))
+                            TextButton(
+                                onClick = { AccessGateManager.lockApp() },
+                                colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFFFC107))
+                            ) {
+                                Text("Refresh", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // ── 3. Creator Studio Card (Strictly visible ONLY when unlocked in Admin Mode) ──

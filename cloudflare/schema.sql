@@ -121,3 +121,13 @@ CREATE TABLE IF NOT EXISTS auth_rate_limits (
     count INTEGER NOT NULL,
     reset_at INTEGER NOT NULL
 );
+
+-- 10. Rolling Sync Backups (Last 5 Snapshots Per sync_id for Data-Loss Recovery)
+CREATE TABLE IF NOT EXISTS user_sync_backups (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sync_id TEXT NOT NULL,
+    data_json TEXT NOT NULL,
+    saved_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_sync_backups_sid_time ON user_sync_backups(sync_id, saved_at DESC);

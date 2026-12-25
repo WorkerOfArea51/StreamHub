@@ -639,6 +639,25 @@ public sealed partial class DownloadManagerService : IDisposable
                     res.EnsureSuccessStatusCode();
 
                     var supportsResume = res.StatusCode == System.Net.HttpStatusCode.PartialContent;
+                    if (supportsResume && existingBytes > 0)
+                    {
+                        var cr = res.Content.Headers.ContentRange;
+                        var rangeValid = cr is not null &&
+                            cr.From == existingBytes &&
+                            (!cr.Length.HasValue || item.TotalBytes <= 0 || cr.Length.Value == item.TotalBytes);
+                        if (!rangeValid)
+                        {
+                            // Server ignored offset or file changed — restart cleanly to avoid corrupting the file.
+                            try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
+                            existingBytes = 0;
+                            if (attempt >= 2)
+                            {
+                                SetDownloadFailure(item, "Server returned mismatched byte range on resume", allowNetRetry: true);
+                                return;
+                            }
+                            continue;
+                        }
+                    }
                     if (!supportsResume && existingBytes > 0)
                     {
                         try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }

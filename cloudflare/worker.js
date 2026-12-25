@@ -27,6 +27,19 @@ const ADMIN_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const SYNC_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const TEXT_ENCODER = new TextEncoder();
 const RATE_LIMIT_MAP = new Map();
+const VOUCHER_VALID_CACHE = new Map();
+
+async function readJsonWithLimit(request, maxBytes = 65_536) {
+  const cl = Number(request.headers.get("Content-Length") || 0);
+  if (cl > maxBytes) {
+    throw Object.assign(new Error("PAYLOAD_TOO_LARGE"), { status: 413 });
+  }
+  const text = await request.text();
+  if (TEXT_ENCODER.encode(text).length > maxBytes) {
+    throw Object.assign(new Error("PAYLOAD_TOO_LARGE"), { status: 413 });
+  }
+  return text ? JSON.parse(text) : {};
+}
 let _voucherSchemaEnsured = false;
 let _syncSchemaEnsured = false;
 let _searchSchemaEnsured = false;
@@ -613,6 +626,40 @@ export default {
           }
         } catch (_) {}
       }
+      // Re-validate active voucher status (60s isolate cache keeps chunk streaming fast).
+      if (syncClaims && typeof syncClaims.sid === "string" && syncClaims.sid.toUpperCase().startsWith("SH-")) {
+        const sidUpper = syncClaims.sid.toUpperCase();
+        const nowCheck = Date.now();
+        const cacheKey = `${sidUpper}:${checkDev}`;
+        const cached = VOUCHER_VALID_CACHE.get(cacheKey);
+        if (!cached || nowCheck >= cached.exp) {
+          let active = true;
+          try {
+            if (env.DB) {
+              await ensureVoucherDualSlotSchema(env.DB);
+              const vRow = await env.DB.prepare(
+                "SELECT status, expires_at, bound_device_id, bound_pc_device_id FROM vouchers WHERE code = ?"
+              ).bind(sidUpper).first();
+              if (!vRow) {
+                active = false;
+              } else {
+                const expMs = Number(vRow.expires_at || 0);
+                const boundOk = !checkDev || vRow.bound_device_id === checkDev || vRow.bound_pc_device_id === checkDev;
+                active = vRow.status === "ACTIVE" && (!expMs || nowCheck < expMs) && boundOk;
+              }
+            }
+          } catch (_) {
+            active = true; // Fail open on transient D1 hiccup.
+          }
+          if (VOUCHER_VALID_CACHE.size > 1000) VOUCHER_VALID_CACHE.clear();
+          VOUCHER_VALID_CACHE.set(cacheKey, { active, exp: nowCheck + 60_000 });
+          if (!active) {
+            return { ok: false, status: 403, error: "VOUCHER_EXPIRED_OR_REVOKED", isOwner: false };
+          }
+        } else if (!cached.active) {
+          return { ok: false, status: 403, error: "VOUCHER_EXPIRED_OR_REVOKED", isOwner: false };
+        }
+      }
       const isOwner = Boolean(adminClaims || (syncClaims && typeof syncClaims.sid === "string" && syncClaims.sid.startsWith("owner_")));
       return { ok: true, isOwner, deviceId: checkDev, claims };
     }
@@ -1180,6 +1227,13 @@ export default {
 
     // GET /api/broadcasts/latest (KV cacheTtl: 60 first = 0 D1 reads under steady polling; D1 fallback on cold miss)
     if (pathname === "/api/broadcasts/latest" && request.method === "GET") {
+      if (requireAuthForMedia) {
+        const bcastAuth = await verifyAnySessionAuth();
+        if (!bcastAuth.ok) return jsonRes({ error: bcastAuth.error }, bcastAuth.status);
+      }
+      if (await isRateLimitedGlobal("broadcast_latest", getClientIp(request), 60, 60_000)) {
+        return jsonRes({ error: "RATE_LIMITED" }, 429);
+      }
       const now = Date.now();
       if (env.CATALOG_KV) {
         try {
@@ -2563,6 +2617,13 @@ export default {
 
     // GET /api/search/trending (Global dynamic top 10 community searches — shared across ALL Phone & PC devices)
     if (pathname === "/api/search/trending" && request.method === "GET") {
+      if (requireAuthForMedia) {
+        const trAuth = await verifyAnySessionAuth();
+        if (!trAuth.ok) return jsonRes({ error: trAuth.error }, trAuth.status);
+      }
+      if (await isRateLimitedGlobal("search_trending", getClientIp(request), 60, 60_000)) {
+        return jsonRes({ error: "RATE_LIMITED" }, 429);
+      }
       try {
         if (env.CATALOG_KV) {
           const cached = await env.CATALOG_KV.get("search:trending:top10");
@@ -2605,11 +2666,15 @@ export default {
 
     // POST /api/search/track (Records search terms in D1 SQLite — 100k free writes/day, 0 KV burn)
     if (pathname === "/api/search/track" && request.method === "POST") {
+      if (requireAuthForMedia) {
+        const stAuth = await verifyAnySessionAuth();
+        if (!stAuth.ok) return jsonRes({ error: stAuth.error }, stAuth.status);
+      }
       if (await isRateLimitedGlobal("search_track", getClientIp(request), 30, 60_000)) {
         return jsonRes({ ok: true, skipped: true });
       }
       try {
-        const body = await request.json();
+        const body = await readJsonWithLimit(request, 4096);
         const rawTerm = (body.query || "").trim().replace(/\s+/g, " ");
         if (rawTerm.length < 2 || rawTerm.length > 80 || rawTerm.startsWith("#")) {
           return jsonRes({ ok: true, skipped: true });
@@ -2626,6 +2691,12 @@ export default {
           await env.DB.prepare(
             "INSERT INTO search_trends (term, hits, updated_at) VALUES (?, 1, ?) ON CONFLICT(term) DO UPDATE SET hits = hits + 1, updated_at = excluded.updated_at"
           ).bind(rawTerm, now).run();
+          if (Math.random() < 0.05 && ctx && typeof ctx.waitUntil === "function") {
+            const pruneCutoff = now - 90 * 24 * 60 * 60 * 1000;
+            ctx.waitUntil(
+              env.DB.prepare("DELETE FROM search_trends WHERE updated_at < ?").bind(pruneCutoff).run().catch(() => {})
+            );
+          }
         }
         return jsonRes({ ok: true });
       } catch (err) {
@@ -2779,27 +2850,71 @@ export default {
             merged.profile = prev.profile;
             merged.profileUpdatedAt = prevProfTs;
           }
-          const prevListTs = Math.max(Number(prev.myListUpdatedAt || 0), Number(prev.myListClearedAt || 0));
-          const incListTs = Math.max(Number(inc.myListUpdatedAt || 0), Number(inc.myListClearedAt || 0));
-          if (prevListTs > incListTs && Array.isArray(prev.myListIds)) {
-            merged.myListIds = prev.myListIds;
-            merged.myListUpdatedAt = prev.myListUpdatedAt || 0;
-            merged.myListClearedAt = prev.myListClearedAt || 0;
-          } else {
-            merged.myListClearedAt = Math.max(Number(prev.myListClearedAt || 0), Number(inc.myListClearedAt || 0));
-          }
+          const prevListCleared = Number(prev.myListClearedAt || 0);
+          const incListCleared = Number(inc.myListClearedAt || 0);
+          merged.myListClearedAt = Math.max(prevListCleared, incListCleared);
           merged.deletedMyListIds = mergeDeleteMap(prev.deletedMyListIds, inc.deletedMyListIds);
-
-          const prevHistTs = Math.max(Number(prev.watchHistoryUpdatedAt || 0), Number(prev.watchHistoryClearedAt || 0));
-          const incHistTs = Math.max(Number(inc.watchHistoryUpdatedAt || 0), Number(inc.watchHistoryClearedAt || 0));
-          if (prevHistTs > incHistTs && Array.isArray(prev.watchHistory)) {
-            merged.watchHistory = prev.watchHistory;
-            merged.watchHistoryUpdatedAt = prev.watchHistoryUpdatedAt || 0;
-            merged.watchHistoryClearedAt = prev.watchHistoryClearedAt || 0;
-          } else {
-            merged.watchHistoryClearedAt = Math.max(Number(prev.watchHistoryClearedAt || 0), Number(inc.watchHistoryClearedAt || 0));
+          if (Array.isArray(prev.myListIds) || Array.isArray(inc.myListIds)) {
+            const prevIds = Array.isArray(prev.myListIds) ? prev.myListIds : [];
+            const incIds = Array.isArray(inc.myListIds) ? inc.myListIds : [];
+            const unionIds = [];
+            const seenIds = new Set();
+            const addId = (rawId, isPrev) => {
+              const id = String(rawId || "").trim();
+              if (!id || seenIds.has(id.toLowerCase())) return;
+              const delTs = Number(merged.deletedMyListIds[id] || 0);
+              // Drop if explicitly deleted after the corresponding list's last update, or cleared by a newer clear watermark.
+              const listTs = isPrev ? Number(prev.myListUpdatedAt || 0) : Number(inc.myListUpdatedAt || 0);
+              if (delTs > 0 && delTs >= listTs) return;
+              if (isPrev && incListCleared > prevListCleared) return;
+              if (!isPrev && prevListCleared > incListCleared) return;
+              seenIds.add(id.toLowerCase());
+              unionIds.push(id);
+            };
+            incIds.forEach((id) => addId(id, false));
+            prevIds.forEach((id) => addId(id, true));
+            merged.myListIds = unionIds;
+            merged.myListUpdatedAt = Math.max(Number(prev.myListUpdatedAt || 0), Number(inc.myListUpdatedAt || 0));
           }
+
+          const prevHistCleared = Number(prev.watchHistoryClearedAt || 0);
+          const incHistCleared = Number(inc.watchHistoryClearedAt || 0);
+          merged.watchHistoryClearedAt = Math.max(prevHistCleared, incHistCleared);
           merged.deletedHistoryIds = mergeDeleteMap(prev.deletedHistoryIds, inc.deletedHistoryIds);
+          if (Array.isArray(prev.watchHistory) || Array.isArray(inc.watchHistory)) {
+            const prevHist = Array.isArray(prev.watchHistory) ? prev.watchHistory : [];
+            const incHist = Array.isArray(inc.watchHistory) ? inc.watchHistory : [];
+            const byMediaId = new Map();
+            const ingestEntry = (entry) => {
+              if (!entry || typeof entry !== "object") return;
+              const mId = String(entry.mediaId || "").trim();
+              if (!mId) return;
+              const entryTs = Number(entry.lastUpdated || 0);
+              const delTs = Number(merged.deletedHistoryIds[mId] || 0);
+              if (delTs > 0 && delTs >= entryTs) return;
+              if (merged.watchHistoryClearedAt > 0 && entryTs > 0 && entryTs <= merged.watchHistoryClearedAt) return;
+              const key = mId.toLowerCase();
+              const cur = byMediaId.get(key);
+              if (!cur) {
+                byMediaId.set(key, { ...entry });
+                return;
+              }
+              const curTs = Number(cur.lastUpdated || 0);
+              const winner = entryTs >= curTs ? { ...entry } : { ...cur };
+              const compSet = new Set([
+                ...(Array.isArray(cur.completedEpisodeIndices) ? cur.completedEpisodeIndices : []),
+                ...(Array.isArray(entry.completedEpisodeIndices) ? entry.completedEpisodeIndices : []),
+              ]);
+              winner.completedEpisodeIndices = Array.from(compSet).sort((a, b) => Number(a) - Number(b));
+              byMediaId.set(key, winner);
+            };
+            prevHist.forEach(ingestEntry);
+            incHist.forEach(ingestEntry);
+            merged.watchHistory = Array.from(byMediaId.values())
+              .sort((a, b) => Number(b.lastUpdated || 0) - Number(a.lastUpdated || 0))
+              .slice(0, 50);
+            merged.watchHistoryUpdatedAt = Math.max(Number(prev.watchHistoryUpdatedAt || 0), Number(inc.watchHistoryUpdatedAt || 0));
+          }
 
           const prevSearchTs = Number(prev.recentSearchesUpdatedAt || 0);
           const incSearchTs = Number(inc.recentSearchesUpdatedAt || 0);
@@ -2808,9 +2923,16 @@ export default {
             merged.recentSearchesUpdatedAt = prevSearchTs;
           }
           if (prev.userStats && inc.userStats) {
-            merged.userStats = Number(prev.userStats.totalWatchMs || 0) > Number(inc.userStats.totalWatchMs || 0)
-              ? prev.userStats
-              : inc.userStats;
+            merged.userStats = {
+              totalWatchMs: Math.max(Number(prev.userStats.totalWatchMs || 0), Number(inc.userStats.totalWatchMs || 0)),
+              animeWatchMs: Math.max(Number(prev.userStats.animeWatchMs || 0), Number(inc.userStats.animeWatchMs || 0)),
+              movieWatchMs: Math.max(Number(prev.userStats.movieWatchMs || 0), Number(inc.userStats.movieWatchMs || 0)),
+              seriesWatchMs: Math.max(Number(prev.userStats.seriesWatchMs || 0), Number(inc.userStats.seriesWatchMs || 0)),
+              streakDays: Math.max(Number(prev.userStats.streakDays || 0), Number(inc.userStats.streakDays || 0)),
+              lastWatchDate: String(inc.userStats.lastWatchDate || "") >= String(prev.userStats.lastWatchDate || "")
+                ? (inc.userStats.lastWatchDate || prev.userStats.lastWatchDate || "")
+                : (prev.userStats.lastWatchDate || ""),
+            };
           }
           finalPayload = merged;
         }
@@ -2824,6 +2946,20 @@ export default {
           return jsonRes({ error: "Sync payload exceeds 128 KB limit" }, 413);
         }
         if (env.DB) {
+          if (existing) {
+            try {
+              await env.DB.prepare(
+                "CREATE TABLE IF NOT EXISTS user_sync_backups (id INTEGER PRIMARY KEY AUTOINCREMENT, sync_id TEXT NOT NULL, data_json TEXT NOT NULL, saved_at INTEGER NOT NULL)"
+              ).run();
+              await env.DB.prepare(
+                "INSERT INTO user_sync_backups (sync_id, data_json, saved_at) VALUES (?, ?, ?)"
+              ).bind(syncId, JSON.stringify(existing), syncEnvelope.updatedAt).run();
+              // Retain only newest 5 backup snapshots per sync_id.
+              await env.DB.prepare(
+                "DELETE FROM user_sync_backups WHERE sync_id = ? AND id NOT IN (SELECT id FROM user_sync_backups WHERE sync_id = ? ORDER BY saved_at DESC, id DESC LIMIT 5)"
+              ).bind(syncId, syncId).run();
+            } catch (_) {}
+          }
           await env.DB.prepare(
             "INSERT INTO user_sync (sync_id, data_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(sync_id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at"
           ).bind(syncId, serialized, syncEnvelope.updatedAt).run();
@@ -3038,28 +3174,9 @@ export default {
       if (await isRateLimitedGlobal("tmdb", tmdbIp, 60, 60_000)) {
         return jsonRes({ error: "RATE_LIMITED" }, 429);
       }
-      if (!env.AUTH_SIGNING_SECRET) {
-        return jsonRes({ error: "SERVER_AUTH_NOT_CONFIGURED" }, 503);
-      }
-      const tmdbBearer = getBearerToken(request);
-      const tmdbSyncHdr = (request.headers.get("X-Sync-Token") || "").trim();
-      const tmdbDevHdr = (request.headers.get("X-Device-Id") || "").trim();
-      const tmdbAdminClaims = tmdbBearer ? await verifySignedToken(tmdbBearer, env.AUTH_SIGNING_SECRET, "admin") : null;
-      const tmdbSyncClaims = !tmdbAdminClaims && tmdbSyncHdr ? await verifySignedToken(tmdbSyncHdr, env.AUTH_SIGNING_SECRET, "sync") : null;
-      const tmdbClaims = tmdbAdminClaims || tmdbSyncClaims;
-      if (!tmdbClaims) {
-        return jsonRes({ error: "UNAUTHORIZED" }, 401);
-      }
-      const tmdbCheckDev = (typeof tmdbClaims.did === "string" && tmdbClaims.did !== "*") ? tmdbClaims.did : tmdbDevHdr;
-      if (tmdbCheckDev && (await isSessionTokenRevoked(tmdbCheckDev, tmdbClaims.iat))) {
-        return jsonRes({ error: "SESSION_REVOKED" }, 403);
-      }
-      if (tmdbAdminClaims && typeof tmdbAdminClaims.jti === "string" && tmdbAdminClaims.jti && env.CATALOG_KV) {
-        try {
-          if (await env.CATALOG_KV.get("revoked_jti:" + tmdbAdminClaims.jti, { cacheTtl: 15 })) {
-            return jsonRes({ error: "SESSION_REVOKED" }, 403);
-          }
-        } catch (_) {}
+      const tmdbAuth = await verifyAnySessionAuth();
+      if (!tmdbAuth.ok) {
+        return jsonRes({ error: tmdbAuth.error }, tmdbAuth.status);
       }
       const apiKey = (env.TMDB_API_KEY || "").trim();
       if (!apiKey) {
@@ -3105,18 +3222,22 @@ export default {
       }
     }
 
-    // Default route: Health check
-    return new Response(
-      JSON.stringify({
-        status: "healthy",
-        service: "StreamHub Edge Proxy & Hybrid D1/KV Sharded Catalog Server",
-        version: "4.8.479",
-        database: env.DB ? "D1 Connected" : "KV Fallback",
-      }),
-      {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      }
-    );
+    // Health check strictly on / and /health; return 404 for unknown paths.
+    if (pathname === "/" || pathname === "/health") {
+      return new Response(
+        JSON.stringify({
+          status: "healthy",
+          service: "StreamHub Edge Proxy & Hybrid D1/KV Sharded Catalog Server",
+          version: "4.8.480",
+          database: env.DB ? "D1 Connected" : "KV Fallback",
+        }),
+        {
+          status: 200,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        }
+      );
+    }
+
+    return jsonRes({ error: "Not found" }, 404);
   },
 };

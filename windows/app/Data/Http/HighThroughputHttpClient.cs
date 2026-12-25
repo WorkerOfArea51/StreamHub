@@ -182,36 +182,31 @@ public sealed class HighThroughputHttpClient : IDisposable
                 or HttpStatusCode.TemporaryRedirect
                 or HttpStatusCode.PermanentRedirect;
 
+        private static readonly string[] SafeRedirectHeaders =
+        [
+            "Accept",
+            "Accept-Encoding",
+            "Accept-Language",
+            "Range",
+            "If-Range",
+            "If-None-Match",
+            "If-Modified-Since",
+            "User-Agent",
+            "Cache-Control"
+        ];
+
         private static HttpRequestMessage CreateRedirectRequest(HttpRequestMessage original, Uri nextUri, HttpStatusCode status)
         {
-            var method = original.Method;
-            var dropBody = false;
-            if (status == HttpStatusCode.SeeOther ||
-                ((status == HttpStatusCode.MovedPermanently || status == HttpStatusCode.Found) && method != HttpMethod.Get && method != HttpMethod.Head))
-            {
-                method = HttpMethod.Get;
-                dropBody = true;
-            }
-
-            var next = new HttpRequestMessage(method, nextUri)
+            var next = new HttpRequestMessage(original.Method, nextUri)
             {
                 Version = original.Version,
                 VersionPolicy = original.VersionPolicy
             };
 
-            if (!dropBody && original.Content is not null)
-                next.Content = original.Content;
-
-            foreach (var header in original.Headers)
+            foreach (var headerName in SafeRedirectHeaders)
             {
-                if (header.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase) ||
-                    header.Key.Equals("X-Sync-Token", StringComparison.OrdinalIgnoreCase) ||
-                    header.Key.Equals("X-Device-Id", StringComparison.OrdinalIgnoreCase) ||
-                    header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-                next.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                if (original.Headers.TryGetValues(headerName, out var values))
+                    next.Headers.TryAddWithoutValidation(headerName, values);
             }
             return next;
         }
@@ -226,6 +221,10 @@ public sealed class HighThroughputHttpClient : IDisposable
                 if (!_followRedirects || !IsRedirectStatus(response.StatusCode) || hop >= MaxRedirects)
                     return response;
 
+                // Never silently rewrite non-GET/HEAD requests (e.g. PUT/POST sync/catalog writes) across redirects.
+                if (current.Method != HttpMethod.Get && current.Method != HttpMethod.Head)
+                    return response;
+
                 var location = response.Headers.Location;
                 if (location is null || current.RequestUri is null)
                     return response;
@@ -234,14 +233,17 @@ public sealed class HighThroughputHttpClient : IDisposable
                 if (nextUri.Scheme != Uri.UriSchemeHttp && nextUri.Scheme != Uri.UriSchemeHttps)
                     return response;
 
+                // Block HTTPS -> HTTP downgrade on redirect.
+                if (string.Equals(current.RequestUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(nextUri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase))
+                {
+                    return response;
+                }
+
                 var next = CreateRedirectRequest(current, nextUri, response.StatusCode);
                 response.Dispose();
                 if (!ReferenceEquals(current, request))
-                {
-                    if (ReferenceEquals(current.Content, next.Content))
-                        current.Content = null;
                     current.Dispose();
-                }
                 current = next;
             }
         }

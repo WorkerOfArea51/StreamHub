@@ -98,5 +98,14 @@ describe("StreamHub Worker smoke & security tests", () => {
 
     const resVersion = await worker.fetch(makeReq("/api/catalog/version"), strictEnv, mockCtx);
     assert.equal(resVersion.status, 401);
+
+    const resTrending = await worker.fetch(makeReq("/api/search/trending"), strictEnv, mockCtx);
+    assert.equal(resTrending.status, 401);
+
+    const resBroadcast = await worker.fetch(makeReq("/api/broadcasts/latest"), strictEnv, mockCtx);
+    assert.equal(resBroadcast.status, 401);
+
+    const resUnknown = await worker.fetch(makeReq("/this-route-does-not-exist"), strictEnv, mockCtx);
+    assert.equal(resUnknown.status, 404);
   });
 });

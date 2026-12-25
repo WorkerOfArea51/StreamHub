@@ -4,6 +4,21 @@ All notable architectural milestones, performance optimizations, and visual upda
 
 ---
 
+### What's New in StreamHub v4.8.480 (Android + Windows PC) 🚀
+
+- 💾 **Sync Restore Gate, Item-Level Union Merge & Rolling D1 Backups (`CloudSyncManager.kt`, `ProfileScreen.kt`, `cloudflare/worker.js`, `cloudflare/schema.sql`)**:
+  - Added `initialPullCompleted` restore gate and `SyncState` (`IDLE`, `RESTORING`, `SYNCED`, `NEEDS_REAUTH`, `ERROR`); Profile displays a non-intrusive status banner with a 1-tap **Refresh** action that preserves local data.
+  - Replaced category-level LWW overwrite in `PUT /api/sync/:syncId` with item-level union merge for `myListIds` and `watchHistory` (merging `completedEpisodeIndices` + monotonic max `userStats`) and stored the newest 5 pre-overwrite snapshots per `sync_id` in `user_sync_backups`.
+- 🚫 **Fail-Fast `401`/`403` Playback Handling & Longer WakeLock (`StreamPlayerViewModel.kt`, `PlayerTrackAndErrorHelpers.kt`, `StreamMediaService.kt`)**:
+  - `loadErrorHandlingPolicy` now returns `C.TIME_UNSET` on HTTP `401`/`403` with a clear non-retryable re-auth message; extended playback WakeLock timeout to 3 hours.
+- 🛡️ **Redirect Allowlist, Resume Validation, Worker & CI Hardening (`HighThroughputHttpClient.cs`, `DownloadManagerService.cs`, `cloudflare/worker.js`, `worker.test.mjs`, `StreamHub.iss`, `ci.yml`, `release.yml`)**:
+  - Restricted Windows redirect header forwarding to an explicit safe allowlist, blocked `https → http` downgrades, and refused auto-converting non-GET/HEAD writes across redirects.
+  - Verified `ContentRange.From == existingBytes` and length consistency on Windows HTTP `206` download resumes before appending.
+  - Unified `/api/tmdb/*` onto `verifyAnySessionAuth()`, added 60s-cached active-voucher re-validation, gated `/api/search/trending`, `/api/search/track` (with `readJsonWithLimit` + 90-day pruning), and `/api/broadcasts/latest` with D1 rate limits, and changed unknown Worker routes to return `404`.
+  - Synced `MyNumericVersion` in `StreamHub.iss` (and verified it in `ci.yml`); added top-level `permissions: contents: read`, safe `env:`-bound `INPUT_TAG` regex validation, and tag ↔ Gradle version check in `release.yml`.
+
+---
+
 ### What's New in StreamHub v4.8.479 (Android + Windows PC) 🚀
 
 - 🔐 **Per-Hop Windows Redirect Stripping, Mandatory Device Binding & Refresh TTL Cap (`HighThroughputHttpClient.cs`, `cloudflare/worker.js`)**:

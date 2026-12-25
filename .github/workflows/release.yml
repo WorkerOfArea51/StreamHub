@@ -7,6 +7,9 @@
 # and publishes them together on GitHub Releases.
 name: Build & Publish Dual-Platform Release (Android + Windows)
 
+permissions:
+  contents: read
+
 on:
   push:
     tags:
@@ -38,20 +41,37 @@ jobs:
 
       - name: Resolve Release Version
         id: release_meta
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+          REF_NAME: ${{ github.ref_name }}
+          FULL_REF: ${{ github.ref }}
         run: |
-          if [ -n "${{ inputs.tag_name }}" ]; then
-            TAG="${{ inputs.tag_name }}"
-          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
-            TAG="${{ github.ref_name }}"
-          else
-            GRADLE_VER=$(grep -E 'versionName = ' android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-            TAG="v${GRADLE_VER:-4.8.458}"
+          GRADLE_VER=$(grep -oE 'versionName = .*' android/app/build.gradle.kts | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)
+          if [ -z "$GRADLE_VER" ]; then
+            echo "::error::Could not determine versionName from android/app/build.gradle.kts"
+            exit 1
           fi
-          BUILD=$(grep -E 'versionCode = ' android/app/build.gradle.kts | head -n1 | sed -E 's/.*?:[[:space:]]*([0-9]+).*/\1/')
+          if [ -n "$INPUT_TAG" ]; then
+            if [[ ! "$INPUT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]; then
+              echo "::error::Invalid tag_name format: $INPUT_TAG"
+              exit 1
+            fi
+            TAG="$INPUT_TAG"
+          elif [[ "$FULL_REF" == refs/tags/v* ]]; then
+            TAG="$REF_NAME"
+          else
+            TAG="v${GRADLE_VER}"
+          fi
+          TAG_VER="${TAG#v}"
+          if [ "$TAG_VER" != "$GRADLE_VER" ]; then
+            echo "::error::Release tag ($TAG) does not match Gradle versionName ($GRADLE_VER)!"
+            exit 1
+          fi
+          BUILD=$(grep -oE 'versionCode = .*' android/app/build.gradle.kts | grep -oE '[0-9]+' | head -n1)
           echo "tag_name=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "version_name=${TAG#v}" >> "$GITHUB_OUTPUT"
-          echo "build_number=${BUILD:-458}" >> "$GITHUB_OUTPUT"
-          echo "Target Release Tag: ${TAG} (Version: ${TAG#v}, Build: ${BUILD:-458})"
+          echo "version_name=${TAG_VER}" >> "$GITHUB_OUTPUT"
+          echo "build_number=${BUILD}" >> "$GITHUB_OUTPUT"
+          echo "Target Release Tag: ${TAG} (Version: ${TAG_VER}, Build: ${BUILD})"
 
   build-android:
     name: Build & Sign Android Release APKs

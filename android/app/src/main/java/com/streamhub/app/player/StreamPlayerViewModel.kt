@@ -521,6 +521,11 @@ class StreamPlayerViewModel : ViewModel() {
                 // Keeps recovery completely silent in the background while forward buffer is playing.
                 val loadErrorHandlingPolicy = object : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(8) {
                     override fun getRetryDelayMsFor(loadErrorInfo: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                        val httpStatus = findHttpStatus(loadErrorInfo.exception)
+                        if (httpStatus == 401 || httpStatus == 403) {
+                            // Never retry auth rejections silently behind BUFFERING 0s.
+                            return androidx.media3.common.C.TIME_UNSET
+                        }
                         try {
                             com.streamhub.app.data.api.SharedHttpClient.streamingClient.connectionPool.evictAll()
                         } catch (_: Exception) {}

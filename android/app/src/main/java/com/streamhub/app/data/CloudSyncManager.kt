@@ -12,6 +12,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -43,6 +46,17 @@ object CloudSyncManager {
     private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncMutex = Mutex()
     private val metaLock = Any()
+
+    enum class SyncState { IDLE, RESTORING, SYNCED, NEEDS_REAUTH, ERROR }
+
+    private val _syncState = MutableStateFlow(SyncState.IDLE)
+    val syncState: StateFlow<SyncState> = _syncState.asStateFlow()
+
+    private val _lastSyncedAtMs = MutableStateFlow(0L)
+    val lastSyncedAtMs: StateFlow<Long> = _lastSyncedAtMs.asStateFlow()
+
+    @Volatile
+    private var initialPullCompleted: Boolean = false
 
     @Volatile
     private var appContext: Context? = null
@@ -313,7 +327,12 @@ object CloudSyncManager {
     }
 
     private suspend fun pullAndMergeLocked(ctx: Context) {
-        val creds = resolveSyncCredentials() ?: return
+        val creds = resolveSyncCredentials()
+        if (creds == null) {
+            if (AccessGateManager.isUnlocked.value) _syncState.value = SyncState.NEEDS_REAUTH
+            return
+        }
+        if (!initialPullCompleted) _syncState.value = SyncState.RESTORING
         runCatching {
             val deviceId = VoucherManager.getHashedDeviceId(ctx)
             val reqBuilder = Request.Builder()
@@ -332,19 +351,30 @@ object CloudSyncManager {
 
             SharedHttpClient.baseClient.newCall(reqBuilder.build()).execute().use { res ->
                 val body = res.body?.string().orEmpty()
-                if (res.code == 403 &&
-                    (body.contains("SESSION_REVOKED", ignoreCase = true) ||
-                        body.contains("DEVICE_BANNED", ignoreCase = true) ||
-                        body.contains("IP_BANNED", ignoreCase = true))
-                ) {
-                    Log.w(TAG, "Cloud sync rejected (${res.code}) — relocking app.")
-                    syncDirty = false
-                    AccessGateManager.lockApp()
+                if (res.code == 401 || res.code == 403) {
+                    val isBan = res.code == 403 &&
+                        (body.contains("SESSION_REVOKED", ignoreCase = true) ||
+                            body.contains("DEVICE_BANNED", ignoreCase = true) ||
+                            body.contains("IP_BANNED", ignoreCase = true))
+                    if (isBan) {
+                        Log.w(TAG, "Cloud sync rejected (${res.code}) — relocking app.")
+                        syncDirty = false
+                        AccessGateManager.lockApp()
+                    } else {
+                        Log.w(TAG, "Cloud sync auth missing/expired (HTTP ${res.code}) — prompting re-auth.")
+                        _syncState.value = SyncState.NEEDS_REAUTH
+                    }
                     return@use
                 }
-                if (!res.isSuccessful) return@use
+                if (!res.isSuccessful) {
+                    _syncState.value = SyncState.ERROR
+                    return@use
+                }
                 val json = JSONObject(body.ifBlank { "{}" })
                 val payloadObj = json.optJSONObject("payload")
+                initialPullCompleted = true
+                _lastSyncedAtMs.value = System.currentTimeMillis()
+                _syncState.value = SyncState.SYNCED
                 if (payloadObj == null) {
                     if (hasNonEmptyLocalSyncData()) {
                         syncDirty = true
@@ -356,6 +386,7 @@ object CloudSyncManager {
                 applyIncomingDto(dto)
             }
         }.onFailure {
+            _syncState.value = SyncState.ERROR
             Log.w(TAG, "pullAndMerge failed: ${it.message}")
         }
     }
@@ -552,7 +583,17 @@ object CloudSyncManager {
     }
 
     private fun pushSnapshotLocked(ctx: Context) {
-        val creds = resolveSyncCredentials() ?: return
+        if (!initialPullCompleted) {
+            // Restore gate: never overwrite cloud data before the first pull succeeds.
+            Log.i(TAG, "Deferring cloud push until initial pull completes.")
+            syncDirty = true
+            return
+        }
+        val creds = resolveSyncCredentials()
+        if (creds == null) {
+            if (AccessGateManager.isUnlocked.value) _syncState.value = SyncState.NEEDS_REAUTH
+            return
+        }
         runCatching {
             val deviceId = VoucherManager.getHashedDeviceId(ctx)
             var payloadMap = buildSyncPayload()
@@ -591,25 +632,42 @@ object CloudSyncManager {
 
             SharedHttpClient.baseClient.newCall(reqBuilder.build()).execute().use { res ->
                 val respBody = if (res.code == 403) res.body?.string().orEmpty() else ""
-                if (res.code == 403 &&
-                    (respBody.contains("SESSION_REVOKED", ignoreCase = true) ||
-                        respBody.contains("DEVICE_BANNED", ignoreCase = true) ||
-                        respBody.contains("IP_BANNED", ignoreCase = true))
-                ) {
-                    Log.w(TAG, "Cloud sync PUT rejected (${res.code}) — relocking app.")
-                    syncDirty = false
-                    AccessGateManager.lockApp()
+                if (res.code == 401 || res.code == 403) {
+                    val isBan = res.code == 403 &&
+                        (respBody.contains("SESSION_REVOKED", ignoreCase = true) ||
+                            respBody.contains("DEVICE_BANNED", ignoreCase = true) ||
+                            respBody.contains("IP_BANNED", ignoreCase = true))
+                    if (isBan) {
+                        Log.w(TAG, "Cloud sync PUT rejected (${res.code}) — relocking app.")
+                        syncDirty = false
+                        AccessGateManager.lockApp()
+                    } else {
+                        Log.w(TAG, "Cloud sync PUT auth error (HTTP ${res.code}) — prompting re-auth.")
+                        syncDirty = false
+                        _syncState.value = SyncState.NEEDS_REAUTH
+                    }
                     return@use
                 }
                 if (res.code == 413 || res.code == 400) {
                     Log.w(TAG, "Cloud sync PUT rejected with HTTP ${res.code} — dropping retry loop.")
                     syncDirty = false
+                    _syncState.value = SyncState.ERROR
                     return@use
                 }
-                syncDirty = if (AccessGateManager.isUnlocked.value) !res.isSuccessful else false
+                if (res.isSuccessful) {
+                    syncDirty = false
+                    _lastSyncedAtMs.value = System.currentTimeMillis()
+                    _syncState.value = SyncState.SYNCED
+                } else {
+                    syncDirty = AccessGateManager.isUnlocked.value
+                    _syncState.value = SyncState.ERROR
+                }
             }
         }.onFailure {
-            if (AccessGateManager.isUnlocked.value) syncDirty = true
+            if (AccessGateManager.isUnlocked.value) {
+                syncDirty = true
+                _syncState.value = SyncState.ERROR
+            }
             Log.w(TAG, "pushSnapshot failed: ${it.message}")
         }
     }
@@ -620,6 +678,9 @@ object CloudSyncManager {
         foregroundSyncJob?.cancel()
         foregroundSyncJob = null
         syncDirty = false
+        initialPullCompleted = false
+        _syncState.value = SyncState.IDLE
+        _lastSyncedAtMs.value = 0L
         synchronized(metaLock) {
             cachedMeta = SyncMeta()
             val ctx = context?.applicationContext ?: appContext
@@ -640,10 +701,12 @@ object CloudSyncManager {
         val (storedSyncId, storedSyncToken) = AccessGateManager.getStoredSyncCredentials()
         val adminToken = AdminManager.getValidAdminToken().orEmpty()
         return if (unlockType == AccessGateManager.UNLOCK_TYPE_PERMANENT) {
-            if (storedSyncId.isBlank()) null else SyncCredentials(storedSyncId, storedSyncToken, adminToken)
+            if (storedSyncId.isBlank() || (storedSyncToken.isBlank() && adminToken.isBlank())) null
+            else SyncCredentials(storedSyncId, storedSyncToken, adminToken)
         } else {
             val code = storedSyncId.ifBlank { storedCode.trim().uppercase() }
-            if (code.isBlank()) null else SyncCredentials(code, storedSyncToken, "")
+            if (code.isBlank() || storedSyncToken.isBlank()) null
+            else SyncCredentials(code, storedSyncToken, "")
         }
     }
 
