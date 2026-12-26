@@ -102,6 +102,7 @@ data class RestoreExecutionResult(
 object SettingsBackupManager {
 
     private const val TAG = "SettingsBackupManager"
+    private const val MAX_BACKUP_BYTES = 5 * 1024 * 1024
     private val gson: Gson by lazy { GsonBuilder().setPrettyPrinting().create() }
 
     /**
@@ -198,6 +199,9 @@ object SettingsBackupManager {
         try {
             val content = readUriToString(context, uri)
                 ?: return@withContext Result.failure(Exception("Could not read backup file"))
+            if (content.toByteArray(Charsets.UTF_8).size > 5 * 1024 * 1024) {
+                return@withContext Result.failure(Exception("Backup file is too large (max 5 MB)"))
+            }
 
             val jsonElement = JsonParser.parseString(content)
             if (!jsonElement.isJsonObject) {
@@ -218,11 +222,14 @@ object SettingsBackupManager {
                     ?: payload.myListEntries?.size
                     ?: payload.myListIds?.size
                     ?: 0
-                val summary = payload.header.summary ?: AppBackupSummary(
+                val summary = AppBackupSummary(
                     watchlistCount = watchlistCount,
                     historyCount = payload.watchHistory?.size ?: 0,
                     customFoldersCount = payload.customCollections?.size ?: 0,
-                    hasSettings = payload.playerSettings != null,
+                    hasSettings = payload.playerSettings != null ||
+                        payload.homeLayoutConfig != null ||
+                        payload.subtitleConfig != null ||
+                        payload.downloadSettings != null,
                     hasUserProfile = payload.userProfile != null || payload.profile != null
                 )
 
@@ -287,6 +294,8 @@ object SettingsBackupManager {
         payload: AppBackupPayload,
         mergeMode: Boolean
     ): Result<RestoreExecutionResult> = withContext(Dispatchers.IO) {
+        var restoreSucceeded = false
+        CloudSyncManager.beginBatchRestore()
         try {
             var restoredWatchlist = 0
             var restoredHistory = 0
@@ -385,26 +394,35 @@ object SettingsBackupManager {
                 restoredSettings = payload.playerSettings != null || payload.homeLayoutConfig != null
             )
             Log.i(TAG, "Successfully restored backup: $result (mergeMode=$mergeMode)")
+            restoreSucceeded = true
             Result.success(result)
         } catch (e: Exception) {
             Log.e(TAG, "Error applying backup", e)
             Result.failure(e)
+        } finally {
+            CloudSyncManager.endBatchRestore(commitPush = restoreSucceeded)
         }
     }
 
     private fun readUriToString(context: Context, uri: Uri): String? {
         return try {
-            val content = StringBuilder()
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
             context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                BufferedReader(InputStreamReader(inputStream)).use { reader ->
-                    var line: String? = reader.readLine()
-                    while (line != null) {
-                        content.append(line).append("\n")
-                        line = reader.readLine()
+                while (true) {
+                    val read = inputStream.read(buf)
+                    if (read == -1) break
+                    total += read
+                    if (total > MAX_BACKUP_BYTES) {
+                        throw IllegalArgumentException("Backup file is too large (max 5 MB)")
                     }
+                    out.write(buf, 0, read)
                 }
-            }
-            content.toString()
+            } ?: return null
+            out.toString(Charsets.UTF_8.name())
+        } catch (e: IllegalArgumentException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "Failed reading URI content: $uri", e)
             null

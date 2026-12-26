@@ -172,6 +172,21 @@ class StreamPlayerViewModel : ViewModel() {
         if (bandwidthTracker == null) {
             bandwidthTracker = PlayerHolder.currentBandwidthTracker ?: appContext?.let { StreamBandwidthTracker(it) }
         }
+        if (trackSelector == null) {
+            trackSelector = PlayerHolder.currentTrackSelector ?: appContext?.let {
+                DefaultTrackSelector(it)
+            }
+        }
+        if (mediaSourceFactory == null) {
+            val ctx = appContext
+            val tracker = bandwidthTracker
+            if (ctx != null && tracker != null) {
+                mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+                    StreamDataSourceFactory(ctx, tracker),
+                    com.streamhub.app.player.extractor.SmartExtractorsFactory()
+                )
+            }
+        }
 
         val listener = createPlayerListener()
         playerListener = listener
@@ -537,8 +552,10 @@ class StreamPlayerViewModel : ViewModel() {
                     .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
                 this@StreamPlayerViewModel.mediaSourceFactory = mediaSourceFactory
 
+                val builtSelector = trackSelector!!
+                PlayerHolder.currentTrackSelector = builtSelector
                 ExoPlayer.Builder(safeContext, renderersFactory)
-                    .setTrackSelector(trackSelector!!)
+                    .setTrackSelector(builtSelector)
                     .setAudioAttributes(audioAttributes, true)
                     .setHandleAudioBecomingNoisy(true)
                     .setLoadControl(loadControl)
@@ -1403,15 +1420,21 @@ class StreamPlayerViewModel : ViewModel() {
         val player = exoPlayer ?: return
         val currentItem = player.currentMediaItem ?: return
 
-        val uriString = uri.toString().lowercase(java.util.Locale.ROOT)
+        val uriClean = uri.toString().substringBefore("?").substringBefore("#").lowercase(java.util.Locale.ROOT)
+        val labelClean = label.lowercase(java.util.Locale.ROOT)
+        val resolverType = runCatching { appContext?.contentResolver?.getType(uri)?.lowercase(java.util.Locale.ROOT) }.getOrNull().orEmpty()
+        val isVtt = uriClean.endsWith(".vtt") || labelClean.endsWith(".vtt") || resolverType.contains("vtt")
+        val isSsa = uriClean.endsWith(".ssa") || uriClean.endsWith(".ass") ||
+            labelClean.endsWith(".ssa") || labelClean.endsWith(".ass") ||
+            resolverType.contains("ssa") || resolverType.contains("ass")
         val mimeType = when {
-            uriString.endsWith(".vtt") -> androidx.media3.common.MimeTypes.TEXT_VTT
-            uriString.endsWith(".ssa") || uriString.endsWith(".ass") -> androidx.media3.common.MimeTypes.TEXT_SSA
+            isVtt -> androidx.media3.common.MimeTypes.TEXT_VTT
+            isSsa -> androidx.media3.common.MimeTypes.TEXT_SSA
             else -> androidx.media3.common.MimeTypes.APPLICATION_SUBRIP
         }
         val extCodecBadge = when {
-            uriString.endsWith(".ass") || uriString.endsWith(".ssa") -> " [ASS]"
-            uriString.endsWith(".vtt") -> " [VTT]"
+            isSsa -> " [ASS]"
+            isVtt -> " [VTT]"
             else -> " [SRT]"
         }
         val detectedLang = cleanTrackName(label.ifEmpty { uri.lastPathSegment }, null, isSubtitle = true)
@@ -1454,8 +1477,14 @@ class StreamPlayerViewModel : ViewModel() {
     fun addExternalAudio(uri: android.net.Uri) {
         val player = exoPlayer ?: return
         val currentItem = player.currentMediaItem ?: return
-        val factory = mediaSourceFactory ?: return
         val ctx = appContext ?: return
+        val factory = mediaSourceFactory ?: run {
+            val tracker = bandwidthTracker ?: StreamBandwidthTracker(ctx).also { bandwidthTracker = it }
+            androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+                StreamDataSourceFactory(ctx, tracker),
+                com.streamhub.app.player.extractor.SmartExtractorsFactory()
+            ).also { mediaSourceFactory = it }
+        }
 
         val videoSource = factory.createMediaSource(currentItem)
         val audioSource = androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(

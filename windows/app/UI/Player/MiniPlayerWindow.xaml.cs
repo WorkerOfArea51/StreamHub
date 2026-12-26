@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using StreamHub.Windows.Core;
+using StreamHub.Windows.Input;
 using StreamHub.Windows.NativeOS;
 using StreamHub.Windows.Player.Engine;
 using StreamHub.Windows.UI.Controls;
@@ -153,6 +154,7 @@ public sealed partial class MiniPlayerWindow : Window
             mainWin.Keyboard.PrevEpisodeRequested += OnMiniKeyPrevEp;
             mainWin.Keyboard.NextEpisodeRequested += OnMiniKeyNextEp;
             mainWin.Keyboard.MiniPlayerToggleRequested += OnMiniKeyExpand;
+            mainWin.Gamepad.ActionTriggered += OnMiniGamepadAction;
         }
 
         SyncMeta();
@@ -193,7 +195,27 @@ public sealed partial class MiniPlayerWindow : Window
         ToolTipService.SetToolTip(NextBtn, _session.CanGoNext ? "L: +10s · R: Next episode" : "Seek forward (+10s)");
     });
 
-    private void OnTelemetry(PlayerTelemetry t) => _uiQueue.TryEnqueue(() =>
+    private PlayerTelemetry? _pendingMiniTelemetry;
+    private int _miniTelemetryQueued;
+    private DateTimeOffset _lastMiniProgressSaveUtc = DateTimeOffset.MinValue;
+
+    private void OnTelemetry(PlayerTelemetry t)
+    {
+        System.Threading.Volatile.Write(ref _pendingMiniTelemetry, t);
+        if (System.Threading.Interlocked.Exchange(ref _miniTelemetryQueued, 1) != 0) return;
+        if (!_uiQueue.TryEnqueue(() =>
+        {
+            System.Threading.Interlocked.Exchange(ref _miniTelemetryQueued, 0);
+            if (_isClosed) return;
+            var latest = System.Threading.Volatile.Read(ref _pendingMiniTelemetry);
+            if (latest is not null) ApplyMiniTelemetry(latest);
+        }))
+        {
+            System.Threading.Interlocked.Exchange(ref _miniTelemetryQueued, 0);
+        }
+    }
+
+    private void ApplyMiniTelemetry(PlayerTelemetry t)
     {
         if (_isClosed) return;
         MiniPauseIcon.Visibility = t.IsPaused ? Visibility.Collapsed : Visibility.Visible;
@@ -205,8 +227,22 @@ public sealed partial class MiniPlayerWindow : Window
             : "--:--";
         if (t.DurationSec > 1)
             MiniProgressBar.Value = Math.Clamp(t.PositionSec / t.DurationSec * 100.0, 0, 100);
+        var nowUtc = DateTimeOffset.UtcNow;
+        if (_session.SleepEndsAtUtc is { } sleepEnd && nowUtc >= sleepEnd)
+        {
+            _session.SetSleepTimer(0);
+            AppServices.Current.PlayerEngine.SetPaused(true);
+            _session.SaveCurrentProgress();
+            UpdatePowerAndTransport();
+            return;
+        }
+        if (!t.IsPaused && t.PositionSec > 3.0 && (nowUtc - _lastMiniProgressSaveUtc).TotalSeconds >= 10.0)
+        {
+            _lastMiniProgressSaveUtc = nowUtc;
+            _session.SaveCurrentProgress();
+        }
         SyncChromeOpacity();
-    });
+    }
 
     private void OnEndReached() => _uiQueue.TryEnqueue(() =>
     {
@@ -417,6 +453,22 @@ public sealed partial class MiniPlayerWindow : Window
     private void OnMiniKeyPrevEp() { if (!_isClosed && _session.CanGoPrevious) _session.SwitchEpisode(_session.CurrentEpisodeIndex - 1); }
     private void OnMiniKeyNextEp() { if (!_isClosed && _session.CanGoNext) _session.SwitchEpisode(_session.CurrentEpisodeIndex + 1); }
 
+    private void OnMiniGamepadAction(GamepadAction action) => _uiQueue.TryEnqueue(() =>
+    {
+        if (_isClosed) return;
+        switch (action)
+        {
+            case GamepadAction.Primary: TogglePlayPause(); break;
+            case GamepadAction.SeekForward: AppServices.Current.PlayerEngine.SeekRelative(15); break;
+            case GamepadAction.SeekBackward: AppServices.Current.PlayerEngine.SeekRelative(-15); break;
+            case GamepadAction.VolumeUp: AdjustVolume(10); break;
+            case GamepadAction.VolumeDown: AdjustVolume(-10); break;
+            case GamepadAction.NextEpisode: if (_session.CanGoNext) _session.SwitchEpisode(_session.CurrentEpisodeIndex + 1); break;
+            case GamepadAction.PreviousEpisode: if (_session.CanGoPrevious) _session.SwitchEpisode(_session.CurrentEpisodeIndex - 1); break;
+            case GamepadAction.Back: OnExpandClick(this, new RoutedEventArgs()); break;
+        }
+    });
+
     public void Cleanup()
     {
         if (_isClosed) return;
@@ -430,6 +482,7 @@ public sealed partial class MiniPlayerWindow : Window
             mainWin.Keyboard.PrevEpisodeRequested -= OnMiniKeyPrevEp;
             mainWin.Keyboard.NextEpisodeRequested -= OnMiniKeyNextEp;
             mainWin.Keyboard.MiniPlayerToggleRequested -= OnMiniKeyExpand;
+            mainWin.Gamepad.ActionTriggered -= OnMiniGamepadAction;
         }
         _clickDebounceTimer.Stop();
         if (!_expandingToFull) CommitExitAndStop();

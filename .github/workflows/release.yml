@@ -139,6 +139,8 @@ jobs:
         run: ./gradlew assembleRelease --stacktrace
 
       - name: Verify APKs are signed
+        env:
+          EXPECTED_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 || '' }}
         run: |
           for APK_PATH in android/app/build/outputs/apk/release/*.apk; do
             if [ ! -f "$APK_PATH" ]; then
@@ -146,10 +148,20 @@ jobs:
               exit 1
             fi
             echo "Verifying: $APK_PATH"
-            $ANDROID_HOME/build-tools/35.0.0/apksigner verify --print-certs "$APK_PATH" || {
+            CERT_OUT=$($ANDROID_HOME/build-tools/35.0.0/apksigner verify --print-certs "$APK_PATH") || {
               echo "::error::APK signature verification FAILED for $APK_PATH"
               exit 1
             }
+            echo "$CERT_OUT"
+            if [ -n "$EXPECTED_CERT_SHA256" ]; then
+              EXPECTED_CLEAN=$(echo "$EXPECTED_CERT_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d ': ')
+              ACTUAL_SHA=$(echo "$CERT_OUT" | grep -i "SHA-256 digest:" | head -n1 | awk '{print tolower($NF)}' | tr -d ': ')
+              if [ -z "$ACTUAL_SHA" ] || [ "$ACTUAL_SHA" != "$EXPECTED_CLEAN" ]; then
+                echo "::error::APK signing cert SHA-256 mismatch! Expected $EXPECTED_CLEAN, got $ACTUAL_SHA"
+                exit 1
+              fi
+              echo "Verified pinned APK signing cert SHA-256: $ACTUAL_SHA"
+            fi
           done
 
       - name: Upload Android release artifacts
@@ -332,13 +344,13 @@ jobs:
             gh release edit "$TAG" \
               --title "StreamHub $TAG (Android + Windows)" \
               $NOTES_ARG \
-              $PRERELEASE_FLAG || true
+              $PRERELEASE_FLAG
           else
             echo "Creating new release $TAG..."
             gh release create "$TAG" \
               --title "StreamHub $TAG (Android + Windows)" \
               $NOTES_ARG \
-              $PRERELEASE_FLAG || true
+              $PRERELEASE_FLAG
           fi
 
           # 2. Upload Android APKs + Windows x64 Installer (.exe) + SHA256SUMS.txt with --clobber

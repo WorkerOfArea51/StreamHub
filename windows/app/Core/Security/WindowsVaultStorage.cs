@@ -92,7 +92,13 @@ public sealed class WindowsVaultStorage
         }
         catch
         {
-            // Corrupted or wrong user context -> fail closed (locked)
+            // Preserve unreadable vault for recovery instead of silently destroying it, then fail closed.
+            try
+            {
+                if (File.Exists(_vaultFilePath))
+                    File.Copy(_vaultFilePath, $"{_vaultFilePath}.corrupt.bak", overwrite: true);
+            }
+            catch { }
             return new VaultData();
         }
     }

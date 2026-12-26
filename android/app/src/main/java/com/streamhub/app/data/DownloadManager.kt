@@ -856,6 +856,11 @@ object DownloadManager {
     }
 
     fun pauseDownload(item: DownloadedItem, processQueue: Boolean = true, userInitiated: Boolean = true) {
+        val current = _downloads.value.firstOrNull { it.mediaId == item.mediaId && it.episodeIndex == item.episodeIndex }
+        if (current?.isCompleted == true || item.isCompleted) {
+            Log.i(TAG, "Ignoring pauseDownload for already-completed item: ${item.mediaTitle}")
+            return
+        }
         val key = getDownloadKey(item.mediaId, item.episodeIndex)
         HttpRangeResumeEngine.cancel(key)
 
@@ -1176,7 +1181,7 @@ object DownloadManager {
 
     fun deleteDownload(item: DownloadedItem) {
         val notifId = if (item.downloadId != -1L) item.downloadId else getNotificationId(item.mediaId, item.episodeIndex)
-        HttpRangeResumeEngine.cancel(getDownloadKey(item.mediaId, item.episodeIndex))
+        val cancelJob = HttpRangeResumeEngine.cancel(getDownloadKey(item.mediaId, item.episodeIndex))
 
         _downloads.update { currentList ->
             val mutableList = currentList.toMutableList()
@@ -1188,6 +1193,9 @@ object DownloadManager {
 
         scope.launch {
             try {
+                if (cancelJob != null) {
+                    kotlinx.coroutines.withTimeoutOrNull(2000L) { cancelJob.join() }
+                }
                 File(item.localFilePath + ".part").delete()
                 if (item.downloadId != -1L) {
                     systemDownloadManager?.remove(item.downloadId)

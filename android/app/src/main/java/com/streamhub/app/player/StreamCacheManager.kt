@@ -178,7 +178,10 @@ object StreamCacheManager {
             val effectiveLimitBytes = if (configuredLimitMb > 0) {
                 configuredLimitMb * 1024L * 1024L
             } else {
-                100L * 1024 * 1024 * 1024L // 100 GB for Unlimited
+                // Cap "Unlimited" safely to 25% of free disk space (clamped between 1 GB and 20 GB).
+                val usable = runCatching { context.cacheDir.usableSpace }.getOrDefault(0L)
+                val quarterFree = (usable / 4L).coerceAtLeast(1L * 1024 * 1024 * 1024L)
+                quarterFree.coerceAtMost(20L * 1024 * 1024 * 1024L)
             }
 
             val evictor = LeastRecentlyUsedCacheEvictor(effectiveLimitBytes)

@@ -4,6 +4,23 @@ Welcome to the official release notes for **StreamHub** — the high-performance
 
 ---
 
+### What's New in StreamHub v4.8.481 (Android + Windows PC) 🚀
+
+- 💾 **Safer Backups, Sync & Account Switching (Android + Windows)**:
+  - Restoring a backup on Android or Windows now blocks **all** background sync pushes (including periodic polls) until the entire restore succeeds — never pushing half-restored snapshots. Failed restores no longer push partial data.
+  - Switching between account tiers (`Owner` / `VIP` / `Voucher`) no longer auto-pushes the previous account's local library into the new account, and backup imports enforce a streaming `5 MB` cap with honest preview counts and bounds validation (`DownloadTtlDays`, cache limits, and safe paths).
+  - Windows sync fixes the dirty-flag push race, commits sync metadata monotonically only after applies succeed, and backs up corrupt vault/prefs files to `.corrupt.bak` while redacting secrets in crash logs.
+- 📥 **More Reliable Downloads (Android + Windows)**:
+  - Both platforms now send `If-Range` validators on HTTP Range resume so server-side file changes cleanly restart instead of splicing corrupt hybrids.
+  - Android guards completed downloads from being renamed to `.part` on pause, waits for cancellation flush before delete, rejects overshoot files, and clamps `"Unlimited"` stream cache to `25%` of free disk (`1–20 GB`).
+- 🎬 **Smoother Playback & Mini-Player Upgrades (Android + Windows)**:
+  - Android keeps audio/subtitle track selection and external audio working after background player adoption, improves SAF `content://` subtitle MIME detection, adds `streamhub://player` deep-link support, and isolates ambient glow recomposition so the player screen stays smooth.
+  - Windows coalesces rapid `libmpv` telemetry updates (eliminating UI-queue jank), guards against double event subscriptions, and adds sleep timer, 10s progress saving, and Gamepad controls to Mini-Player.
+- 🛡️ **Cloudflare Edge & Release Hardening**:
+  - Streaming body-size caps across all JSON endpoints (with `144 KB` limit on QR pairing approval), in-memory stream rate limiting (zero D1 write burn during playback), global D1 limits for catalog/sync, escalating failed-login lockout (cleared on valid login), single-flight dirty-loop shard rebuilds, audit-poisoning removal, and optional `ANDROID_CERT_SHA256` signing pin in `release.yml`.
+
+---
+
 ### What's New in StreamHub v4.8.480 (Android + Windows PC) 🚀
 
 - 💾 **Data-Safe Cloud Sync & Rollback Protection (Android + Edge)**:
@@ -17,60 +34,3 @@ Welcome to the official release notes for **StreamHub** — the high-performance
   - Windows download resume now verifies `Content-Range` start offset and total size before appending bytes.
   - Android playback WakeLock extended to 3 hours for long movies; Worker unified TMDB auth, added cached voucher re-validation, gated trending/broadcast routes, added rate limits & JSON body cap on search tracking, and returns `404` on unknown paths.
   - Synced `MyNumericVersion` in the Windows installer and hardened `release.yml` with top-level permissions, safe `tag_name` validation, and tag ↔ Gradle version enforcement.
-
----
-
-### What's New in StreamHub v4.8.479 (Android + Windows PC) 🚀
-
-- 🔐 **Final Security-Sprint Polish (Windows + Edge)**:
-  - Windows HTTP client now follows redirects manually per hop so `Authorization`, `X-Sync-Token`, and `X-Device-Id` are strictly stripped before any cross-host redirect.
-  - Media auth now requires `X-Device-Id` to match bound device tokens (closing the omit-header bypass).
-  - Refreshed voucher sync tokens now stay capped at the voucher's real expiry date.
-
----
-
-### What's New in StreamHub v4.8.478 (Android + Windows PC) 🚀
-
-- 🔐 **Stricter Token Safety & Device Binding (Android + Windows + Edge)**:
-  - Auth headers are now sent **only** over `https://` to your exact Cloudflare Worker hostname (no substring matching like `*.workers.dev`), and Android network interceptors explicitly strip `Authorization`, `X-Sync-Token`, and `X-Device-Id` on any redirect to another host.
-  - Voucher login tokens now expire when the voucher itself expires (no longer outliving 30-day vouchers for 90 days), media auth checks enforce strict `X-Device-Id` matching, and `/api/catalog/manifest` + `/api/catalog/version` now require auth as well.
-  - Trusted broadcast notification links now auto-expire after 7 days, and dead Gradle secret-loading code was removed.
-
----
-
-### What's New in StreamHub v4.8.477 (Android + Windows PC) 🚀
-
-- 🔐 **Full Backend Auth Lock (Catalog + Streams + Preloading + Downloads)**:
-  - Android and Windows now automatically send your signed session token and device identity on **every** StreamHub backend request (catalog, streaming, MKV seek-index probes, preloading, and downloads — never sent to external hosts like YouTube, TMDB, or AniList).
-  - *Required update:* Once the updated Cloudflare Worker deploys, older app versions (`v4.8.476` and earlier) will be blocked from loading the catalog or streaming until updated to `v4.8.477`.
-- 🛡️ **Stronger Security Across Android, Windows & Edge**:
-  - Windows auto-updater now **fails closed** — if `SHA256SUMS.txt` is missing, unreachable, or mismatched, the installer is deleted and blocked from running, and downloads use a fresh random temp folder.
-  - Completely removed leftover `TMDB_API_KEY` build wiring across Android, Windows, and GitHub Actions (TMDB runs 100% through the authenticated Edge proxy).
-  - Upgraded voucher-check, device pairing, and search tracking to global D1 rate limits, removed spoofable `X-Forwarded-For` IP fallback, added an admin-only token revocation endpoint (`revoked_jti:`), and locked down Android broadcast `LINK` intents to unlocked sessions with verified `https://` notification URLs.
-
----
-
-### What's New in StreamHub v4.8.476 (Android + Windows PC) 🚀
-
-- 🔒 **Zero-Key TMDB Metadata Proxy (Android + Windows PC + Edge)**:
-  - Cast photos, trailers, genre info, and recommendations now route securely through your authenticated Cloudflare Worker proxy (`/api/tmdb/*`) with edge caching — no TMDB API key is bundled in the APK or Windows installer anymore.
-- 🛡️ **Stronger Security & Privacy Protections (Cloudflare Edge)**:
-  - Added global D1-backed rate limiting on login, voucher redemption, and metadata requests (with automatic expired-row cleanup).
-  - Added per-token revocation (`jti`) support while keeping Owner login sessions at 30 days, plus automatic 90-day IP/user-agent redaction for inactive non-banned devices.
-- 🚦 **Safer Releases & Automated CI Checks**:
-  - Release builds now publish **before** pruning old releases (keeping your last 5 releases intact as rollback backup without deleting tags), verify `libmpv-2.dll` checksums (with optional version pinning), and build against Android SDK 35.
-  - Added automated PR/push CI checks verifying version consistency, Android builds/tests, Windows x64 compilation, and Cloudflare Worker smoke/security tests.
-
----
-
-### What's New in StreamHub v4.8.475 (Android + Windows PC) 🚀
-
-- 🖐️ **Cleaner Notification Shade Swipes & Smoother Playback (Android)**:
-  - Pulling down the status bar or notification shade in portrait or fullscreen landscape no longer lowers volume, brightness, or subtitle height — accidental drags interrupted by the OS are cancelled and reverted automatically.
-  - Notification shade animations now feel noticeably smoother during video playback by pausing non-essential ambient glow, wavy seekbar, and high-frequency UI updates while the shade is open.
-- 💬 **Centered Subtitles & Live Customization Across Aspect Ratios (Android + PC)**:
-  - Android subtitles now stay centered across the full device screen across every aspect ratio (`FIT`, `FILL`, `4:3`, `21:9`, etc.), respect window-relative scaling, match the selected yellow color swatch, and preview Left/Center/Right alignment live.
-  - Windows PC now adds an **Override Styled Subs (ASS)** toggle and a **↺ Reset Defaults** button with consistent full-window margins so anime subtitles follow your custom style when enabled.
-- 🛡️ **Landscape Cutout Polish & Security Hardening (Android + PC + Edge)**:
-  - Added horizontal camera-cutout padding across Android player bars/OSDs, RTL-safe Back-gesture edge exclusion, cancel-safe seekbar scrubbing, and larger timer width for big font settings.
-  - Hardened Windows updates with official GitHub HTTPS host checks and `SHA256SUMS.txt` checksum verification, re-enabled strict `libmpv` TLS verification behind the local proxy, and added `HSTS` + `Referrer-Policy` headers on Cloudflare Worker.

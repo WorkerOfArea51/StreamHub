@@ -24,6 +24,8 @@ object PlayerHolder {
     @Volatile
     var currentBandwidthTracker: StreamBandwidthTracker? = null
     @Volatile
+    var currentTrackSelector: androidx.media3.exoplayer.trackselection.DefaultTrackSelector? = null
+    @Volatile
     var currentVolumeBoostManager: VolumeBoostManager? = null
     @Volatile
     var currentAudioDelayProcessor: AudioDelayAudioProcessor? = null
@@ -59,6 +61,7 @@ object PlayerHolder {
     fun clear() {
         _currentPlayerFlow.value = null
         currentBandwidthTracker = null
+        currentTrackSelector = null
         currentVolumeBoostManager = null
         currentAudioDelayProcessor = null
         currentMediaId = null

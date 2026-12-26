@@ -320,6 +320,11 @@ public sealed partial class PlayerPage : Page
             return;
         }
 
+        engine.TelemetryUpdated -= OnTelemetryUpdated;
+        engine.FileLoaded -= OnFileLoaded;
+        engine.EndReached -= OnEndReached;
+        engine.PlaybackError -= OnEnginePlaybackError;
+        engine.TrackListChanged -= OnTrackListChanged;
         engine.TelemetryUpdated += OnTelemetryUpdated;
         engine.FileLoaded += OnFileLoaded;
         engine.EndReached += OnEndReached;
@@ -1293,7 +1298,26 @@ public sealed partial class PlayerPage : Page
     private (int x, int y, int w, int h) _lastFsBarPx;
     private (int x, int y, int w, int h) _lastNightShieldPx;
 
-    private void OnTelemetryUpdated(PlayerTelemetry t) => _uiQueue.TryEnqueue(() =>
+    private PlayerTelemetry? _pendingTelemetry;
+    private int _telemetryQueued;
+
+    private void OnTelemetryUpdated(PlayerTelemetry t)
+    {
+        System.Threading.Volatile.Write(ref _pendingTelemetry, t);
+        if (System.Threading.Interlocked.Exchange(ref _telemetryQueued, 1) != 0) return;
+        if (!_uiQueue.TryEnqueue(() =>
+        {
+            System.Threading.Interlocked.Exchange(ref _telemetryQueued, 0);
+            if (_isUnloaded) return;
+            var latest = System.Threading.Volatile.Read(ref _pendingTelemetry);
+            if (latest is not null) ApplyTelemetryUpdate(latest);
+        }))
+        {
+            System.Threading.Interlocked.Exchange(ref _telemetryQueued, 0);
+        }
+    }
+
+    private void ApplyTelemetryUpdate(PlayerTelemetry t)
     {
         if (_isUnloaded) return;
         SyncAllControlBars();
@@ -1364,7 +1388,7 @@ public sealed partial class PlayerPage : Page
                 _topPillWindow.HidePill();
             }
         }
-    });
+    }
 
     private void RefreshPeriodicHud()
     {

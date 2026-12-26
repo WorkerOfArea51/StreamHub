@@ -38,9 +38,21 @@ public partial class App : Application
                 System.Environment.GetFolderPath(System.Environment.SpecialFolder.LocalApplicationData),
                 "StreamHub");
             System.IO.Directory.CreateDirectory(logDir);
+            var safeText = System.Text.RegularExpressions.Regex.Replace(
+                $"{msg}\n{ex}",
+                @"(https?://[^\s?""']+)\?[^\s""']*",
+                "$1?[REDACTED]");
+            safeText = System.Text.RegularExpressions.Regex.Replace(
+                safeText,
+                @"\bsh1\.[A-Za-z0-9._-]+\b",
+                "[TOKEN_REDACTED]");
+            safeText = System.Text.RegularExpressions.Regex.Replace(
+                safeText,
+                @"\bSH-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}\b",
+                "SH-****-****-****");
             System.IO.File.WriteAllText(
                 System.IO.Path.Combine(logDir, "last_error.log"),
-                $"{msg}\n{ex}");
+                safeText);
         }
         catch { }
     }

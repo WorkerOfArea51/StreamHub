@@ -611,9 +611,22 @@ public sealed partial class DownloadManagerService : IDisposable
 
                 try
                 {
+                    var validatorPath = partPath + ".validator";
                     using var req = new HttpRequestMessage(HttpMethod.Get, item.StreamUrl);
                     if (existingBytes > 0)
+                    {
                         req.Headers.Range = new RangeHeaderValue(existingBytes, null);
+                        try
+                        {
+                            if (File.Exists(validatorPath))
+                            {
+                                var v = File.ReadAllText(validatorPath).Trim();
+                                if (!string.IsNullOrWhiteSpace(v))
+                                    req.Headers.TryAddWithoutValidation("If-Range", v);
+                            }
+                        }
+                        catch { }
+                    }
 
                     using var res = await _http.DownloadClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cts.Token)
                         .ConfigureAwait(false);
@@ -628,6 +641,7 @@ public sealed partial class DownloadManagerService : IDisposable
                             return;
                         }
                         try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
+                        try { if (File.Exists(validatorPath)) File.Delete(validatorPath); } catch { }
                         if (attempt >= 2)
                         {
                             SetDownloadFailure(item, "Server rejected byte range (HTTP 416)", allowNetRetry: true);
@@ -649,6 +663,7 @@ public sealed partial class DownloadManagerService : IDisposable
                         {
                             // Server ignored offset or file changed — restart cleanly to avoid corrupting the file.
                             try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
+                            try { if (File.Exists(validatorPath)) File.Delete(validatorPath); } catch { }
                             existingBytes = 0;
                             if (attempt >= 2)
                             {
@@ -661,7 +676,20 @@ public sealed partial class DownloadManagerService : IDisposable
                     if (!supportsResume && existingBytes > 0)
                     {
                         try { if (File.Exists(partPath)) File.Delete(partPath); } catch { }
+                        try { if (File.Exists(validatorPath)) File.Delete(validatorPath); } catch { }
                         existingBytes = 0;
+                    }
+                    if (!supportsResume)
+                    {
+                        try
+                        {
+                            var etag = res.Headers.ETag is { IsWeak: false } e ? e.ToString() : string.Empty;
+                            var lastMod = res.Content.Headers.LastModified?.ToString("R") ?? string.Empty;
+                            var newVal = !string.IsNullOrWhiteSpace(etag) ? etag : lastMod;
+                            if (!string.IsNullOrWhiteSpace(newVal)) File.WriteAllText(validatorPath, newVal);
+                            else if (File.Exists(validatorPath)) File.Delete(validatorPath);
+                        }
+                        catch { }
                     }
 
                     var contentLen = res.Content.Headers.ContentLength ?? 0;
@@ -833,6 +861,7 @@ public sealed partial class DownloadManagerService : IDisposable
         {
             File.Move(partPath, item.LocalFilePath, overwrite: true);
         }
+        try { var vp = partPath + ".validator"; if (File.Exists(vp)) File.Delete(vp); } catch { }
 
         if (!File.Exists(item.LocalFilePath))
         {

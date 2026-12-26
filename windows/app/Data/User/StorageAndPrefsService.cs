@@ -864,6 +864,39 @@ public sealed class StorageAndPrefsService : IDisposable
         {
             var parsed = el.Deserialize<PrefsDto>();
             if (parsed is null) return false;
+            // Sanitize & clamp imported preferences so a crafted backup cannot wipe downloads or inject unsafe paths
+            parsed.DownloadTtlDays = Array.IndexOf(ValidTtlDays, parsed.DownloadTtlDays) >= 0 && parsed.DownloadTtlDays != 1
+                ? parsed.DownloadTtlDays
+                : 30;
+            parsed.CacheLimitGb = parsed.CacheLimitGb <= 0
+                ? -1
+                : (Array.IndexOf(ValidCacheLimitGbs, parsed.CacheLimitGb) >= 0 ? parsed.CacheLimitGb : Math.Clamp(parsed.CacheLimitGb, 2, 50));
+            parsed.CacheTtlHours = Math.Clamp(parsed.CacheTtlHours, 1, 1440);
+            parsed.SkipIntroSeconds = Math.Clamp(parsed.SkipIntroSeconds, 15, 180);
+            parsed.DefaultPlaybackSpeed = Math.Clamp(parsed.DefaultPlaybackSpeed, 0.5, 2.5);
+            parsed.SubtitleFontSize = Math.Clamp(parsed.SubtitleFontSize, 18, 96);
+            parsed.HoldTo2xSpeed = Math.Clamp(parsed.HoldTo2xSpeed, 1.25, 4.0);
+            parsed.AudioDelayMs = Math.Clamp(parsed.AudioDelayMs, -5000, 5000);
+            parsed.PlayerVolume = Math.Clamp(parsed.PlayerVolume, 0, 200);
+            parsed.SubtitleBgOpacity = Math.Clamp(parsed.SubtitleBgOpacity, 0, 85);
+            parsed.SubtitleBottomPos = Math.Clamp(parsed.SubtitleBottomPos, 40, 100);
+            parsed.SubtitleDelayMs = Math.Clamp(parsed.SubtitleDelayMs, -5000, 5000);
+            parsed.HomeShelfRows = Math.Clamp(parsed.HomeShelfRows, 1, 2);
+            parsed.AmbientIntensity = Math.Clamp(parsed.AmbientIntensity, 0.05, 0.50);
+            parsed.PcArrowSeekSeconds = Math.Clamp(parsed.PcArrowSeekSeconds, 1, 60);
+            parsed.RecentSearches = (parsed.RecentSearches ?? new())
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .Select(s => s.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(12)
+                .ToList();
+            if (!string.IsNullOrWhiteSpace(parsed.DownloadDirectory) &&
+                (parsed.DownloadDirectory.StartsWith(@"\\", StringComparison.Ordinal) ||
+                 (Uri.TryCreate(parsed.DownloadDirectory, UriKind.Absolute, out var u) && u.IsUnc) ||
+                 !Path.IsPathRooted(parsed.DownloadDirectory)))
+            {
+                parsed.DownloadDirectory = string.Empty;
+            }
             lock (_lock)
             {
                 _prefs = parsed;
@@ -906,7 +939,13 @@ public sealed class StorageAndPrefsService : IDisposable
         }
         catch (Exception ex)
         {
-            Core.Diagnostics.SecureLogger.Warn("Prefs", $"Corrupted prefs skipped: {ex.Message}");
+            try
+            {
+                if (File.Exists(StoreFile))
+                    File.Copy(StoreFile, $"{StoreFile}.corrupt.bak", overwrite: true);
+            }
+            catch { }
+            Core.Diagnostics.SecureLogger.Warn("Prefs", $"Corrupted prefs backed up and skipped: {ex.Message}");
         }
     }
 

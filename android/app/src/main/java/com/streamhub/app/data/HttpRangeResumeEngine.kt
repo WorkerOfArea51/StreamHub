@@ -119,6 +119,11 @@ object HttpRangeResumeEngine {
 
                     if (alreadyHave > 0L) {
                         reqBuilder.header("Range", "bytes=$alreadyHave-")
+                        val validatorFile = File(partFile.parentFile, "${partFile.name}.validator")
+                        val validator = runCatching { if (validatorFile.exists()) validatorFile.readText().trim() else "" }.getOrDefault("")
+                        if (validator.isNotBlank()) {
+                            reqBuilder.header("If-Range", validator)
+                        }
                     }
 
                     val request = reqBuilder.build()
@@ -141,6 +146,7 @@ object HttpRangeResumeEngine {
                                     if (alreadyHave > 0L && (rangeStart == null || (rangeStart != 0L && rangeStart != alreadyHave))) {
                                         Log.w(TAG, "HTTP 206 Content-Range start mismatch ($rangeStart vs $alreadyHave) for $key — restarting clean")
                                         runCatching { if (partFile.exists()) partFile.delete() }
+                                        runCatching { File(partFile.parentFile, "${partFile.name}.validator").delete() }
                                         error = "Server returned mismatched range offset ($rangeStart != $alreadyHave)"
                                     } else if (contentLength == 0L && alreadyHave > 0L) {
                                         val serverTotal = crHeader.substringAfter("/", "").trim().toLongOrNull() ?: 0L
@@ -189,6 +195,16 @@ object HttpRangeResumeEngine {
                                     val contentLength = body.contentLength()
                                     total = if (contentLength > 0) contentLength else 0L
                                     written = 0L
+                                    val newEtag = response.header("ETag")?.trim().orEmpty()
+                                    val newValidator = if (newEtag.isNotBlank() && !newEtag.startsWith("W/")) {
+                                        newEtag
+                                    } else {
+                                        response.header("Last-Modified")?.trim().orEmpty()
+                                    }
+                                    runCatching {
+                                        val vf = File(partFile.parentFile, "${partFile.name}.validator")
+                                        if (newValidator.isNotBlank()) vf.writeText(newValidator) else if (vf.exists()) vf.delete()
+                                    }
                                     var reachedEof = false
                                     BufferedOutputStream(FileOutputStream(partFile, false), DISK_STREAM_BUFFER).use { out ->
                                         val src = body.byteStream()
@@ -225,6 +241,7 @@ object HttpRangeResumeEngine {
                                         completed = true
                                     } else {
                                         runCatching { if (partFile.exists()) partFile.delete() }
+                                        runCatching { File(partFile.parentFile, "${partFile.name}.validator").delete() }
                                         error = "HTTP 416 range mismatch — resetting partial download"
                                     }
                                 }
@@ -272,13 +289,18 @@ object HttpRangeResumeEngine {
                 error = "cancelled"
             }
 
-            // Atomic promotion if download finished completely
-            if (completed && targetFile != null) {
+            if (completed) {
                 try {
                     if (!partFile.exists() || partFile.length() <= 0L) {
                         completed = false
                         error = "Downloaded partial file missing or empty"
-                    } else {
+                    } else if (total > 0L && partFile.length() > total) {
+                        Log.w(TAG, "Downloaded file overshot expected Content-Length (${partFile.length()} > $total) for $key — resetting")
+                        runCatching { partFile.delete() }
+                        runCatching { File(partFile.parentFile, "${partFile.name}.validator").delete() }
+                        completed = false
+                        error = "Downloaded file exceeded expected size"
+                    } else if (targetFile != null) {
                         if (targetFile.exists()) targetFile.delete()
                         if (!partFile.renameTo(targetFile)) {
                             partFile.copyTo(targetFile, overwrite = true)
@@ -287,7 +309,11 @@ object HttpRangeResumeEngine {
                         if (!targetFile.exists() || targetFile.length() <= 0L) {
                             completed = false
                             error = "Failed to finalize downloaded file"
+                        } else {
+                            runCatching { File(partFile.parentFile, "${partFile.name}.validator").delete() }
                         }
+                    } else {
+                        runCatching { File(partFile.parentFile, "${partFile.name}.validator").delete() }
                     }
                 } catch (e: Exception) {
                     Log.e(TAG, "Error promoting .part file", e)

@@ -23,6 +23,7 @@ const UPSTREAM_STREAMING_HOST = "midnighthawk.serv00.net";
 
 // 80% of 25 MiB KV limit = 20 MiB safe threshold (5 MiB runway to prevent truncation)
 const MAX_SHARD_BYTES = 20 * 1024 * 1024;
+const MAX_REFRESH_GRACE_MS = 180 * 24 * 60 * 60 * 1000;
 const ADMIN_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const SYNC_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const TEXT_ENCODER = new TextEncoder();
@@ -34,11 +35,33 @@ async function readJsonWithLimit(request, maxBytes = 65_536) {
   if (cl > maxBytes) {
     throw Object.assign(new Error("PAYLOAD_TOO_LARGE"), { status: 413 });
   }
-  const text = await request.text();
-  if (TEXT_ENCODER.encode(text).length > maxBytes) {
-    throw Object.assign(new Error("PAYLOAD_TOO_LARGE"), { status: 413 });
+  if (!request.body) return {};
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch (_) {}
+        throw Object.assign(new Error("PAYLOAD_TOO_LARGE"), { status: 413 });
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try { reader.releaseLock(); } catch (_) {}
   }
-  return text ? JSON.parse(text) : {};
+  if (total === 0) return {};
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    merged.set(c, offset);
+    offset += c.byteLength;
+  }
+  const text = new TextDecoder().decode(merged);
+  return text.trim() ? JSON.parse(text) : {};
 }
 let _voucherSchemaEnsured = false;
 let _syncSchemaEnsured = false;
@@ -302,7 +325,34 @@ function shardCatalogItems(items) {
 /**
  * Rebuilds all KV category shards from D1 SQLite and updates catalog_manifest.
  */
-async function rebuildAndSaveKVShards(env, now = Date.now()) {
+let _activeShardRebuildPromise = null;
+let _shardRebuildDirty = false;
+let _shardRebuildAllowEmpty = false;
+
+async function rebuildAndSaveKVShards(env, now = Date.now(), allowEmpty = false) {
+  if (allowEmpty) _shardRebuildAllowEmpty = true;
+  if (_activeShardRebuildPromise) {
+    _shardRebuildDirty = true;
+    return _activeShardRebuildPromise;
+  }
+  _activeShardRebuildPromise = (async () => {
+    let lastResult = null;
+    do {
+      _shardRebuildDirty = false;
+      const runAllowEmpty = _shardRebuildAllowEmpty;
+      _shardRebuildAllowEmpty = false;
+      lastResult = await rebuildAndSaveKVShardsCore(env, Date.now(), runAllowEmpty);
+    } while (_shardRebuildDirty);
+    return lastResult;
+  })().finally(() => {
+    _activeShardRebuildPromise = null;
+    _shardRebuildDirty = false;
+    _shardRebuildAllowEmpty = false;
+  });
+  return _activeShardRebuildPromise;
+}
+
+async function rebuildAndSaveKVShardsCore(env, now = Date.now(), allowEmpty = false) {
   if (!env.DB) return { ok: false, error: "No DB bound" };
 
   const { results } = await env.DB.prepare(
@@ -314,8 +364,11 @@ async function rebuildAndSaveKVShards(env, now = Date.now()) {
     return { ok: true, total: allItems.length, shards: [] };
   }
 
-  // Get previous manifest to clean up any obsolete shard keys if count shrank
+  // Get previous manifest to protect against accidental empty-DB shard wipe and clean up obsolete shards
   const prevManifest = await env.CATALOG_KV.get("catalog_manifest", "json");
+  if (!allowEmpty && allItems.length === 0 && prevManifest && Number(prevManifest.totalShows || 0) > 0) {
+    return { ok: false, error: "Refusing to wipe non-empty catalog shards with 0 D1 rows" };
+  }
   const prevShards = (prevManifest && prevManifest.shards) ? prevManifest.shards : [];
 
   const { shards, shardKeys, shardStats } = shardCatalogItems(allItems);
@@ -671,7 +724,7 @@ export default {
         return jsonRes({ ok: false, error: "KV_NOT_CONFIGURED" }, 503);
       }
       try {
-        const body = await request.json().catch(() => ({}));
+        const body = await readJsonWithLimit(request, 16_384).catch(() => ({}));
         const jti = String(body.jti || auth.claims?.jti || "").trim();
         if (!jti || jti.length > 128 || !/^[A-Za-z0-9._-]+$/.test(jti)) {
           return jsonRes({ ok: false, error: "INVALID_JTI" }, 400);
@@ -697,15 +750,33 @@ export default {
       if (await isRateLimitedGlobal("auth", ip, 10, 60_000)) {
         return jsonRes({ ok: false, error: "RATE_LIMITED" }, 429);
       }
+      // Check escalating lockout bucket (only incremented on failed attempts below)
+      if (env.DB && ip && ip !== "unknown") {
+        try {
+          await ensureAuditSchema();
+          const nowLock = Date.now();
+          const failKey = `auth_fail:${ip}`;
+          const row = await env.DB.prepare("SELECT count, reset_at FROM auth_rate_limits WHERE bucket_key = ?").bind(failKey).first();
+          if (row && Number(row.reset_at || 0) > nowLock && Number(row.count || 0) >= 15) {
+            return jsonRes({ ok: false, error: "AUTH_LOCKED_TRY_LATER" }, 429);
+          }
+        } catch (_) {}
+      }
       if (!env.AUTH_SIGNING_SECRET) {
         return jsonRes({ ok: false, error: "SERVER_AUTH_NOT_CONFIGURED" }, 503);
       }
       try {
-        const body = await request.json();
-        const input = (body.password || body.code || "").trim();
-        const rawDeviceId = (body.deviceId || request.headers.get("X-Device-Id") || "").trim();
-        const platform = detectDevicePlatform(request, body.platform || "");
-        if (!input) return jsonRes({ ok: false, error: "INVALID_CODE" }, 401);
+        const body = await readJsonWithLimit(request, 16_384);
+        const rawInput = body && typeof body === "object" ? (body.password ?? body.code) : "";
+        const input = typeof rawInput === "string" ? rawInput.trim() : "";
+        const rawDeviceId = body && typeof body === "object" && typeof body.deviceId === "string"
+          ? body.deviceId.trim()
+          : (request.headers.get("X-Device-Id") || "").trim();
+        const platform = detectDevicePlatform(request, body && typeof body === "object" && typeof body.platform === "string" ? body.platform : "");
+        if (!input) {
+          await isRateLimitedGlobal("auth_fail", ip, 15, 15 * 60_000);
+          return jsonRes({ ok: false, error: "INVALID_CODE" }, 401);
+        }
         if (!isValidDeviceId(rawDeviceId)) {
           return jsonRes({ ok: false, error: "INVALID_DEVICE_ID" }, 400);
         }
@@ -729,6 +800,9 @@ export default {
           const adminToken = await issueSignedToken({ typ: "admin", role: "OWNER", did: deviceId, jti: adminJti, iat: now, exp: adminExp }, env.AUTH_SIGNING_SECRET);
           const syncToken = await issueSignedToken({ typ: "sync", sid: syncId, did: deviceId, iat: now, exp: syncExp }, env.AUTH_SIGNING_SECRET);
           await recordDeviceAudit({ deviceId, platform, accountType: "OWNER", accountRef: "owner", force: true });
+          if (env.DB && ip && ip !== "unknown") {
+            try { await env.DB.prepare("DELETE FROM auth_rate_limits WHERE bucket_key = ?").bind(`auth_fail:${ip}`).run(); } catch (_) {}
+          }
           return jsonRes({
             ok: true,
             role: "OWNER",
@@ -763,6 +837,9 @@ export default {
             const syncId = "vip_perm_" + (await sha256HexGlobal(`${env.AUTH_SIGNING_SECRET}:vip_sync`)).slice(0, 20);
             const syncToken = await issueSignedToken({ typ: "sync", sid: syncId, did: deviceId, iat: now, exp: syncExp }, env.AUTH_SIGNING_SECRET);
             await recordDeviceAudit({ deviceId, platform, accountType: "VIP", accountRef: "vip_perm", force: true });
+            if (env.DB && ip && ip !== "unknown") {
+              try { await env.DB.prepare("DELETE FROM auth_rate_limits WHERE bucket_key = ?").bind(`auth_fail:${ip}`).run(); } catch (_) {}
+            }
             return jsonRes({
               ok: true,
               role: "VIP_PERMANENT",
@@ -779,6 +856,7 @@ export default {
           return jsonRes({ ok: false, error: "SERVER_AUTH_NOT_CONFIGURED" }, 503);
         }
 
+        await isRateLimitedGlobal("auth_fail", ip, 15, 15 * 60_000);
         return jsonRes({ ok: false, error: "INVALID_CODE" }, 401);
       } catch (err) {
         return jsonRes({ ok: false, error: sanitizeError(err) }, 400);
@@ -800,6 +878,9 @@ export default {
         if (!mediaAuth.ok) {
           return jsonRes({ error: mediaAuth.error }, mediaAuth.status);
         }
+      }
+      if (isRateLimited("stream_proxy", getClientIp(request), 600, 60_000)) {
+        return jsonRes({ error: "RATE_LIMITED" }, 429);
       }
       if (await isIpBanned(getClientIp(request))) {
         return jsonRes({ error: "IP_BANNED" }, 403);
@@ -845,7 +926,15 @@ export default {
           break;
         }
 
+        if (!upstreamResponse || (upstreamResponse.status >= 300 && upstreamResponse.status < 400)) {
+          return jsonRes({ error: "Too many upstream redirects" }, 502);
+        }
+
         const responseHeaders = new Headers(upstreamResponse.headers);
+        responseHeaders.delete("server");
+        responseHeaders.delete("x-powered-by");
+        responseHeaders.delete("via");
+        responseHeaders.delete("location");
         for (const [key, value] of Object.entries(corsHeaders)) {
           responseHeaders.set(key, value);
         }
@@ -903,6 +992,9 @@ export default {
       const catAuth = await verifyAnySessionAuth();
       if (requireAuthForMedia && !catAuth.ok) {
         return jsonRes({ error: catAuth.error }, catAuth.status);
+      }
+      if (await isRateLimitedGlobal("catalog_get", getClientIp(request), 120, 60_000)) {
+        return jsonRes({ error: "RATE_LIMITED" }, 429);
       }
       const isOwnerReq = Boolean(catAuth.ok && catAuth.isOwner);
       const catalogCacheControl = requireAuthForMedia ? "private, no-store" : "public, max-age=60, s-maxage=3600";
@@ -1086,7 +1178,7 @@ export default {
       const auth = await requireAdminAuth();
       if (!auth.ok) return auth.response;
       try {
-        const item = await request.json();
+        const item = await readJsonWithLimit(request, 512 * 1024);
         if (!item || !item.id || typeof item.id !== "string" || item.id.length > 160 || item.id.includes("..")) {
           return jsonRes({ error: "Invalid or missing item id" }, 400);
         }
@@ -1144,8 +1236,8 @@ export default {
           await env.DB.prepare("DELETE FROM shows WHERE id = ?").bind(id).run();
         }
 
-        // 2. Rebuild KV category shards
-        const result = await rebuildAndSaveKVShards(env, now);
+        // 2. Rebuild KV category shards (allowEmpty=true so deleting the last show works)
+        const result = await rebuildAndSaveKVShards(env, now, true);
 
         return jsonRes({ ok: true, count: result.total || 0 });
       } catch (err) {
@@ -1158,7 +1250,7 @@ export default {
       const auth = await requireAdminAuth();
       if (!auth.ok) return auth.response;
       try {
-        const body = await request.json();
+        const body = await readJsonWithLimit(request, MAX_SHARD_BYTES);
         const incomingItems = Array.isArray(body) ? body : (body?.items || []);
         if (!Array.isArray(incomingItems) || !incomingItems.length || incomingItems.length > 1000) {
           return jsonRes({ error: "Invalid items count (expected 1..1000)" }, 400);
@@ -1308,7 +1400,7 @@ export default {
       const auth = await requireAdminAuth();
       if (!auth.ok) return auth.response;
       try {
-        const body = await request.json();
+        const body = await readJsonWithLimit(request, 65_536);
         const { title, message, expiryHours, category, actionType, actionTarget, actionLabel } = body;
         const cleanType = (actionType || "NONE").trim().toUpperCase();
         const cleanTarget = (actionTarget || "").trim();
@@ -1443,7 +1535,7 @@ export default {
       const auth = await requireAdminAuth();
       if (!auth.ok) return auth.response;
       try {
-        const body = await request.json();
+        const body = await readJsonWithLimit(request, 16_384);
         const code = (body.code || "").trim().toUpperCase();
         if (!code) {
           return jsonRes({ error: "Missing voucher code" }, 400);
@@ -1506,7 +1598,7 @@ export default {
       const auth = await requireAdminAuth();
       if (!auth.ok) return auth.response;
       try {
-        const body = await request.json();
+        const body = await readJsonWithLimit(request, 256 * 1024);
         const vouchers = Array.isArray(body) ? body : (body.vouchers || []);
         let count = 0;
         const d1Statements = [];
@@ -1592,7 +1684,7 @@ export default {
         return jsonRes({ result: "ERROR", error: "IP_BANNED" }, 403);
       }
       try {
-        const body = await request.json();
+        const body = await readJsonWithLimit(request, 16_384);
         const code = (body.code || "").trim().toUpperCase();
         const deviceId = (body.deviceId || "").trim();
         const deviceModel = (body.deviceModel || "").trim();
@@ -2013,7 +2105,7 @@ export default {
         if (!env.CATALOG_KV) {
           return jsonRes({ error: "KV storage unavailable" }, 503);
         }
-        const body = await request.json();
+        const body = await readJsonWithLimit(request, 16_384);
         const pcDeviceId = (body.pcDeviceId || "").trim();
         const pcDeviceModel = (body.pcDeviceModel || "Windows PC").trim();
         if (!isValidDeviceId(pcDeviceId)) {
@@ -2025,7 +2117,18 @@ export default {
 
         const token = randomTokenHex(16);
         const pollSecret = randomTokenHex(16);
-        const shortCode = randomShortCode();
+        let shortCode = "";
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const candidate = randomShortCode();
+          const exists = await env.CATALOG_KV.get("pair:code:" + candidate);
+          if (!exists) {
+            shortCode = candidate;
+            break;
+          }
+        }
+        if (!shortCode) {
+          return jsonRes({ error: "PAIR_CODE_COLLISION_RETRY" }, 503);
+        }
 
         const session = {
           token,
@@ -2082,8 +2185,8 @@ export default {
         if (!env.CATALOG_KV) {
           return jsonRes({ ok: false, error: "KV storage unavailable" }, 503);
         }
-        const body = await request.json();
-        let token = (body.token || "").trim();
+        const body = await readJsonWithLimit(request, MAX_SYNC_BYTES + 16_384);
+        let token = (body && typeof body.token === "string" ? body.token : "").trim();
         const shortCode = (body.shortCode || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
         const phoneDeviceId = (body.phoneDeviceId || "").trim();
         const phoneModel = (body.phoneModel || "Android Phone").trim();
@@ -2302,7 +2405,7 @@ export default {
           grant,
           syncPayload,
         };
-        await env.CATALOG_KV.put("pair:token:" + token, JSON.stringify(approvedSession), { expirationTtl: 120 });
+        await env.CATALOG_KV.put("pair:token:" + token, JSON.stringify(approvedSession), { expirationTtl: 60 });
 
         if (env.CATALOG_KV && syncId && session.pcDeviceId) {
           const linkedKey = "linked_pcs:" + syncId;
@@ -2332,6 +2435,9 @@ export default {
         });
         return jsonRes({ ok: true, pcDeviceModel: session.pcDeviceModel, syncId });
       } catch (err) {
+        if (err && err.status === 413) {
+          return jsonRes({ ok: false, error: "PAYLOAD_TOO_LARGE" }, 413);
+        }
         return jsonRes({ ok: false, error: sanitizeError(err) }, 500);
       }
     }
@@ -2505,7 +2611,7 @@ export default {
 
         if (!ctxAuth && env.AUTH_SIGNING_SECRET && (bearer || syncHeader)) {
           const expAdmin = bearer ? await verifySignedTokenAllowExpired(bearer, env.AUTH_SIGNING_SECRET, "admin") : null;
-          if (expAdmin && expAdmin.payload) {
+          if (expAdmin && expAdmin.payload && (!expAdmin.expired || (Date.now() - Number(expAdmin.payload.exp || 0)) <= MAX_REFRESH_GRACE_MS)) {
             const p = expAdmin.payload;
             const checkDev = (typeof p.did === "string" && p.did !== "*") ? p.did : devId;
             if (!await isSessionTokenRevoked(checkDev, p.iat) && !await isDeviceRevoked(checkDev, true)) {
@@ -2515,7 +2621,7 @@ export default {
           }
           if (!ctxAuth && syncHeader) {
             const expSync = await verifySignedTokenAllowExpired(syncHeader, env.AUTH_SIGNING_SECRET, "sync");
-            if (expSync && expSync.payload && typeof expSync.payload.sid === "string") {
+            if (expSync && expSync.payload && typeof expSync.payload.sid === "string" && (!expSync.expired || (Date.now() - Number(expSync.payload.exp || 0)) <= MAX_REFRESH_GRACE_MS)) {
               const p = expSync.payload;
               const checkDev = (typeof p.did === "string" && p.did !== "*") ? p.did : devId;
               const isPermanentSid = p.sid.startsWith("owner_") || p.sid.startsWith("vip_perm_");
@@ -2596,15 +2702,6 @@ export default {
             accountRef: sid.startsWith("owner_") ? "owner" : (sid.startsWith("vip_perm_") ? "vip_perm" : sid),
             force: false,
           });
-        } else if (!bearer && !syncHeader && ((request.headers.get("X-Device-Name") || "").trim() || (request.headers.get("X-App-Version") || "").trim())) {
-          // Legacy Permanent VIP installs unlocked before syncToken was added call session-check without tokens
-          await recordDeviceAudit({
-            deviceId: devId,
-            platform: detectDevicePlatform(request),
-            accountType: "VIP",
-            accountRef: "vip_legacy",
-            force: false,
-          });
         }
 
         return jsonRes(refreshedSyncToken
@@ -2630,7 +2727,7 @@ export default {
           if (cached) {
             return new Response(cached, {
               status: 200,
-              headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "public, max-age=120" },
+              headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "private, max-age=60" },
             });
           }
         }
@@ -2657,7 +2754,7 @@ export default {
         }
         return new Response(payload, {
           status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
+          headers: { ...corsHeaders, "Content-Type": "application/json", "Cache-Control": "private, max-age=60" },
         });
       } catch (_) {
         return jsonRes({ ok: true, terms: [] });
@@ -2813,8 +2910,14 @@ export default {
         return jsonRes({ ok: true, updatedAt: envData.updatedAt, payload: envData.payload });
       }
 
+      if (await isRateLimitedGlobal("sync", getClientIp(request), 60, 60_000)) {
+        return jsonRes({ error: "RATE_LIMITED" }, 429);
+      }
       if (request.method === "PUT") {
-        const body = await request.json();
+        const body = await readJsonWithLimit(request, MAX_SYNC_BYTES);
+        if (!body || typeof body !== "object" || Array.isArray(body)) {
+          return jsonRes({ error: "INVALID_SYNC_PAYLOAD" }, 400);
+        }
         let existingRaw = null;
         if (env.DB) {
           const row = await env.DB.prepare("SELECT data_json FROM user_sync WHERE sync_id = ?").bind(syncId).first();
@@ -2839,6 +2942,41 @@ export default {
           return out;
         };
         const incomingPayload = body.payload || body;
+        if (!incomingPayload || typeof incomingPayload !== "object" || Array.isArray(incomingPayload)) {
+          return jsonRes({ error: "INVALID_SYNC_PAYLOAD" }, 400);
+        }
+        // Prevent future clock-skew poisoning on LWW timestamps and cap array lengths
+        const maxFutureTs = now + 5 * 60_000;
+        const clampTs = (v) => {
+          const n = Number(v || 0);
+          return Number.isFinite(n) && n > 0 ? Math.min(n, maxFutureTs) : 0;
+        };
+        incomingPayload.profileUpdatedAt = clampTs(incomingPayload.profileUpdatedAt);
+        incomingPayload.myListUpdatedAt = clampTs(incomingPayload.myListUpdatedAt);
+        incomingPayload.watchHistoryUpdatedAt = clampTs(incomingPayload.watchHistoryUpdatedAt);
+        incomingPayload.recentSearchesUpdatedAt = clampTs(incomingPayload.recentSearchesUpdatedAt);
+        incomingPayload.myListClearedAt = clampTs(incomingPayload.myListClearedAt);
+        incomingPayload.watchHistoryClearedAt = clampTs(incomingPayload.watchHistoryClearedAt);
+        if (Array.isArray(incomingPayload.myListIds)) incomingPayload.myListIds = incomingPayload.myListIds.slice(0, 500);
+        if (Array.isArray(incomingPayload.watchHistory)) {
+          incomingPayload.watchHistory = incomingPayload.watchHistory.slice(0, 100).map((h) => {
+            if (h && typeof h === "object" && "lastUpdated" in h) {
+              return { ...h, lastUpdated: clampTs(h.lastUpdated) };
+            }
+            return h;
+          });
+        }
+        if (Array.isArray(incomingPayload.recentSearches)) incomingPayload.recentSearches = incomingPayload.recentSearches.slice(0, 20);
+        const clampTombstones = (m) => {
+          if (!m || typeof m !== "object" || Array.isArray(m)) return {};
+          const out = {};
+          for (const [k, v] of Object.entries(m)) {
+            out[k] = clampTs(v);
+          }
+          return out;
+        };
+        if (incomingPayload.deletedMyListIds) incomingPayload.deletedMyListIds = clampTombstones(incomingPayload.deletedMyListIds);
+        if (incomingPayload.deletedHistoryIds) incomingPayload.deletedHistoryIds = clampTombstones(incomingPayload.deletedHistoryIds);
         let finalPayload = incomingPayload;
         if (existing && existing.payload && typeof existing.payload === "object" && incomingPayload && typeof incomingPayload === "object") {
           const prev = existing.payload;
@@ -3095,7 +3233,7 @@ export default {
       if (!env.DB) return jsonRes({ error: "D1 database not configured" }, 503);
       try {
         await ensureAuditSchema();
-        const body = await request.json();
+        const body = await readJsonWithLimit(request, 16_384);
         const maxDevices = Math.max(0, Math.min(500, parseInt(body?.maxDevices ?? 0, 10) || 0));
         await env.DB.prepare(
           "INSERT INTO system_meta (key, value) VALUES ('vip_max_devices', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
@@ -3111,7 +3249,7 @@ export default {
       if (!auth.ok) return auth.response;
       try {
         await ensureAuditSchema();
-        const body = await request.json();
+        const body = await readJsonWithLimit(request, 16_384);
         const targetDeviceId = (body?.deviceId || "").trim();
         const targetIp = (body?.ip || "").trim();
         const banDevice = body?.banDevice !== false && Boolean(targetDeviceId);
@@ -3144,7 +3282,7 @@ export default {
       if (!auth.ok) return auth.response;
       try {
         await ensureAuditSchema();
-        const body = await request.json();
+        const body = await readJsonWithLimit(request, 16_384);
         const targetDeviceId = (body?.deviceId || "").trim();
         const targetIp = (body?.ip || "").trim();
 
@@ -3228,7 +3366,7 @@ export default {
         JSON.stringify({
           status: "healthy",
           service: "StreamHub Edge Proxy & Hybrid D1/KV Sharded Catalog Server",
-          version: "4.8.480",
+          version: "4.8.481",
           database: env.DB ? "D1 Connected" : "KV Fallback",
         }),
         {

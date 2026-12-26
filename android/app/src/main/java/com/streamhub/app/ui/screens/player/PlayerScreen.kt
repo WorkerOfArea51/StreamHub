@@ -798,73 +798,12 @@ fun PlayerScreen(
             .background(Color.Black),
         contentAlignment = Alignment.Center
     ) {
-        // Ambient Mode Cinema Backlight Glow (animates only while window is focused and actively playing)
+        // Ambient Mode Cinema Backlight Glow (isolated composable prevents full PlayerScreen recomposition every frame)
         if (playerSettings.isAmbientEnabled) {
-            val currentMood = AmbientMoodPresets.find { it.id == playerSettings.ambientMoodId } ?: AmbientMoodPresets.first()
-            val baseIntensity = playerSettings.ambientIntensity.coerceIn(0.05f, 0.50f)
-
-            val ambientAlpha: Float
-            val ambientScale: Float
-            if (isWindowFocused && uiState.isPlaying) {
-                val ambientTransition = rememberInfiniteTransition(label = "ambient_cinema_aura")
-                val animAlpha by ambientTransition.animateFloat(
-                    initialValue = baseIntensity * 0.70f,
-                    targetValue = baseIntensity * 1.15f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(8000, easing = FastOutSlowInEasing),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "ambient_alpha"
-                )
-                val animScale by ambientTransition.animateFloat(
-                    initialValue = 0.96f,
-                    targetValue = 1.04f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(9000, easing = FastOutSlowInEasing),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "ambient_scale"
-                )
-                ambientAlpha = animAlpha
-                ambientScale = animScale
-            } else {
-                ambientAlpha = baseIntensity * 0.92f
-                ambientScale = 1.0f
-            }
-
-            val primaryGlow = currentMood.gradientColors.firstOrNull() ?: Color(0xFF7C4DFF)
-            val secondaryGlow = currentMood.gradientColors.getOrNull(1) ?: Color(0xFF00E5FF)
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .drawBehind {
-                        val centerX = size.width / 2f
-                        val centerY = size.height / 2f
-                        val glowRadius = maxOf(size.width, size.height) * 0.65f * ambientScale
-
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    primaryGlow.copy(alpha = ambientAlpha),
-                                    secondaryGlow.copy(alpha = ambientAlpha * 0.55f),
-                                    Color(0xFF0D0D15).copy(alpha = ambientAlpha * 0.25f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(centerX, centerY),
-                                radius = glowRadius
-                            )
-                        )
-                        drawRect(
-                            brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    primaryGlow.copy(alpha = ambientAlpha * 0.40f),
-                                    Color.Transparent,
-                                    primaryGlow.copy(alpha = ambientAlpha * 0.40f)
-                                )
-                            )
-                        )
-                    }
+            AmbientCinemaGlow(
+                moodId = playerSettings.ambientMoodId,
+                intensity = playerSettings.ambientIntensity,
+                animate = isWindowFocused && uiState.isPlaying
             )
         }
 
@@ -2005,5 +1944,79 @@ private fun findVideoSurfaceView(view: View): View? {
         }
     }
     return null
+}
+
+@Composable
+private fun AmbientCinemaGlow(
+    moodId: String,
+    intensity: Float,
+    animate: Boolean
+) {
+    val currentMood = AmbientMoodPresets.find { it.id == moodId } ?: AmbientMoodPresets.first()
+    val baseIntensity = intensity.coerceIn(0.05f, 0.50f)
+
+    val ambientAlpha: Float
+    val ambientScale: Float
+    if (animate) {
+        val ambientTransition = rememberInfiniteTransition(label = "ambient_cinema_aura")
+        val animAlpha by ambientTransition.animateFloat(
+            initialValue = baseIntensity * 0.70f,
+            targetValue = baseIntensity * 1.15f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(8000, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "ambient_alpha"
+        )
+        val animScale by ambientTransition.animateFloat(
+            initialValue = 0.96f,
+            targetValue = 1.04f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(9000, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "ambient_scale"
+        )
+        ambientAlpha = animAlpha
+        ambientScale = animScale
+    } else {
+        ambientAlpha = baseIntensity * 0.92f
+        ambientScale = 1.0f
+    }
+
+    val primaryGlow = currentMood.gradientColors.firstOrNull() ?: Color(0xFF7C4DFF)
+    val secondaryGlow = currentMood.gradientColors.getOrNull(1) ?: Color(0xFF00E5FF)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawBehind {
+                val centerX = size.width / 2f
+                val centerY = size.height / 2f
+                val glowRadius = maxOf(size.width, size.height) * 0.65f * ambientScale
+
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            primaryGlow.copy(alpha = ambientAlpha),
+                            secondaryGlow.copy(alpha = ambientAlpha * 0.55f),
+                            Color(0xFF0D0D15).copy(alpha = ambientAlpha * 0.25f),
+                            Color.Transparent
+                        ),
+                        center = Offset(centerX, centerY),
+                        radius = glowRadius
+                    )
+                )
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            primaryGlow.copy(alpha = ambientAlpha * 0.40f),
+                            Color.Transparent,
+                            primaryGlow.copy(alpha = ambientAlpha * 0.40f)
+                        )
+                    )
+                )
+            }
+    )
 }
 

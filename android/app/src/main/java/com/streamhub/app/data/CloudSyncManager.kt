@@ -38,6 +38,7 @@ object CloudSyncManager {
     private const val TAG = "CloudSyncManager"
     private const val META_PREFS = "streamhub_cloud_sync_meta"
     private const val KEY_META_JSON = "sync_meta_v1"
+    private const val KEY_LAST_ACCOUNT_PREFIX = "last_account_prefix_v1"
     private const val FOREGROUND_POLL_MS = 15_000L
 
     private val gson = Gson()
@@ -66,6 +67,9 @@ object CloudSyncManager {
 
     @Volatile
     private var syncDirty: Boolean = false
+
+    private var batchRestoreDepth: Int = 0
+    private var batchRestoreHadMutation: Boolean = false
 
     @Volatile
     private var cachedMeta: SyncMeta? = null
@@ -248,9 +252,41 @@ object CloudSyncManager {
         scheduleDebouncedPush(if (immediate) 50L else 3500L)
     }
 
+    fun beginBatchRestore() {
+        synchronized(metaLock) {
+            batchRestoreDepth++
+            if (batchRestoreDepth == 1) batchRestoreHadMutation = false
+            pendingPushJob?.cancel()
+            pendingPushJob = null
+        }
+    }
+
+    fun endBatchRestore(commitPush: Boolean = true) {
+        val ctx = appContext
+        synchronized(metaLock) {
+            if (batchRestoreDepth > 0) batchRestoreDepth--
+            if (batchRestoreDepth == 0) {
+                val shouldPush = commitPush && batchRestoreHadMutation
+                batchRestoreHadMutation = false
+                if (shouldPush && ctx != null) {
+                    syncDirty = true
+                    pendingPushJob?.cancel()
+                    pendingPushJob = syncScope.launch {
+                        delay(150L)
+                        pushSnapshot(ctx)
+                    }
+                }
+            }
+        }
+    }
+
     private fun scheduleDebouncedPush(delayMs: Long) {
         val ctx = appContext ?: return
         synchronized(metaLock) {
+            if (batchRestoreDepth > 0) {
+                batchRestoreHadMutation = true
+                return
+            }
             pendingPushJob?.cancel()
             pendingPushJob = syncScope.launch {
                 delay(delayMs.coerceAtLeast(50L))
@@ -332,6 +368,18 @@ object CloudSyncManager {
             if (AccessGateManager.isUnlocked.value) _syncState.value = SyncState.NEEDS_REAUTH
             return
         }
+        val prefs = ctx.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)
+        val curPrefix = when {
+            creds.syncId.startsWith("owner_") -> "owner"
+            creds.syncId.startsWith("vip_perm_") -> "vip"
+            else -> "voucher"
+        }
+        val prevPrefix = prefs.getString(KEY_LAST_ACCOUNT_PREFIX, "").orEmpty()
+        val switchedAccountTier = prevPrefix.isNotBlank() && prevPrefix != curPrefix
+        if (switchedAccountTier) {
+            Log.w(TAG, "Account tier switched ($prevPrefix -> $curPrefix) — skipping auto-push of previous account's local data.")
+            syncDirty = false
+        }
         if (!initialPullCompleted) _syncState.value = SyncState.RESTORING
         runCatching {
             val deviceId = VoucherManager.getHashedDeviceId(ctx)
@@ -372,11 +420,12 @@ object CloudSyncManager {
                 }
                 val json = JSONObject(body.ifBlank { "{}" })
                 val payloadObj = json.optJSONObject("payload")
-                initialPullCompleted = true
-                _lastSyncedAtMs.value = System.currentTimeMillis()
-                _syncState.value = SyncState.SYNCED
                 if (payloadObj == null) {
-                    if (hasNonEmptyLocalSyncData()) {
+                    initialPullCompleted = true
+                    prefs.edit().putString(KEY_LAST_ACCOUNT_PREFIX, curPrefix).apply()
+                    _lastSyncedAtMs.value = System.currentTimeMillis()
+                    _syncState.value = SyncState.SYNCED
+                    if (!switchedAccountTier && hasNonEmptyLocalSyncData()) {
                         syncDirty = true
                     }
                     return@use
@@ -384,6 +433,11 @@ object CloudSyncManager {
                 val dto = gson.fromJson(payloadObj.toString(), CloudSyncPayloadDto::class.java) ?: return@use
 
                 applyIncomingDto(dto)
+                // Only open the restore gate AFTER incoming remote state is fully applied locally.
+                initialPullCompleted = true
+                prefs.edit().putString(KEY_LAST_ACCOUNT_PREFIX, curPrefix).apply()
+                _lastSyncedAtMs.value = System.currentTimeMillis()
+                _syncState.value = SyncState.SYNCED
             }
         }.onFailure {
             _syncState.value = SyncState.ERROR
@@ -583,6 +637,13 @@ object CloudSyncManager {
     }
 
     private fun pushSnapshotLocked(ctx: Context) {
+        synchronized(metaLock) {
+            if (batchRestoreDepth > 0) {
+                batchRestoreHadMutation = true
+                Log.i(TAG, "Deferring cloud push while batch restore is active.")
+                return
+            }
+        }
         if (!initialPullCompleted) {
             // Restore gate: never overwrite cloud data before the first pull succeeds.
             Log.i(TAG, "Deferring cloud push until initial pull completes.")
@@ -684,7 +745,7 @@ object CloudSyncManager {
         synchronized(metaLock) {
             cachedMeta = SyncMeta()
             val ctx = context?.applicationContext ?: appContext
-            ctx?.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)?.edit()?.clear()?.apply()
+            ctx?.getSharedPreferences(META_PREFS, Context.MODE_PRIVATE)?.edit()?.remove(KEY_META_JSON)?.apply()
         }
     }
 
